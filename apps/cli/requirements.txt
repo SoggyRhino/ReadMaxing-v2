@@ -1,1 +1,2 @@
 questionary>=2.1.0
+prompt-toolkit<3.0.53

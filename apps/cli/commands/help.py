@@ -6,10 +6,12 @@ from commands.base import Command
 
 
 class HelpCommand(Command):
-    def __init__(self):
-        self.name = "help"
-        self.description = "Show available commands"
-        self.aliases = ("-h", "--help")
+    def __init__(self) -> None:
+        super().__init__(
+            name="help",
+            description="Show available commands",
+            aliases=("-h", "--help"),
+        )
 
     def run(self) -> None:
         from commands import COMMANDS
