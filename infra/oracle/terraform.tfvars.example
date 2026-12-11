@@ -1,0 +1,20 @@
+# ==========================================
+# Oracle Cloud Infrastructure Credentials
+# ==========================================
+oci_tenancy_ocid     = "ocid1.tenancy.oc1..example"
+oci_user_ocid        = "ocid1.user.oc1..example"
+oci_fingerprint      = "00:00:00:00:00:00:00:00:00:00:00:00:00:00:00:00"
+oci_private_key_path = "~/.oci/oci_api_key.pem"
+oci_region           = "us-chicago-1"
+
+# ==========================================
+# Compute & Networking Overrides (Optional)
+# ==========================================
+# oci_compartment_ocid      = "" # Defaults to oci_tenancy_ocid (root compartment)
+# project_name              = "readmaxing"
+# instance_shape            = "VM.Standard.A1.Flex"
+# instance_ocpus            = 2
+# instance_memory_gb        = 12
+# boot_volume_size_gb       = 50
+# availability_domain_index = 0
+ssh_public_key = "ssh-ed25519 AAAA... your_email@example.com"

@@ -1,0 +1,37 @@
+#cloud-config
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - git
+  - jq
+  - unzip
+
+runcmd:
+  - |
+    set -euo pipefail
+    # Create a 2G swapfile if none exists (helpful on small/free-tier shapes)
+    if ! swapon --show | grep -q '/swapfile'; then
+      fallocate -l 2G /swapfile
+      chmod 600 /swapfile
+      mkswap /swapfile
+      swapon /swapfile
+      echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    fi
+%{ if length(open_tcp_ports) > 0 ~}
+    # OCI Ubuntu images ship with a default INPUT REJECT rule in iptables;
+    # insert ACCEPT rules for public service ports right before any REJECT rule.
+    for port in ${join(" ", open_tcp_ports)}; do
+      if ! iptables -C INPUT -p tcp -m state --state NEW -m tcp --dport "$port" -j ACCEPT 2>/dev/null; then
+        reject_line=$(iptables -L INPUT --line-numbers -n | awk '/REJECT/{print $1; exit}')
+        if [ -n "$reject_line" ]; then
+          iptables -I INPUT "$reject_line" -p tcp -m state --state NEW -m tcp --dport "$port" -j ACCEPT
+        else
+          iptables -A INPUT -p tcp -m state --state NEW -m tcp --dport "$port" -j ACCEPT
+        fi
+      fi
+    done
+    if command -v netfilter-persistent >/dev/null 2>&1; then
+      netfilter-persistent save
+    fi
+%{ endif ~}

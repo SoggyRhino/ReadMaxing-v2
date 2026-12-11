@@ -1,0 +1,4 @@
+# Local-only secrets for `wrangler dev` (copy to .dev.vars; never commit .dev.vars)
+ADMIN_SECRET=
+CLI_ADMIN_TOKEN=
+WORKER_TOKEN=
