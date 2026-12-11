@@ -15,7 +15,7 @@ def _get_worker_url() -> str:
     if url:
         return url
 
-    env_file = Path(__file__).resolve().parents[3] / ".env.local"
+    env_file = Path(__file__).resolve().parents[4] / ".env.local"
     if env_file.is_file():
         for line in env_file.read_text(encoding="utf-8").splitlines():
             line = line.strip()

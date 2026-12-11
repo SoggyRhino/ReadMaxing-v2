@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from commands.base import Command
-from commands.cloudflare_health import CloudflareHealthCommand
+from commands.cloudflare.health import CloudflareHealthCommand
 
 
 class CloudflareCommand(Command):
