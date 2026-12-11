@@ -1,0 +1,49 @@
+from __future__ import annotations
+
+import questionary
+import sys
+from typing import Sequence
+
+
+def pick_command(
+        commands: Sequence[Command],
+        prompt: str = "Select a command:",
+) -> Command | None:
+    if not commands:
+        return None
+    choices = [
+        questionary.Choice(title=f"{cmd.name} ({cmd.description})", value=cmd)
+        for cmd in commands
+    ]
+    return questionary.select(prompt, choices=choices).ask()
+
+
+class Command:
+    def __init__(self, name: str, description: str, aliases: Sequence[str] = (), subcommands: Sequence[Command] = ()):
+        self.name = name
+        self.description = description
+        self.aliases = aliases
+        self.subcommands = subcommands
+
+    def matches(self, token: str) -> bool:
+        return token == self.name or token in self.aliases
+
+    @property
+    def label(self) -> str:
+        return ", ".join((self.name, *self.aliases))
+
+    def execute(self) -> int | None:
+        if self.subcommands:
+            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+                print(f"{self.name} ({self.description})")
+                for sub in self.subcommands:
+                    print(f"  {sub.name} ({sub.description})")
+                return 0
+            chosen = pick_command(self.subcommands, f"{self.name}:")
+            if chosen is None:
+                return 0
+            return chosen.execute()
+        return self.run()
+
+    def run(self) -> int | None:
+        raise NotImplementedError(f"{type(self).__name__} must implement run() or define subcommands")

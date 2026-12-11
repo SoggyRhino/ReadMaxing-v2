@@ -68,3 +68,12 @@ edge-db-local:
 # Apply D1 migrations to remote production database
 edge-db-remote:
     wrangler d1 migrations apply readmaxing-db --config apps/edge/wrangler.toml --remote
+
+# Run the Python CLI
+cli *args:
+    uv --directory apps/cli run python cli.py {{args}}
+
+# Install Python CLI dependencies into apps/cli/.venv
+cli-install:
+    uv venv apps/cli/.venv --allow-existing
+    uv pip install -r apps/cli/requirements.txt --python apps/cli/.venv
