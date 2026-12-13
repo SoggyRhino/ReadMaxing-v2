@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { defaultDenyAuth, rateLimitMiddleware, type AppEnv } from "./auth/middleware";
+import { aiRoutes } from "./ai/routes";
 import { authRoutes } from "./auth/routes";
 import { novelRoutes } from "./novels/routes";
 import { stageRoutes } from "./stages/routes";
@@ -36,6 +37,7 @@ app.get("/health", async (c) => {
 });
 
 app.route("/auth", authRoutes);
+app.route("/ai", aiRoutes);
 app.route("/novels", novelRoutes);
 app.route("/stages", stageRoutes);
 

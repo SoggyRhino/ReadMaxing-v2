@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from commands.ai.ai import AICommand, AddProviderKeyCommand
 from commands.base import Command, pick_command
 from commands.cloudflare.cloudflare import CloudflareCommand
 from commands.cloudflare.health import CloudflareHealthCommand
@@ -18,9 +19,12 @@ COMMANDS: list[Command] = [
     CloudflareCommand(),
     NovelCommand(),
     StageCommand(),
+    AICommand(),
 ]
 
 __all__ = [
+    "AICommand",
+    "AddProviderKeyCommand",
     "COMMANDS",
     "CloudflareCommand",
     "CloudflareHealthCommand",
