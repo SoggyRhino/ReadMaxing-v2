@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { defaultDenyAuth, rateLimitMiddleware, type AppEnv } from "./auth/middleware";
 import { authRoutes } from "./auth/routes";
 import { novelRoutes } from "./novels/routes";
+import { stageRoutes } from "./stages/routes";
 
 export const PUBLIC_ROUTES: ReadonlySet<string> = new Set([
   "GET /health",
@@ -36,6 +37,7 @@ app.get("/health", async (c) => {
 
 app.route("/auth", authRoutes);
 app.route("/novels", novelRoutes);
+app.route("/stages", stageRoutes);
 
 app.notFound((c) =>
   c.json(

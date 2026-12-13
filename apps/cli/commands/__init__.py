@@ -9,12 +9,15 @@ from commands.help import HelpCommand
 from commands.novel.create_novel import CreateNovelCommand
 from commands.novel.list_novels import ListNovelsCommand
 from commands.novel.novel import NovelCommand
+from commands.stage.create_regex_stage import CreateRegexStageCommand
+from commands.stage.stage import CreateStageCommand, StageCommand
 
 COMMANDS: list[Command] = [
     HelpCommand(),
     HelloCommand(),
     CloudflareCommand(),
     NovelCommand(),
+    StageCommand(),
 ]
 
 __all__ = [
@@ -24,9 +27,12 @@ __all__ = [
     "CloudflarePairCommand",
     "Command",
     "CreateNovelCommand",
+    "CreateRegexStageCommand",
+    "CreateStageCommand",
     "HelloCommand",
     "HelpCommand",
     "ListNovelsCommand",
     "NovelCommand",
+    "StageCommand",
     "pick_command",
 ]
