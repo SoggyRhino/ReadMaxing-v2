@@ -11,6 +11,7 @@ repositories {
 }
 
 dependencies {
+    implementation(libs.jsoup)
     testImplementation(libs.kotlin.test)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)

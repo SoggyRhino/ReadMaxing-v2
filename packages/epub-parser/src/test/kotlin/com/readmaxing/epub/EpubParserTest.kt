@@ -395,6 +395,42 @@ class EpubParserTest {
     }
 
     @Test
+    fun `simplifies chapter HTML only when simplifyHtml flag is enabled`() {
+        val chapterHtml = "<html><body><div><div><div class=\"wrap\"><p class=\"p1\">Deep <span>Text</span></p></div></div></div></body></html>"
+        val epubBytes = buildEpub(
+            "META-INF/container.xml" to """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles>
+                    <rootfile full-path="content.opf" media-type="application/oebps-package+xml"/>
+                  </rootfiles>
+                </container>
+            """.trimIndent().toByteArray(),
+            "content.opf" to """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <package version="3.0" xmlns="http://www.idpf.org/2007/opf">
+                  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                    <dc:title>Simplify Flag Test</dc:title>
+                  </metadata>
+                  <manifest>
+                    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+                  </manifest>
+                  <spine>
+                    <itemref idref="ch1"/>
+                  </spine>
+                </package>
+            """.trimIndent().toByteArray(),
+            "ch1.xhtml" to chapterHtml.toByteArray(),
+        )
+
+        val raw = EpubParser.fromBytes(epubBytes).parse()
+        assertEquals(chapterHtml, raw.chapters[0].content)
+
+        val simplified = EpubParser.fromBytes(epubBytes, simplifyHtml = true).parse()
+        assertEquals("<html><head></head><body><p>Deep Text</p></body></html>", simplified.chapters[0].content)
+    }
+
+    @Test
     fun `throws IllegalStateException when container xml is missing`() {
         val invalidZip = buildEpub("dummy.txt" to "hello".toByteArray())
         assertThrows(IllegalStateException::class.java) {

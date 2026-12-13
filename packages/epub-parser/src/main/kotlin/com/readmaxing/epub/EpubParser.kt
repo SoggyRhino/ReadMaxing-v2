@@ -4,12 +4,22 @@ import java.io.File
 import java.io.InputStream
 
 class EpubParser private constructor(
+    private val simplifyHtml: Boolean = false,
     archiveProvider: () -> ZipArchive,
 ) {
     private val archive: ZipArchive by lazy(archiveProvider)
 
-    constructor(inputStream: InputStream) : this({ ZipArchive.fromStream(inputStream) })
-    constructor(archive: ZipArchive) : this({ archive })
+    @JvmOverloads
+    constructor(
+        inputStream: InputStream,
+        simplifyHtml: Boolean = false,
+    ) : this(simplifyHtml, { ZipArchive.fromStream(inputStream) })
+
+    @JvmOverloads
+    constructor(
+        archive: ZipArchive,
+        simplifyHtml: Boolean = false,
+    ) : this(simplifyHtml, { archive })
 
     companion object {
         private const val CONTAINER_FILE_PATH = "META-INF/container.xml"
@@ -19,13 +29,21 @@ class EpubParser private constructor(
         private val WHITESPACE_REGEX = Regex("\\s+")
 
         @JvmStatic
-        fun fromFile(file: File): EpubParser {
-            return EpubParser { ZipArchive.fromFile(file) }
+        @JvmOverloads
+        fun fromFile(
+            file: File,
+            simplifyHtml: Boolean = false,
+        ): EpubParser {
+            return EpubParser(simplifyHtml) { ZipArchive.fromFile(file) }
         }
 
         @JvmStatic
-        fun fromBytes(bytes: ByteArray): EpubParser {
-            return EpubParser { ZipArchive.fromBytes(bytes) }
+        @JvmOverloads
+        fun fromBytes(
+            bytes: ByteArray,
+            simplifyHtml: Boolean = false,
+        ): EpubParser {
+            return EpubParser(simplifyHtml) { ZipArchive.fromBytes(bytes) }
         }
     }
 
@@ -88,12 +106,16 @@ class EpubParser private constructor(
         )
     }
 
-    // TODO: Parse/clean chapter XHTML content and extract referenced image paths
     private fun parseChapterContent(
         archive: ZipArchive,
         item: ManifestItem,
     ): String {
-        return archive.readText(item.resolvedPath).orEmpty()
+        val rawHtml = archive.readText(item.resolvedPath).orEmpty()
+        return if (simplifyHtml) {
+            HtmlSimplifier.simplify(rawHtml)
+        } else {
+            rawHtml
+        }
     }
 
     private fun parseRootFilePath(archive: ZipArchive): String {
@@ -289,11 +311,14 @@ class EpubParser private constructor(
 
         fun walkListItems(olElement: XmlElement) {
             for (li in olElement.children("li")) {
-                val link = li.firstChild("a") ?: continue
-                val href = link.attr("href") ?: continue
-                val item = resolveManifestItem(archive, navBaseDir, href, itemsByPath) ?: continue
-
-                sections.add(Section(item = item, title = link.text))
+                val link = li.firstChild("a")
+                val href = link?.attr("href")
+                if (link != null && href != null) {
+                    val item = resolveManifestItem(archive, navBaseDir, href, itemsByPath)
+                    if (item != null) {
+                        sections.add(Section(item = item, title = link.text))
+                    }
+                }
                 li.children("ol").forEach(::walkListItems)
             }
         }
@@ -339,10 +364,10 @@ class EpubParser private constructor(
                 val src = navPoint.firstChild("content")?.attr("src")
 
                 if (src != null) {
-                    val item = resolveManifestItem(archive, ncxBaseDir, src, itemsByPath) ?: continue
-                    sections.add(
-                        Section(item = item, title = title),
-                    )
+                    val item = resolveManifestItem(archive, ncxBaseDir, src, itemsByPath)
+                    if (item != null) {
+                        sections.add(Section(item = item, title = title))
+                    }
                 }
 
                 walkNavPoints(navPoint)
