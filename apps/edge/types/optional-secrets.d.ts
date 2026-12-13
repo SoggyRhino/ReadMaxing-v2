@@ -1,0 +1,11 @@
+// Optional runtime secrets that are intentionally not listed in wrangler `secrets.required`
+// so they can be deleted once initial bootstrapping is complete.
+interface ApiEnv {
+  BOOTSTRAP_SECRET?: string;
+}
+
+declare namespace Cloudflare {
+  interface Env {
+    BOOTSTRAP_SECRET?: string;
+  }
+}

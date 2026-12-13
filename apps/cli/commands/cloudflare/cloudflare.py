@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from commands.base import Command
 from commands.cloudflare.health import CloudflareHealthCommand
+from commands.cloudflare.pair import CloudflarePairCommand
 
 
 class CloudflareCommand(Command):
@@ -10,5 +11,8 @@ class CloudflareCommand(Command):
             name="cloudflare",
             description="Cloudflare Worker commands",
             aliases=("cf",),
-            subcommands=[CloudflareHealthCommand()],
+            subcommands=[
+                CloudflareHealthCommand(),
+                CloudflarePairCommand(),
+            ],
         )

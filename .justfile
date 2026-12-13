@@ -85,6 +85,14 @@ edge-db-remote:
 cli *args:
     uv --directory apps/cli run python cli.py {{args}}
 
+# Mint a single-use pairing code and display a terminal QR code (e.g. just pair --role admin)
+pair *args:
+    uv --directory apps/cli run python cli.py cf pair {{args}}
+
+# Generate a 256-bit BOOTSTRAP_SECRET (32 random bytes, base64url)
+gen-bootstrap:
+    @python -c "import secrets; print('rm_boot_' + secrets.token_urlsafe(32))"
+
 # Install Python CLI dependencies into apps/cli/.venv
 cli-install:
     uv venv apps/cli/.venv --allow-existing

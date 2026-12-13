@@ -1,9 +1,19 @@
-import { exports } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { env, exports } from "cloudflare:workers";
+import { beforeEach, describe, expect, it } from "vitest";
+import { app, PUBLIC_ROUTES } from "../workers/api";
+
+const BOOTSTRAP_SECRET = "rm_boot_test_bootstrap_secret_value_32chars";
 
 describe("readmaxing-edge API worker", () => {
-  it("returns ok from GET /health", async () => {
-    const res = await exports.default.fetch("http://example.com/health");
+  beforeEach(async () => {
+    await env.DB.prepare("DELETE FROM auth_tokens").run();
+    await env.DB.prepare("DELETE FROM pairing_codes").run();
+  });
+
+  it("returns ok from GET /health without auth", async () => {
+    const res = await exports.default.fetch("http://example.com/health", {
+      headers: { "CF-Connecting-IP": "198.51.100.1" },
+    });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       ok: true,
@@ -11,12 +21,78 @@ describe("readmaxing-edge API worker", () => {
     });
   });
 
-  it("returns 404 JSON for unknown routes", async () => {
-    const res = await exports.default.fetch("http://example.com/does-not-exist");
-    expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({
+  it("denies unknown routes by default without auth and returns 404 when authenticated", async () => {
+    const unauthRes = await exports.default.fetch("http://example.com/does-not-exist", {
+      headers: { "CF-Connecting-IP": "198.51.100.2" },
+    });
+    expect(unauthRes.status).toBe(401);
+
+    // Bootstrap cannot access non-bootstrap routes
+    const bootstrapRes = await exports.default.fetch("http://example.com/does-not-exist", {
+      headers: {
+        Authorization: `Bearer ${BOOTSTRAP_SECRET}`,
+        "CF-Connecting-IP": "198.51.100.2",
+      },
+    });
+    expect(bootstrapRes.status).toBe(401);
+
+    // Pair an ADMIN token and verify authenticated unknown route returns 404
+    const pairRes = await exports.default.fetch("http://example.com/auth/pair", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${BOOTSTRAP_SECRET}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.2",
+      },
+      body: JSON.stringify({ role: "ADMIN" }),
+    });
+    const { code } = (await pairRes.json()) as { code: string };
+
+    const redeemRes = await exports.default.fetch("http://example.com/auth/redeem", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.2",
+      },
+      body: JSON.stringify({ code, device_name: "api-test-admin" }),
+    });
+    const { token } = (await redeemRes.json()) as { token: string };
+
+    const authedNotFoundRes = await exports.default.fetch("http://example.com/does-not-exist", {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "CF-Connecting-IP": "198.51.100.2",
+      },
+    });
+    expect(authedNotFoundRes.status).toBe(404);
+    expect(await authedNotFoundRes.json()).toEqual({
       error: "Not Found",
       path: "/does-not-exist",
     });
+  });
+
+  it("enforces authentication on every registered non-public route", async () => {
+    const seen = new Set<string>();
+    const nonPublicRoutes: Array<{ method: string; path: string }> = [];
+
+    for (const route of app.routes) {
+      if (route.method === "ALL" || route.path.includes("*")) continue;
+      const key = `${route.method.toUpperCase()} ${route.path}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!PUBLIC_ROUTES.has(key)) {
+        nonPublicRoutes.push({ method: route.method.toUpperCase(), path: route.path });
+      }
+    }
+
+    expect(nonPublicRoutes.length).toBeGreaterThan(0);
+
+    for (const route of nonPublicRoutes) {
+      const res = await exports.default.fetch(`http://example.com${route.path}`, {
+        method: route.method,
+        headers: { "CF-Connecting-IP": "198.51.100.3" },
+      });
+      expect(res.status, `Expected 401 on unauthenticated ${route.method} ${route.path}`).toBe(401);
+    }
   });
 });

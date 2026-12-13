@@ -1,6 +1,29 @@
 import { Hono } from "hono";
+import { defaultDenyAuth, rateLimitMiddleware, type AppEnv } from "./auth/middleware";
+import { authRoutes } from "./auth/routes";
 
-const app = new Hono<{ Bindings: ApiEnv }>();
+export const PUBLIC_ROUTES: ReadonlySet<string> = new Set([
+  "GET /health",
+  "POST /auth/redeem",
+]);
+
+export const BOOTSTRAP_ROUTES: ReadonlySet<string> = new Set([
+  "POST /auth/pair",
+  "POST /auth/revoke",
+  "GET /auth/tokens",
+  "GET /auth/me",
+]);
+
+export const app = new Hono<AppEnv>();
+
+app.use("*", rateLimitMiddleware());
+app.use(
+  "*",
+  defaultDenyAuth({
+    publicRoutes: PUBLIC_ROUTES,
+    bootstrapRoutes: BOOTSTRAP_ROUTES,
+  }),
+);
 
 app.get("/health", async (c) => {
   const row = await c.env.DB.prepare("SELECT 1 AS ok").first<{ ok: number }>();
@@ -9,6 +32,8 @@ app.get("/health", async (c) => {
     service: "readmaxing-edge",
   });
 });
+
+app.route("/auth", authRoutes);
 
 app.notFound((c) =>
   c.json(

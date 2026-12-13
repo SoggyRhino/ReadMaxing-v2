@@ -3,6 +3,7 @@ from __future__ import annotations
 from commands.base import Command, pick_command
 from commands.cloudflare.cloudflare import CloudflareCommand
 from commands.cloudflare.health import CloudflareHealthCommand
+from commands.cloudflare.pair import CloudflarePairCommand
 from commands.hello import HelloCommand
 from commands.help import HelpCommand
 from commands.novel.create_novel import CreateNovelCommand
@@ -20,6 +21,7 @@ __all__ = [
     "COMMANDS",
     "CloudflareCommand",
     "CloudflareHealthCommand",
+    "CloudflarePairCommand",
     "Command",
     "CreateNovelCommand",
     "HelloCommand",

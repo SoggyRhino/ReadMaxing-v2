@@ -14,13 +14,14 @@ export default defineConfig(async () => {
               miniflare: {
                 bindings: {
                   TEST_MIGRATIONS: migrations,
+                  BOOTSTRAP_SECRET: "rm_boot_test_bootstrap_secret_value_32chars",
                 },
               },
             }),
           ],
           test: {
             name: "api",
-            include: ["test/api.test.ts"],
+            include: ["test/**/*.test.ts"],
             setupFiles: ["./test/setup.ts"],
           },
         },

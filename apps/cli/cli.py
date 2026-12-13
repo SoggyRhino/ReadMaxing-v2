@@ -21,7 +21,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     token = args[0]
     for cmd in COMMANDS:
         if cmd.matches(token):
-            result = cmd.execute()
+            result = cmd.execute(args[1:])
             return 0 if result is None else result
 
     print(f"Unknown command: {token}\n", file=sys.stderr)

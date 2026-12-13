@@ -195,3 +195,24 @@ CREATE TABLE chapter_receipts
     FOREIGN KEY (failure_id) REFERENCES chapter_failures (id) ON DELETE CASCADE,
     CHECK (NOT (audio_id IS NOT NULL AND failure_id IS NOT NULL))
 );
+
+CREATE TABLE auth_tokens
+(
+    id           TEXT PRIMARY KEY,
+    name         TEXT    NOT NULL,
+    role         TEXT    NOT NULL CHECK (role IN ('ADMIN', 'WORKER')),
+    token_hash   TEXT    NOT NULL UNIQUE,
+    created_at   INTEGER NOT NULL,
+    last_used_at INTEGER,
+    revoked_at   INTEGER
+);
+
+CREATE TABLE pairing_codes
+(
+    code       TEXT PRIMARY KEY,
+    role       TEXT    NOT NULL CHECK (role IN ('ADMIN', 'WORKER')),
+    label      TEXT,
+    expires_at INTEGER NOT NULL,
+    used_at    INTEGER,
+    created_at INTEGER NOT NULL
+);

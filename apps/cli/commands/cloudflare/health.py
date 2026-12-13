@@ -1,30 +1,12 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 from commands.base import Command
-
-
-def _get_worker_url() -> str:
-    url = os.environ.get("WORKER_URL", "").strip()
-    if url:
-        return url
-
-    env_file = Path(__file__).resolve().parents[4] / ".env.local"
-    if env_file.is_file():
-        for line in env_file.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            key, value = line.split("=", 1)
-            if key.strip() == "WORKER_URL":
-                return value.strip().strip('"').strip("'")
-    return ""
+from commands.cloudflare.env import get_env_value
 
 
 class CloudflareHealthCommand(Command):
@@ -35,7 +17,7 @@ class CloudflareHealthCommand(Command):
         )
 
     def run(self) -> int:
-        worker_url = _get_worker_url()
+        worker_url = get_env_value("WORKER_URL")
         if not worker_url:
             print("WORKER_URL is not set in environment or .env.local", file=sys.stderr)
             return 1

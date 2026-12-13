@@ -32,8 +32,17 @@ class Command:
     def label(self) -> str:
         return ", ".join((self.name, *self.aliases))
 
-    def execute(self) -> int | None:
+    def execute(self, args: Sequence[str] = ()) -> int | None:
         if self.subcommands:
+            if args:
+                sub_token = args[0]
+                for sub in self.subcommands:
+                    if sub.matches(sub_token):
+                        return sub.execute(args[1:])
+                print(f"Unknown subcommand for {self.name}: {sub_token}", file=sys.stderr)
+                for sub in self.subcommands:
+                    print(f"  {sub.name} ({sub.description})", file=sys.stderr)
+                return 1
             if not (sys.stdin.isatty() and sys.stdout.isatty()):
                 print(f"{self.name} ({self.description})")
                 for sub in self.subcommands:
