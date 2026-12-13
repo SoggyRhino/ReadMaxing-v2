@@ -1,6 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-import { app, PUBLIC_ROUTES } from "../workers/api";
+import { app, PUBLIC_ROUTES } from "../workers/api/api";
 
 const BOOTSTRAP_SECRET = "rm_boot_test_bootstrap_secret_value_32chars";
 

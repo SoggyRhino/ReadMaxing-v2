@@ -1,7 +1,7 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "readmaxing-edge",
-  "main": "workers/api.ts",
+  "main": "workers/api/api.ts",
   "compatibility_date": "2026-12-12",
   "compatibility_flags": ["nodejs_compat"],
   "observability": {
