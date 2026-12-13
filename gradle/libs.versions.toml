@@ -2,12 +2,16 @@
 kotlin = "2.4.10"
 junit = "6.0.1"
 jsoup = "1.24.1"
+clikt = "5.0.3"
+gson = "2.12.1"
 
 [libraries]
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
+clikt = { module = "com.github.ajalt.clikt:clikt", version.ref = "clikt" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 
 [plugins]
 kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
