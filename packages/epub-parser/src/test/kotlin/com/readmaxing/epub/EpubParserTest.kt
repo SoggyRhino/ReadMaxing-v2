@@ -247,7 +247,7 @@ class EpubParserTest {
     }
 
     @Test
-    fun `falls back to NCX when nav document is malformed or lacks toc`() {
+    fun `throws when nav document is malformed XML`() {
         val epubBytes = buildEpub(
             "META-INF/container.xml" to """
                 <?xml version="1.0" encoding="UTF-8"?>
@@ -261,7 +261,7 @@ class EpubParserTest {
                 <?xml version="1.0" encoding="UTF-8"?>
                 <package version="3.0" xmlns="http://www.idpf.org/2007/opf">
                   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-                    <dc:title>Fallback Test</dc:title>
+                    <dc:title>Malformed Nav Test</dc:title>
                   </metadata>
                   <manifest>
                     <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
@@ -288,10 +288,9 @@ class EpubParserTest {
             "ch1.xhtml" to "<html><body>Body</body></html>".toByteArray(),
         )
 
-        val novel = EpubParser.fromBytes(epubBytes).parse()
-
-        assertEquals(1, novel.chapters.size)
-        assertEquals("NCX Chapter 1", novel.chapters[0].title)
+        assertThrows(Exception::class.java) {
+            EpubParser.fromBytes(epubBytes).parse()
+        }
     }
 
     @Test
@@ -436,6 +435,71 @@ class EpubParserTest {
         assertThrows(IllegalStateException::class.java) {
             EpubParser.fromBytes(invalidZip).parse()
         }
+    }
+
+    @Test
+    fun `resolves wrapped links in EPUB 3 nav li elements and detects chapter encodings`() {
+        val isoChapter = "<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><html><body><p>Caf\u00E9</p></body></html>"
+            .toByteArray(Charsets.ISO_8859_1)
+        val utf16Chapter = byteArrayOf(0xFF.toByte(), 0xFE.toByte()) +
+            "<html><body><p>Na\u00EFve</p></body></html>".toByteArray(Charsets.UTF_16LE)
+
+        val epubBytes = buildEpub(
+            "META-INF/container.xml" to """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles>
+                    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+                  </rootfiles>
+                </container>
+            """.trimIndent().toByteArray(),
+            "OEBPS/content.opf" to """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <package version="3.0" xmlns="http://www.idpf.org/2007/opf">
+                  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                    <dc:title>Encoding &amp; Nav Test</dc:title>
+                  </metadata>
+                  <manifest>
+                    <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+                    <item id="ch1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="ch2" href="Text/ch2.xhtml" media-type="application/xhtml+xml"/>
+                  </manifest>
+                  <spine>
+                    <itemref idref="ch1"/>
+                    <itemref idref="ch2"/>
+                  </spine>
+                </package>
+            """.trimIndent().toByteArray(),
+            "OEBPS/nav.xhtml" to """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                  <body>
+                    <nav epub:type="toc">
+                      <ol>
+                        <li><span><a href="Text/ch1.xhtml">Wrapped Chapter 1</a></span></li>
+                        <li>
+                          <span>Part Header</span>
+                          <ol>
+                            <li><a href="Text/ch2.xhtml">Chapter 2</a></li>
+                          </ol>
+                        </li>
+                      </ol>
+                    </nav>
+                  </body>
+                </html>
+            """.trimIndent().toByteArray(),
+            "OEBPS/Text/ch1.xhtml" to isoChapter,
+            "OEBPS/Text/ch2.xhtml" to utf16Chapter,
+        )
+
+        val parser = epubBytes.inputStream().use { EpubParser(it) }
+        val novel = parser.parse()
+
+        assertEquals(2, novel.chapters.size)
+        assertEquals("Wrapped Chapter 1", novel.chapters[0].title)
+        assertTrue(novel.chapters[0].content.contains("Café"))
+        assertEquals("Chapter 2", novel.chapters[1].title)
+        assertTrue(novel.chapters[1].content.contains("Naïve"))
     }
 
     private fun buildEpub(vararg entries: Pair<String, ByteArray>): ByteArray {

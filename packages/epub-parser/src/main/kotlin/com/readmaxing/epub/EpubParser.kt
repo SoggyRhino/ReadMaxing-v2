@@ -3,23 +3,15 @@ package com.readmaxing.epub
 import java.io.File
 import java.io.InputStream
 
-class EpubParser private constructor(
+class EpubParser @JvmOverloads constructor(
+    private val archive: ZipArchive,
     private val simplifyHtml: Boolean = false,
-    archiveProvider: () -> ZipArchive,
 ) {
-    private val archive: ZipArchive by lazy(archiveProvider)
-
     @JvmOverloads
     constructor(
         inputStream: InputStream,
         simplifyHtml: Boolean = false,
-    ) : this(simplifyHtml, { ZipArchive.fromStream(inputStream) })
-
-    @JvmOverloads
-    constructor(
-        archive: ZipArchive,
-        simplifyHtml: Boolean = false,
-    ) : this(simplifyHtml, { archive })
+    ) : this(ZipArchive.fromStream(inputStream), simplifyHtml)
 
     companion object {
         private const val CONTAINER_FILE_PATH = "META-INF/container.xml"
@@ -34,7 +26,7 @@ class EpubParser private constructor(
             file: File,
             simplifyHtml: Boolean = false,
         ): EpubParser {
-            return EpubParser(simplifyHtml) { ZipArchive.fromFile(file) }
+            return EpubParser(ZipArchive.fromFile(file), simplifyHtml)
         }
 
         @JvmStatic
@@ -43,13 +35,12 @@ class EpubParser private constructor(
             bytes: ByteArray,
             simplifyHtml: Boolean = false,
         ): EpubParser {
-            return EpubParser(simplifyHtml) { ZipArchive.fromBytes(bytes) }
+            return EpubParser(ZipArchive.fromBytes(bytes), simplifyHtml)
         }
     }
 
     fun parse(): Novel {
-        val archive = this.archive
-        val rootFilePath = parseRootFilePath(archive)
+        val rootFilePath = parseRootFilePath()
         val baseDirectory = archive.parentDirectory(rootFilePath)
 
         val rootBytes = archive.findBytes(rootFilePath)
@@ -57,41 +48,30 @@ class EpubParser private constructor(
         val packageElement = XmlDocument.parse(rootBytes).root
 
         val metadata = parseMetadata(packageElement)
-        val manifestItems = parseManifest(packageElement, archive, baseDirectory)
-        val itemsById = manifestItems.associateBy { it.id }
-        val itemsByPath = manifestItems.associateBy { it.resolvedPath }
-
-        val spineSections = parseSpine(packageElement, itemsById)
-        val sections = resolveChapters(
-            packageElement = packageElement,
-            archive = archive,
-            manifestItems = manifestItems,
-            itemsById = itemsById,
-            itemsByPath = itemsByPath,
-            spineSections = spineSections,
-        )
+        val manifest = parseManifest(packageElement, baseDirectory)
+        val spineSections = parseSpine(packageElement, manifest)
+        val sections = resolveChapters(packageElement, manifest, spineSections)
 
         val images = buildMap {
-            for ((id, href, resolvedPath, mediaType) in manifestItems) {
-                if (mediaType.startsWith("image/", ignoreCase = true)) {
-                    val data = archive.findBytes(resolvedPath) ?: continue
-                    put(
-                        resolvedPath,
-                        Image(
-                            id = id,
-                            href = href,
-                            mediaType = mediaType,
-                            bytes = data,
-                        ),
-                    )
-                }
+            for ((id, href, resolvedPath, mediaType) in manifest.items) {
+                if (!mediaType.startsWith("image/", ignoreCase = true)) continue
+                val data = archive.findBytes(resolvedPath) ?: continue
+                put(
+                    resolvedPath,
+                    Image(
+                        id = id,
+                        href = href,
+                        mediaType = mediaType,
+                        bytes = data,
+                    ),
+                )
             }
         }
 
         val chapters = sections.map { section ->
             Chapter(
                 title = section.title.orEmpty(),
-                content = parseChapterContent(archive, section.item),
+                content = parseChapterContent(section.item),
                 imagesRefs = emptyList(),
             )
         }
@@ -106,10 +86,7 @@ class EpubParser private constructor(
         )
     }
 
-    private fun parseChapterContent(
-        archive: ZipArchive,
-        item: ManifestItem,
-    ): String {
+    private fun parseChapterContent(item: ManifestItem): String {
         val rawHtml = archive.readText(item.resolvedPath).orEmpty()
         return if (simplifyHtml) {
             HtmlSimplifier.simplify(rawHtml)
@@ -118,7 +95,7 @@ class EpubParser private constructor(
         }
     }
 
-    private fun parseRootFilePath(archive: ZipArchive): String {
+    private fun parseRootFilePath(): String {
         val containerBytes = archive.findBytes(CONTAINER_FILE_PATH)
             ?: throw IllegalStateException("Container file '$CONTAINER_FILE_PATH' not found.")
         val rootFileElement = XmlDocument.parse(containerBytes).root
@@ -139,17 +116,17 @@ class EpubParser private constructor(
 
         for (element in metadataElement.descendants()) {
             val isDublinCore = element.namespaceUri == DC_NAMESPACE ||
-                    element.prefix == "dc" ||
-                    element.tagName.startsWith("dc:")
+                element.prefix == "dc" ||
+                element.tagName.startsWith("dc:")
 
-            if (isDublinCore) {
-                val text = element.text
-                if (text.isEmpty()) continue
-                when (element.localName) {
-                    "title" -> if (title.isEmpty()) title = text
-                    "creator" -> authors.add(text)
-                    "subject" -> tags.add(text)
-                }
+            if (!isDublinCore) continue
+            val text = element.text
+            if (text.isEmpty()) continue
+
+            when (element.localName) {
+                "title" -> if (title.isEmpty()) title = text
+                "creator" -> authors.add(text)
+                "subject" -> tags.add(text)
             }
         }
 
@@ -158,13 +135,12 @@ class EpubParser private constructor(
 
     private fun parseManifest(
         packageElement: XmlElement,
-        archive: ZipArchive,
         baseDirectory: String,
-    ): List<ManifestItem> {
+    ): Manifest {
         val manifestElement = packageElement.firstChild("manifest")
-            ?: return emptyList()
+            ?: return Manifest(emptyList())
 
-        return manifestElement.children("item").mapNotNull { element ->
+        val items = manifestElement.children("item").mapNotNull { element ->
             val id = element.attr("id") ?: return@mapNotNull null
             val href = element.attr("href") ?: return@mapNotNull null
             val mediaType = element.attr("media-type").orEmpty()
@@ -182,29 +158,23 @@ class EpubParser private constructor(
                 properties = properties,
             )
         }
+
+        return Manifest(items)
     }
 
     private fun parseSpine(
         packageElement: XmlElement,
-        itemsById: Map<String, ManifestItem>,
+        manifest: Manifest,
     ): List<Section> {
         val spineElement = packageElement.firstChild("spine")
             ?: return emptyList()
 
-        val sections = mutableListOf<Section>()
-        for (itemRef in spineElement.children("itemref")) {
-            val idRef = itemRef.attr("idref") ?: continue
-
-            sections.add(
-                Section(
-                    item = itemsById[idRef] ?: continue, linear = (itemRef.attr("linear") ?: "yes").equals(
-                        "yes",
-                        ignoreCase = true
-                    )
-                ),
-            )
+        return spineElement.children("itemref").mapNotNull { itemRef ->
+            val idRef = itemRef.attr("idref") ?: return@mapNotNull null
+            val item = manifest.byId[idRef] ?: return@mapNotNull null
+            val isLinear = !itemRef.attr("linear").equals("no", ignoreCase = true)
+            Section(item = item, linear = isLinear)
         }
-        return sections
     }
 
     /**
@@ -217,32 +187,23 @@ class EpubParser private constructor(
      */
     private fun resolveChapters(
         packageElement: XmlElement,
-        archive: ZipArchive,
-        manifestItems: List<ManifestItem>,
-        itemsById: Map<String, ManifestItem>,
-        itemsByPath: Map<String, ManifestItem>,
+        manifest: Manifest,
         spineSections: List<Section>,
     ): List<Section> {
-        val tocSections = parseTocSections(
-            packageElement = packageElement,
-            archive = archive,
-            manifestItems = manifestItems,
-            itemsById = itemsById,
-            itemsByPath = itemsByPath,
-        )
+        val tocSections = parseTocSections(packageElement, manifest)
 
         val linearSpine = spineSections.filter { "nav" !in it.item.properties && it.linear }
         val orderedSpine = linearSpine.ifEmpty { spineSections }
 
         if (orderedSpine.isEmpty()) {
-            val seenPaths = hashSetOf<String>()
-            return tocSections.filter { seenPaths.add(it.item.resolvedPath) }
+            return tocSections.distinctBy { it.item.resolvedPath }
         }
 
         val titlesByPath = buildMap {
-            for ((item, title) in tocSections) {
+            for (section in tocSections) {
+                val title = section.title
                 if (!title.isNullOrBlank()) {
-                    putIfAbsent(item.resolvedPath, title)
+                    putIfAbsent(section.item.resolvedPath, title)
                 }
             }
         }
@@ -255,17 +216,12 @@ class EpubParser private constructor(
 
     private fun parseTocSections(
         packageElement: XmlElement,
-        archive: ZipArchive,
-        manifestItems: List<ManifestItem>,
-        itemsById: Map<String, ManifestItem>,
-        itemsByPath: Map<String, ManifestItem>,
+        manifest: Manifest,
     ): List<Section> {
         // Attempt 1: EPUB 3 Navigation document
-        val navItem = manifestItems.firstOrNull { "nav" in it.properties }
+        val navItem = manifest.items.firstOrNull { "nav" in it.properties }
         if (navItem != null) {
-            val navSections = runCatching {
-                parseEpub3Nav(archive, navItem, itemsByPath)
-            }.getOrDefault(emptyList())
+            val navSections = parseEpub3Nav(navItem, manifest)
             if (navSections.isNotEmpty()) {
                 return navSections
             }
@@ -273,12 +229,10 @@ class EpubParser private constructor(
 
         // Attempt 2: EPUB 2 NCX TOC document
         val tocId = packageElement.firstChild("spine")?.attr("toc")
-        val ncxItem = tocId?.let { itemsById[it] }
-            ?: manifestItems.firstOrNull { it.mediaType.equals(NCX_MEDIA_TYPE, ignoreCase = true) }
+        val ncxItem = tocId?.let { manifest.byId[it] }
+            ?: manifest.items.firstOrNull { it.mediaType.equals(NCX_MEDIA_TYPE, ignoreCase = true) }
         if (ncxItem != null) {
-            val ncxSections = runCatching {
-                parseNcxNav(archive, ncxItem, itemsByPath)
-            }.getOrDefault(emptyList())
+            val ncxSections = parseNcxNav(ncxItem, manifest)
             if (ncxSections.isNotEmpty()) {
                 return ncxSections
             }
@@ -288,9 +242,8 @@ class EpubParser private constructor(
     }
 
     private fun parseEpub3Nav(
-        archive: ZipArchive,
         navItem: ManifestItem,
-        itemsByPath: Map<String, ManifestItem>,
+        manifest: Manifest,
     ): List<Section> {
         val navBytes = archive.findBytes(navItem.resolvedPath) ?: return emptyList()
         val navElements = XmlDocument.parse(navBytes).root.descendants("nav")
@@ -309,12 +262,23 @@ class EpubParser private constructor(
         val navBaseDir = archive.parentDirectory(navItem.resolvedPath)
         val sections = mutableListOf<Section>()
 
+        fun findDirectLink(element: XmlElement): XmlElement? {
+            for (child in element.children()) {
+                when (child.localName) {
+                    "a" -> return child
+                    "ol" -> continue
+                    else -> findDirectLink(child)?.let { return it }
+                }
+            }
+            return null
+        }
+
         fun walkListItems(olElement: XmlElement) {
             for (li in olElement.children("li")) {
-                val link = li.firstChild("a")
+                val link = findDirectLink(li)
                 val href = link?.attr("href")
                 if (link != null && href != null) {
-                    val item = resolveManifestItem(archive, navBaseDir, href, itemsByPath)
+                    val item = manifest.resolve(archive, navBaseDir, href)
                     if (item != null) {
                         sections.add(Section(item = item, title = link.text))
                     }
@@ -325,17 +289,13 @@ class EpubParser private constructor(
 
         val topLevelOls = tocNav.children("ol")
         if (topLevelOls.isNotEmpty()) {
-            topLevelOls.forEach { walkListItems(it) }
+            topLevelOls.forEach(::walkListItems)
         } else {
             // Fallback for non-standard nav markup
             for (link in tocNav.descendants("a")) {
                 val href = link.attr("href") ?: continue
-                sections.add(
-                    Section(
-                        item = resolveManifestItem(archive, navBaseDir, href, itemsByPath) ?: continue,
-                        title = link.text
-                    )
-                )
+                val item = manifest.resolve(archive, navBaseDir, href) ?: continue
+                sections.add(Section(item = item, title = link.text))
             }
         }
 
@@ -343,9 +303,8 @@ class EpubParser private constructor(
     }
 
     private fun parseNcxNav(
-        archive: ZipArchive,
         ncxItem: ManifestItem,
-        itemsByPath: Map<String, ManifestItem>,
+        manifest: Manifest,
     ): List<Section> {
         val ncxBytes = archive.findBytes(ncxItem.resolvedPath) ?: return emptyList()
         val navMap = XmlDocument.parse(ncxBytes).root
@@ -364,7 +323,7 @@ class EpubParser private constructor(
                 val src = navPoint.firstChild("content")?.attr("src")
 
                 if (src != null) {
-                    val item = resolveManifestItem(archive, ncxBaseDir, src, itemsByPath)
+                    val item = manifest.resolve(archive, ncxBaseDir, src)
                     if (item != null) {
                         sections.add(Section(item = item, title = title))
                     }
@@ -378,22 +337,17 @@ class EpubParser private constructor(
         return sections
     }
 
-    private fun resolveManifestItem(
-        archive: ZipArchive,
-        baseDir: String,
-        href: String,
-        itemsByPath: Map<String, ManifestItem>,
-    ): ManifestItem? {
-        val resolved = archive.resolvePath(baseDir, href)
-        if (resolved.isEmpty()) return null
+    private class Manifest(val items: List<ManifestItem>) {
+        val byId: Map<String, ManifestItem> = items.associateBy { it.id }
+        private val byPath: Map<String, ManifestItem> = items.associateBy { it.resolvedPath }
+        private val byLowerPath: Map<String, ManifestItem> = items.associateBy { it.resolvedPath.lowercase() }
 
-        return itemsByPath[resolved]
-            ?: itemsByPath.entries.firstOrNull { (path, _) ->
-                path.equals(resolved, ignoreCase = true)
-            }?.value
-            ?: itemsByPath.entries.firstOrNull { (path, _) ->
-                path.endsWith("/$resolved", ignoreCase = true)
-            }?.value
+        fun resolve(archive: ZipArchive, baseDir: String, href: String): ManifestItem? {
+            if (href.substringBefore('#').isBlank()) return null
+            val resolved = archive.resolvePath(baseDir, href)
+            if (resolved.isEmpty()) return null
+            return byPath[resolved] ?: byLowerPath[resolved.lowercase()]
+        }
     }
 
     private data class ParsedMetadata(
@@ -442,9 +396,9 @@ data class Image(
         if (this === other) return true
         if (other !is Image) return false
         return id == other.id &&
-                href == other.href &&
-                mediaType == other.mediaType &&
-                bytes.contentEquals(other.bytes)
+            href == other.href &&
+            mediaType == other.mediaType &&
+            bytes.contentEquals(other.bytes)
     }
 
     override fun hashCode(): Int {

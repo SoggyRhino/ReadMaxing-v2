@@ -40,6 +40,38 @@ class ZipArchive private constructor(
             return ZipArchive(entries = entries, sha256 = hash)
         }
 
+        private val XML_ENCODING_REGEX = Regex(
+            """<\?xml[^?]*encoding\s*=\s*["']([^"']+)["']""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        private fun decodeBytes(bytes: ByteArray): String {
+            if (bytes.size >= 3 &&
+                bytes[0] == 0xEF.toByte() &&
+                bytes[1] == 0xBB.toByte() &&
+                bytes[2] == 0xBF.toByte()
+            ) {
+                return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+            }
+            if (bytes.size >= 2) {
+                if (bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+                    return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+                }
+                if (bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+                    return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+                }
+            }
+
+            val headerLength = minOf(bytes.size, 256)
+            val header = String(bytes, 0, headerLength, Charsets.ISO_8859_1)
+            val declaredCharset = XML_ENCODING_REGEX.find(header)
+                ?.groupValues
+                ?.get(1)
+                ?.let { name -> runCatching { Charset.forName(name) }.getOrNull() }
+
+            return String(bytes, declaredCharset ?: Charsets.UTF_8)
+        }
+
         @JvmStatic
         fun fromFile(file: File): ZipArchive {
             return fromStream(file.inputStream())
@@ -57,8 +89,9 @@ class ZipArchive private constructor(
             ?: entries.entries.firstOrNull { it.key.equals(normalized, ignoreCase = true) }?.value
     }
 
-    fun readText(path: String, charset: Charset = Charsets.UTF_8): String? {
-        return findBytes(path)?.toString(charset)
+    fun readText(path: String, charset: Charset? = null): String? {
+        val bytes = findBytes(path) ?: return null
+        return if (charset != null) bytes.toString(charset) else decodeBytes(bytes)
     }
 
     fun resolvePath(baseDir: String, relativePath: String): String {

@@ -141,4 +141,64 @@ class HtmlSimplifierTest {
         assertEquals("", HtmlSimplifier.simplify(""))
         assertEquals("", HtmlSimplifier.simplify("   \n\t  "))
     }
+
+    @Test
+    fun `handles XHTML self-closing tags without swallowing subsequent content`() {
+        val input = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <html xmlns="http://www.w3.org/1999/xhtml">
+              <head>
+                <script src="app.js"/>
+              </head>
+              <body>
+                <a id="ch1"/>
+                <div class="spacer"/>
+                <p>Visible paragraph</p>
+              </body>
+            </html>
+        """.trimIndent()
+
+        val result = HtmlSimplifier.simplify(input)
+
+        assertEquals(
+            "<html><head></head><body><p>Visible paragraph</p></body></html>",
+            result,
+        )
+    }
+
+    @Test
+    fun `preserves whitespace inside pre with nested code tags`() {
+        val input = "<pre><code>  fun main() {\n      println(\"hi\")\n  }</code></pre>"
+
+        val result = HtmlSimplifier.simplify(input)
+
+        assertEquals(
+            "<html><head></head><body><pre><code>  fun main() {\n      println(\"hi\")\n  }</code></pre></body></html>",
+            result,
+        )
+    }
+
+    @Test
+    fun `collapses whitespace in list items, unwraps bare anchors, and avoids double spaces across spans`() {
+        val input = """
+            <div>
+              <p><span>Hello </span><span> world</span> and <a id="target">anchored text</a></p>
+              <ul>
+                <li>
+                  Item    one
+                </li>
+              </ul>
+            </div>
+        """.trimIndent()
+
+        val result = HtmlSimplifier.simplify(input)
+
+        assertEquals(
+            "<html><head></head><body>" +
+                "<p>Hello world and anchored text</p>" +
+                "<ul><li>Item one</li></ul>" +
+                "</body></html>",
+            result,
+        )
+    }
 }
