@@ -1,0 +1,40 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "readmaxing-cron-feeder",
+  "main": "workers/cron-feeder.ts",
+  "compatibility_date": "2026-12-12",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.1
+    }
+  },
+  "triggers": {
+    "crons": ["*/5 * * * *"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "readmaxing-db",
+      "database_id": "cdf09c41-a885-45b9-be4f-18e5fe121973"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "WORK_QUEUE",
+        "queue": "readmaxing-window"
+      }
+    ]
+  },
+  "vars": {
+    "MAX_IN_FLIGHT": "25",
+    "DISPATCH_BATCH_SIZE": "10"
+  }
+}

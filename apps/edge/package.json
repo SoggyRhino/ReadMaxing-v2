@@ -2,14 +2,27 @@
   "name": "readmaxing-edge",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
-    "deploy": "wrangler deploy",
-    "typegen": "wrangler types",
-    "check": "tsc --noEmit"
+    "dev": "wrangler dev -c wrangler.api.jsonc -c wrangler.cron-feeder.jsonc --test-scheduled",
+    "dev:api": "wrangler dev -c wrangler.api.jsonc",
+    "dev:cron-feeder": "wrangler dev -c wrangler.cron-feeder.jsonc --test-scheduled",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typegen": "node -e \"require('fs').mkdirSync('types', { recursive: true })\" && wrangler types -c wrangler.api.jsonc --env-interface ApiEnv types/api.d.ts && wrangler types -c wrangler.cron-feeder.jsonc --env-interface CronFeederEnv --include-runtime=false --include-main-module=false types/cron-feeder.d.ts",
+    "check": "tsc --noEmit",
+    "dry-run": "wrangler deploy --dry-run -c wrangler.api.jsonc && wrangler deploy --dry-run -c wrangler.cron-feeder.jsonc",
+    "deploy:api": "wrangler deploy -c wrangler.api.jsonc",
+    "deploy:cron-feeder": "wrangler deploy -c wrangler.cron-feeder.jsonc",
+    "deploy": "npm run deploy:api && npm run deploy:cron-feeder"
+  },
+  "dependencies": {
+    "hono": "^5.0.2"
   },
   "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.11.3",
     "typescript": "^5.8.0",
+    "vitest": "^5.1.2",
     "wrangler": "^4.95.0"
   }
 }

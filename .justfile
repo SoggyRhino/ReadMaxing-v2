@@ -45,29 +45,41 @@ ssh *args:
 cf-whoami:
     wrangler whoami
 
-# Run Cloudflare Worker locally (D1 + R2 emulated locally)
+# Run Cloudflare Workers locally (D1 + R2 + Queues emulated locally)
 edge-dev:
     npm --prefix apps/edge run dev
 
-# Generate Wrangler TypeScript binding types from wrangler.toml
+# Run local Cloudflare Workers test suite (Vitest inside workerd)
+edge-test:
+    npm --prefix apps/edge test
+
+# Generate Wrangler TypeScript binding types for all Workers
 edge-types:
     npm --prefix apps/edge run typegen
 
-# Typecheck Cloudflare Worker
+# Typecheck Cloudflare Workers
 edge-check:
     npm --prefix apps/edge run check
 
-# Deploy Cloudflare Worker via Wrangler (uses .env.local CLOUDFLARE_API_TOKEN)
+# Dry-run bundle & config check for all Cloudflare Workers
+edge-dry-run:
+    npm --prefix apps/edge run dry-run
+
+# Deploy all Cloudflare Workers via Wrangler (uses .env.local CLOUDFLARE_API_TOKEN)
 edge-deploy:
     npm --prefix apps/edge run deploy
 
+# Deploy a single Cloudflare Worker (api | cron-feeder)
+edge-deploy-one worker:
+    npm --prefix apps/edge run deploy:{{worker}}
+
 # Apply D1 migrations locally
 edge-db-local:
-    wrangler d1 migrations apply readmaxing-db --config apps/edge/wrangler.toml --local
+    wrangler d1 migrations apply readmaxing-db --config apps/edge/wrangler.api.jsonc --local
 
 # Apply D1 migrations to remote production database
 edge-db-remote:
-    wrangler d1 migrations apply readmaxing-db --config apps/edge/wrangler.toml --remote
+    wrangler d1 migrations apply readmaxing-db --config apps/edge/wrangler.api.jsonc --remote
 
 # Run the Python CLI
 cli *args:
