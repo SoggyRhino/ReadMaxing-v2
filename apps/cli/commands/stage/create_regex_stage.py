@@ -43,7 +43,6 @@ class CreateRegexStageCommand(Command):
     def __init__(self) -> None:
         super().__init__(
             name="regex",
-            description="Create a regex pipeline stage",
         )
 
     def run(self) -> int:
@@ -72,20 +71,23 @@ class CreateRegexStageCommand(Command):
         rules: list[dict[str, str]] = []
         while True:
             rule_num = len(rules) + 1
-            pattern = questionary.text(f"Rule #{rule_num} — Find regex pattern:").ask()
+            pattern = questionary.text(f"Rule #{rule_num} — Find pattern:").ask()
             if pattern is None:
                 return 0
             if not pattern:
-                print("Find regex pattern is required.", file=sys.stderr)
+                print("Find pattern is required.", file=sys.stderr)
                 return 1
 
             replacement = questionary.text(
-                f"Rule #{rule_num} — Replace pattern (empty to delete; capture groups supported):",
+                f"Rule #{rule_num} — Replacement (empty to delete; use $1, $2 for capture groups):",
             ).ask()
             if replacement is None:
                 return 0
 
-            flags = questionary.text(f"Rule #{rule_num} — Regex flags:", default="m").ask()
+            flags = questionary.text(
+                f"Rule #{rule_num} — Flags (i=ignore case, m=multiline, s=dot matches newline, g=global):",
+                default="m",
+            ).ask()
             if flags is None:
                 return 0
 

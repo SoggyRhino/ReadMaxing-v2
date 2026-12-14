@@ -262,7 +262,7 @@ class CreateNovelCommand(Command):
     def __init__(self) -> None:
         super().__init__(
             name="create",
-            description="Parse an EPUB and upload a novel",
+            description="Upload from EPUB",
             aliases=("create-novel",),
         )
 

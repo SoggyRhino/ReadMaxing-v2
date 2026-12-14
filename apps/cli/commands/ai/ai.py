@@ -7,7 +7,6 @@ class AddProviderKeyCommand(Command):
     def __init__(self) -> None:
         super().__init__(
             name="add-key",
-            description="Add an AI provider key",
             aliases=("add",),
         )
 
@@ -20,7 +19,7 @@ class AICommand(Command):
     def __init__(self) -> None:
         super().__init__(
             name="ai",
-            description="Manage AI providers",
+            description="AI providers",
             subcommands=[
                 AddProviderKeyCommand(),
             ],

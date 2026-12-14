@@ -9,7 +9,6 @@ class NovelCommand(Command):
     def __init__(self) -> None:
         super().__init__(
             name="novel",
-            description="Manage novels",
             subcommands=[
                 CreateNovelCommand(),
                 ListNovelsCommand(),

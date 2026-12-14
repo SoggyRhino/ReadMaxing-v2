@@ -164,7 +164,7 @@ class CloudflarePairCommand(Command):
     def __init__(self) -> None:
         super().__init__(
             name="pair",
-            description="Mint a single-use pairing code and QR code",
+            description="Generate pairing code & QR",
         )
 
     def execute(self, args: Sequence[str] = ()) -> int:

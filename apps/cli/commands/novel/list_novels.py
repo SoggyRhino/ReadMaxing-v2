@@ -84,7 +84,6 @@ class ListNovelsCommand(Command):
     def __init__(self) -> None:
         super().__init__(
             name="list",
-            description="List novels in the database",
             aliases=("list-novels",),
         )
 

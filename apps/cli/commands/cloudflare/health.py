@@ -13,7 +13,7 @@ class CloudflareHealthCommand(Command):
     def __init__(self) -> None:
         super().__init__(
             name="health",
-            description="Check edge worker /health endpoint",
+            description="Check worker health",
         )
 
     def run(self) -> int:

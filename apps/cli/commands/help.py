@@ -9,7 +9,6 @@ class HelpCommand(Command):
     def __init__(self) -> None:
         super().__init__(
             name="help",
-            description="Show available commands",
             aliases=("-h", "--help"),
         )
 
@@ -22,7 +21,10 @@ class HelpCommand(Command):
         def print_tree(commands: Sequence[Command], indent: int = 2) -> None:
             for cmd in commands:
                 pad = " " * indent
-                print(f"{pad}{cmd.label:<20}  {cmd.description}")
+                if cmd.description:
+                    print(f"{pad}{cmd.label:<20}  {cmd.description}")
+                else:
+                    print(f"{pad}{cmd.label}")
                 if cmd.subcommands:
                     print_tree(cmd.subcommands, indent + 2)
 

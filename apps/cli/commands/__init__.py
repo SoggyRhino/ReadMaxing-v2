@@ -5,6 +5,7 @@ from commands.base import Command, pick_command
 from commands.cloudflare.cloudflare import CloudflareCommand
 from commands.cloudflare.health import CloudflareHealthCommand
 from commands.cloudflare.pair import CloudflarePairCommand
+from commands.cloudflare.redeem import CloudflareRedeemCommand
 from commands.hello import HelloCommand
 from commands.help import HelpCommand
 from commands.novel.create_novel import CreateNovelCommand
@@ -29,6 +30,7 @@ __all__ = [
     "CloudflareCommand",
     "CloudflareHealthCommand",
     "CloudflarePairCommand",
+    "CloudflareRedeemCommand",
     "Command",
     "CreateNovelCommand",
     "CreateRegexStageCommand",
