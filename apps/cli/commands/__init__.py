@@ -12,6 +12,7 @@ from commands.novel.create_novel import CreateNovelCommand
 from commands.novel.list_novels import ListNovelsCommand
 from commands.novel.novel import NovelCommand
 from commands.stage.create_regex_stage import CreateRegexStageCommand
+from commands.stage.list_stages import ListStagesCommand
 from commands.stage.stage import CreateStageCommand, StageCommand
 
 COMMANDS: list[Command] = [
@@ -38,6 +39,7 @@ __all__ = [
     "HelloCommand",
     "HelpCommand",
     "ListNovelsCommand",
+    "ListStagesCommand",
     "NovelCommand",
     "StageCommand",
     "pick_command",

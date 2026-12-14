@@ -126,4 +126,37 @@ describe("pipeline stages API", () => {
     expect((await post({ name: "Empty pattern", rules: [{ pattern: "", replacement: "" }] })).status).toBe(400);
     expect((await post({ name: "Missing replacement", rules: [{ pattern: "a" }] })).status).toBe(400);
   });
+
+  it("lists stages via GET /stages with type metadata", async () => {
+    await env.DB.prepare(
+      `INSERT INTO regex_stages (id, name, rules_json, created_at)
+       VALUES (?, ?, ?, ?)`,
+    )
+      .bind(
+        "stage-regex-1",
+        "Strip footnotes",
+        JSON.stringify([{ pattern: "\\[\\d+\\]", replacement: "", flags: "gm" }]),
+        1000,
+      )
+      .run();
+
+    const listRes = await exports.default.fetch("http://example.com/stages", {
+      headers: {
+        Authorization: `Bearer ${workerToken}`,
+        "CF-Connecting-IP": "198.51.100.74",
+      },
+    });
+    expect(listRes.status).toBe(200);
+    const body = (await listRes.json()) as {
+      stages: Array<Record<string, unknown>>;
+      pagination: { total: number };
+    };
+    expect(body.pagination.total).toBe(1);
+    expect(body.stages[0]).toMatchObject({
+      id: "stage-regex-1",
+      type: "REGEX",
+      name: "Strip footnotes",
+      rules: [{ pattern: "\\[\\d+\\]", replacement: "", flags: "gm" }],
+    });
+  });
 });

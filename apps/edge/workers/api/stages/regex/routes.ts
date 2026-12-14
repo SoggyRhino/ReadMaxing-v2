@@ -36,7 +36,7 @@ async function parseJsonObject(c: Context<AppEnv>): Promise<Record<string, unkno
   }
 }
 
-function parseRulesJson(raw: string): RegexRule[] {
+export function parseRulesJson(raw: string): RegexRule[] {
   try {
     const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as RegexRule[]) : [];
