@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from commands.base import Command
 from commands.cloudflare.health import CloudflareHealthCommand
 from commands.cloudflare.pair import CloudflarePairCommand

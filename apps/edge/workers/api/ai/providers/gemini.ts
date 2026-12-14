@@ -99,11 +99,11 @@ export async function generateWithGemini(
       usage: {
         input_tokens:
           typeof parsed?.usageMetadata?.promptTokenCount === "number"
-            ? parsed.usageMetadata.promptTokenCount
+            ? parsed!.usageMetadata.promptTokenCount
             : null,
         output_tokens:
           typeof parsed?.usageMetadata?.candidatesTokenCount === "number"
-            ? parsed.usageMetadata.candidatesTokenCount
+            ? parsed!.usageMetadata.candidatesTokenCount
             : null,
       },
     },

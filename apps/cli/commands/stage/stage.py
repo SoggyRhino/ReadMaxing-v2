@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from commands.base import Command
 from commands.stage.create_regex_stage import CreateRegexStageCommand
 from commands.stage.list_stages import ListStagesCommand

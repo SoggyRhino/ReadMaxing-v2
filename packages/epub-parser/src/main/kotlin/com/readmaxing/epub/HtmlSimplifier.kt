@@ -82,26 +82,27 @@ object HtmlSimplifier {
         target: Element,
         pendingInline: MutableList<Node>,
     ) {
-        val tag = element.normalName()
 
         // Non-flushing cases (ignored, inline, or transparent wrappers)
-        when {
-            tag in IGNORED_TAGS -> return
-            tag == "br" -> {
+        when (val tag = element.normalName()) {
+            in IGNORED_TAGS -> return
+            "br" -> {
                 if (pendingInline.isNotEmpty()) pendingInline.add(Element("br"))
                 return
             }
-            tag == "a" && element.attr("href").isBlank() -> {
+
+            "a" if element.attr("href").isBlank() -> {
                 collectBodyChunks(element, target, pendingInline)
                 return
             }
-            tag in INLINE_TAGS -> {
+
+            in INLINE_TAGS -> {
                 simplifyInlineElement(element)?.let { pendingInline.add(it) }
                 return
             }
-            tag !in HEADING_TAGS &&
-                tag !in BLOCK_CONTAINER_TAGS &&
-                tag !in setOf("p", "pre", "blockquote", "ul", "ol", "table", "hr", "img", "svg") -> {
+
+            !in HEADING_TAGS if tag !in BLOCK_CONTAINER_TAGS &&
+                    tag !in setOf("p", "pre", "blockquote", "ul", "ol", "table", "hr", "img", "svg") -> {
                 collectBodyChunks(element, target, pendingInline)
                 return
             }
@@ -190,21 +191,20 @@ object HtmlSimplifier {
                 when (child) {
                     is TextNode -> pendingInline.add(TextNode(child.wholeText))
                     is Element -> {
-                        val tag = child.normalName()
-                        when {
-                            tag in IGNORED_TAGS -> Unit
-                            tag == "ul" || tag == "ol" -> {
+                        when (val tag = child.normalName()) {
+                            in IGNORED_TAGS -> Unit
+                            "ul", "ol" -> {
                                 flushPendingNodes(pendingInline, li)
                                 simplifyList(child)?.let { li.appendChild(it) }
                             }
-                            tag == "br" -> {
+                            "br" -> {
                                 if (pendingInline.isNotEmpty()) pendingInline.add(Element("br"))
                             }
-                            tag == "img" -> simplifyImg(child)?.let { pendingInline.add(it) }
-                            tag == "svg" -> pendingInline.addAll(extractSvgImages(child))
-                            tag == "a" && child.attr("href").isBlank() -> walk(child)
-                            tag in INLINE_TAGS -> simplifyInlineElement(child)?.let { pendingInline.add(it) }
-                            tag == "p" || tag in BLOCK_CONTAINER_TAGS -> {
+                            "img" -> simplifyImg(child)?.let { pendingInline.add(it) }
+                            "svg" -> pendingInline.addAll(extractSvgImages(child))
+                            "a" if child.attr("href").isBlank() -> walk(child)
+                            in INLINE_TAGS -> simplifyInlineElement(child)?.let { pendingInline.add(it) }
+                            "p", in BLOCK_CONTAINER_TAGS -> {
                                 if (pendingInline.isNotEmpty() && !endsWithWhitespace(pendingInline)) {
                                     pendingInline.add(TextNode(" "))
                                 }
@@ -246,13 +246,12 @@ object HtmlSimplifier {
         }
 
         for (child in tableElement.children()) {
-            val tag = child.normalName()
-            when {
-                tag == "caption" -> {
+            when (val tag = child.normalName()) {
+                "caption" -> {
                     val caption = buildInlineBlock("caption", child)
                     if (hasMeaningfulContent(caption)) table.appendChild(caption)
                 }
-                tag in TABLE_SECTION_TAGS -> {
+                in TABLE_SECTION_TAGS -> {
                     val section = Element(tag)
                     for (row in child.children()) {
                         if (row.normalName() == "tr") {
@@ -261,7 +260,7 @@ object HtmlSimplifier {
                     }
                     if (section.childrenSize() > 0) table.appendChild(section)
                 }
-                tag == "tr" -> simplifyRow(child)?.let { table.appendChild(it) }
+                "tr" -> simplifyRow(child)?.let { table.appendChild(it) }
             }
         }
 
@@ -291,16 +290,15 @@ object HtmlSimplifier {
             when (child) {
                 is TextNode -> appendText(target, child.wholeText, preserveWhitespace)
                 is Element -> {
-                    val tag = child.normalName()
-                    when {
-                        tag in IGNORED_TAGS -> Unit
-                        tag == "br" -> target.appendChild(Element("br"))
-                        tag == "img" -> simplifyImg(child)?.let { target.appendChild(it) }
-                        tag == "svg" -> extractSvgImages(child).forEach { target.appendChild(it) }
-                        tag == "a" && child.attr("href").isBlank() -> {
+                    when (val tag = child.normalName()) {
+                        in IGNORED_TAGS -> Unit
+                        "br" -> target.appendChild(Element("br"))
+                        "img" -> simplifyImg(child)?.let { target.appendChild(it) }
+                        "svg" -> extractSvgImages(child).forEach { target.appendChild(it) }
+                        "a" if child.attr("href").isBlank() -> {
                             collectInlineNodes(child, target, preserveWhitespace)
                         }
-                        tag in INLINE_TAGS -> {
+                        in INLINE_TAGS -> {
                             simplifyInlineElement(child, preserveWhitespace)?.let { target.appendChild(it) }
                         }
                         else -> {

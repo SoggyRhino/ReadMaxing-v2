@@ -10,7 +10,7 @@ async function issueToken(
   authBearer: string,
   ip: string,
 ): Promise<string> {
-  const pairRes = await exports.default.fetch("http://example.com/auth/pair", {
+  const pairRes = await exports.default.fetch("https://example.com/auth/pair", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${authBearer}`,
@@ -22,7 +22,7 @@ async function issueToken(
   expect(pairRes.status).toBe(201);
   const { code } = (await pairRes.json()) as { code: string };
 
-  const redeemRes = await exports.default.fetch("http://example.com/auth/redeem", {
+  const redeemRes = await exports.default.fetch("https://example.com/auth/redeem", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -71,7 +71,7 @@ describe("AI generate proxy API", () => {
       ),
     );
 
-    const req = new Request("http://example.com/ai/generate", {
+    const req = new Request("https://example.com/ai/generate", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${workerToken}`,
@@ -122,7 +122,7 @@ describe("AI generate proxy API", () => {
       },
     });
 
-    const req = new Request("http://example.com/ai/generate", {
+    const req = new Request("https://example.com/ai/generate", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${adminToken}`,
@@ -161,7 +161,7 @@ describe("AI generate proxy API", () => {
   });
 
   it("validates request fields and maps upstream rate limits to 429", async () => {
-    const badProviderRes = await exports.default.fetch("http://example.com/ai/generate", {
+    const badProviderRes = await exports.default.fetch("https://example.com/ai/generate", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${adminToken}`,
@@ -172,7 +172,7 @@ describe("AI generate proxy API", () => {
     });
     expect(badProviderRes.status).toBe(400);
 
-    const emptyPromptRes = await exports.default.fetch("http://example.com/ai/generate", {
+    const emptyPromptRes = await exports.default.fetch("https://example.com/ai/generate", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${adminToken}`,
@@ -187,7 +187,7 @@ describe("AI generate proxy API", () => {
       new Response(JSON.stringify({ error: { message: "Rate limit exceeded" } }), { status: 429 }),
     );
     const rateLimitedRes = await app.fetch(
-      new Request("http://example.com/ai/generate", {
+      new Request("https://example.com/ai/generate", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${workerToken}`,

@@ -1,15 +1,11 @@
-from __future__ import annotations
-
 import json
+import questionary
 import sys
 import urllib.error
 import urllib.request
-from typing import Any
-
-import questionary
-
 from commands.base import Command
 from commands.cloudflare.env import get_env_value
+from typing import Any
 
 
 def create_regex_stage(
@@ -57,7 +53,10 @@ class CreateRegexStageCommand(Command):
 
         auth_token = get_env_value("ADMIN_TOKEN").strip()
         if not auth_token:
-            print("ADMIN_TOKEN is not set in environment or .env.local", file=sys.stderr)
+            print(
+                "ADMIN_TOKEN is not set in environment or .env.local",
+                file=sys.stderr,
+            )
             return 1
 
         name = questionary.text("Stage name:").ask()
@@ -79,13 +78,15 @@ class CreateRegexStageCommand(Command):
                 return 1
 
             replacement = questionary.text(
-                f"Rule #{rule_num} — Replacement (empty to delete; use $1, $2 for capture groups):",
+                f"Rule #{rule_num} — Replacement (empty to delete; use $1, "
+                f"$2 for capture groups):",
             ).ask()
             if replacement is None:
                 return 0
 
             flags = questionary.text(
-                f"Rule #{rule_num} — Flags (i=ignore case, m=multiline, s=dot matches newline, g=global):",
+                f"Rule #{rule_num} — Flags (i=ignore case, m=multiline, s=dot matches "
+                f"newline, g=global):",
                 default="m",
             ).ask()
             if flags is None:
@@ -99,7 +100,9 @@ class CreateRegexStageCommand(Command):
                 },
             )
 
-            add_more = questionary.confirm("Add another regex rule?", default=False).ask()
+            add_more = (
+                questionary.confirm("Add another regex rule?", default=False).ask()
+            )
             if not add_more:
                 break
 
@@ -109,13 +112,16 @@ class CreateRegexStageCommand(Command):
         print(f"Name  : {name}")
         print(f"Rules : {len(rules)}")
         for idx, rule in enumerate(rules, start=1):
-            rep_display = "(delete)" if rule["replacement"] == "" else repr(rule["replacement"])
+            rep_display = "(delete)" if rule["replacement"] == "" else repr(
+                rule["replacement"],
+            )
             print(f"  #{idx} /{rule['pattern']}/{rule['flags']} -> {rep_display}")
         print()
 
         try:
             answer = input(
-                f"Press Enter to save to {worker_url}/stages/regex (or type 'n' / Ctrl+C to cancel): ",
+                f"Press Enter to save to {worker_url}/stages/regex (or type 'n' / "
+                f"Ctrl+C to cancel): ",
             ).strip().lower()
         except (KeyboardInterrupt, EOFError):
             print("\nCancelled.")

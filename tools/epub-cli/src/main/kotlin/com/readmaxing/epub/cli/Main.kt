@@ -13,9 +13,9 @@ import java.io.File
 import java.nio.charset.StandardCharsets
 
 data class ChapterOutput(
-    val chapter_number: Int,
-    val chapter_title: String?,
-    val raw_content: String,
+    val chapterNumber: Int,
+    val chapterTitle: String?,
+    val rawContent: String,
 )
 
 data class NovelOutput(
@@ -67,9 +67,9 @@ class EpubCliCommand : CliktCommand(name = "epub-cli") {
             hash = novel.hash,
             chapters = novel.chapters.mapIndexed { index, chapter ->
                 ChapterOutput(
-                    chapter_number = index + 1,
-                    chapter_title = chapter.title.trim().ifEmpty { null },
-                    raw_content = chapter.content,
+                    chapterNumber = index + 1,
+                    chapterTitle = chapter.title.trim().ifEmpty { null },
+                    rawContent = chapter.content,
                 )
             },
         )

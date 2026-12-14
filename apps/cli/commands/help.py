@@ -1,8 +1,5 @@
-from __future__ import annotations
-
-from typing import Sequence
-
 from commands.base import Command
+from typing import Sequence
 
 
 class HelpCommand(Command):

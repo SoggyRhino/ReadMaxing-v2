@@ -200,10 +200,9 @@ class EpubParser @JvmOverloads constructor(
         }
 
         val titlesByPath = buildMap {
-            for (section in tocSections) {
-                val title = section.title
+            for ((item, title) in tocSections) {
                 if (!title.isNullOrBlank()) {
-                    putIfAbsent(section.item.resolvedPath, title)
+                    putIfAbsent(item.resolvedPath, title)
                 }
             }
         }

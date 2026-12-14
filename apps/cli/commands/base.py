@@ -1,13 +1,11 @@
-from __future__ import annotations
-
 import questionary
 import sys
 from typing import Sequence
 
 
 def pick_command(
-        commands: Sequence[Command],
-        prompt: str = "Select a command:",
+    commands: Sequence[Command],
+    prompt: str = "Select a command:",
 ) -> Command | None:
     if not commands:
         return None
@@ -49,7 +47,10 @@ class Command:
                 for sub in self.subcommands:
                     if sub.matches(sub_token):
                         return sub.execute(args[1:])
-                print(f"Unknown subcommand for {self.name}: {sub_token}", file=sys.stderr)
+                print(
+                    f"Unknown subcommand for {self.name}: {sub_token}",
+                    file=sys.stderr,
+                )
                 for sub in self.subcommands:
                     print(f"  {sub.display_title}", file=sys.stderr)
                 return 1
@@ -65,4 +66,6 @@ class Command:
         return self.run()
 
     def run(self) -> int | None:
-        raise NotImplementedError(f"{type(self).__name__} must implement run() or define subcommands")
+        raise NotImplementedError(
+            f"{type(self).__name__} must implement run() or define subcommands",
+        )

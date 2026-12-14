@@ -1,18 +1,14 @@
-from __future__ import annotations
-
 import argparse
 import json
+import questionary
+import segno
 import sys
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
-from typing import Sequence
-
-import questionary
-import segno
-
 from commands.base import Command
 from commands.cloudflare.env import get_env_value
+from datetime import datetime, timezone
+from typing import Sequence
 
 
 def _supports_utf8_stdout() -> bool:
@@ -30,7 +26,9 @@ def render_terminal_qr(payload: str, *, use_ansi: bool | None = None) -> str:
     matrix = [list(row) for row in qr.matrix_iter(scale=1, border=2)]
 
     if not _supports_utf8_stdout():
-        return "\n".join("".join("##" if cell else "  " for cell in row) for row in matrix)
+        return "\n".join(
+            "".join("##" if cell else "  " for cell in row) for row in matrix
+        )
 
     ansi = sys.stdout.isatty() if use_ansi is None else use_ansi
     lines: list[str] = []
@@ -104,17 +102,21 @@ def run_pair(
 ) -> int:
     resolved_url = (worker_url or get_env_value("WORKER_URL")).strip().rstrip("/")
     if not resolved_url:
-        print("WORKER_URL is not set in environment or .env.local (or pass --url)", file=sys.stderr)
+        print(
+            "WORKER_URL is not set in environment or .env.local (or pass --url)",
+            file=sys.stderr,
+        )
         return 1
 
     resolved_token = (
-        auth_token
-        or get_env_value("ADMIN_TOKEN")
-        or get_env_value("BOOTSTRAP_SECRET")
+            auth_token
+            or get_env_value("ADMIN_TOKEN")
+            or get_env_value("BOOTSTRAP_SECRET")
     ).strip()
     if not resolved_token:
         print(
-            "ADMIN_TOKEN or BOOTSTRAP_SECRET is not set in environment or .env.local (or pass --token)",
+            "ADMIN_TOKEN or BOOTSTRAP_SECRET is not set in environment or .env.local "
+            "(or pass --token)",
             file=sys.stderr,
         )
         return 1
@@ -130,7 +132,10 @@ def run_pair(
                 detail = str(parsed["error"])
         except Exception:
             pass
-        print(f"HTTP {exc.code} from {resolved_url}/auth/pair: {detail}", file=sys.stderr)
+        print(
+            f"HTTP {exc.code} from {resolved_url}/auth/pair: {detail}",
+            file=sys.stderr,
+        )
         return 1
     except urllib.error.URLError as exc:
         print(f"Failed to reach {resolved_url}/auth/pair: {exc.reason}", file=sys.stderr)
@@ -151,7 +156,9 @@ def run_pair(
         print(f"Label        : {data['label']}")
     print(f"Edge URL     : {resolved_url}")
     if isinstance(expires_at, (int, float)):
-        exp_utc = datetime.fromtimestamp(expires_at, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+        exp_utc = datetime.fromtimestamp(expires_at, tz=timezone.utc).strftime(
+            "%Y-%m-%d %H:%M:%S UTC",
+        )
         print(f"Expires      : in {expires_in}s ({exp_utc})")
     else:
         print(f"Expires      : in {expires_in}s")
@@ -187,7 +194,9 @@ class CloudflarePairCommand(Command):
         if not role:
             return 0
 
-        label = questionary.text("Optional label hint (e.g. ian-pixel, oracle-vm-1):").ask()
+        label = (
+            questionary.text("Optional label hint (e.g. pixel, oracle-vm-1):").ask()
+        )
         if label is None:
             return 0
 
@@ -207,7 +216,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--label",
         default=None,
-        help="Optional label hint stored with the pairing code (e.g. ian-pixel, oracle-vm-1).",
+        help="Optional label hint stored with the pairing code (e.g. pixel, "
+             "oracle-vm-1).",
     )
     parser.add_argument(
         "--url",
@@ -217,7 +227,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--token",
         default=None,
-        help="Override ADMIN_TOKEN / BOOTSTRAP_SECRET with an explicit ADMIN Bearer token or bootstrap secret.",
+        help="Override ADMIN_TOKEN / BOOTSTRAP_SECRET with an explicit ADMIN Bearer "
+             "token or bootstrap secret.",
     )
     return parser
 
@@ -229,7 +240,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.role:
         if sys.stdin.isatty() and sys.stdout.isatty():
             return CloudflarePairCommand().run()
-        parser.error("--role is required when running non-interactively (e.g. --role admin)")
+        parser.error(
+            "--role is required when running non-interactively (e.g. --role admin)",
+        )
 
     return run_pair(
         role=args.role.upper(),

@@ -1,16 +1,12 @@
-from __future__ import annotations
-
 import argparse
 import json
+import questionary
 import sys
 import urllib.error
 import urllib.request
-from typing import Any, Sequence
-
-import questionary
-
 from commands.base import Command
 from commands.cloudflare.env import get_env_value, set_env_value
+from typing import Any, Sequence
 
 
 def redeem_pairing_code(
@@ -47,7 +43,10 @@ def run_redeem(
 ) -> int:
     resolved_url = (worker_url or get_env_value("WORKER_URL")).strip().rstrip("/")
     if not resolved_url:
-        print("WORKER_URL is not set in environment or .env.local (or pass --url)", file=sys.stderr)
+        print(
+            "WORKER_URL is not set in environment or .env.local (or pass --url)",
+            file=sys.stderr,
+        )
         return 1
 
     cleaned_name = device_name.strip()
@@ -113,7 +112,8 @@ class CloudflareRedeemCommand(Command):
     def run(self) -> int:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             print(
-                "Interactive redeem requires a TTY. Use: just cli cf redeem --name <name> --code <code>",
+                "Interactive redeem requires a TTY. Use: just cli cf redeem --name "
+                "<name> --code <code>",
                 file=sys.stderr,
             )
             return 1
@@ -134,7 +134,11 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="just cli cf redeem",
         description="Redeem a pairing code for a device bearer token.",
     )
-    parser.add_argument("--name", required=True, help="Device name for the issued token.")
+    parser.add_argument(
+        "--name",
+        required=True,
+        help="Device name for the issued token.",
+    )
     parser.add_argument("--code", required=True, help="Single-use pairing code.")
     parser.add_argument("--url", default=None, help="Override WORKER_URL.")
     return parser

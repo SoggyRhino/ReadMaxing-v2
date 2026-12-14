@@ -1,17 +1,13 @@
-from __future__ import annotations
-
 import json
+import questionary
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
-from typing import Any
-
-import questionary
-
 from commands.base import Command
 from commands.cloudflare.env import get_env_value
+from datetime import datetime, timezone
+from typing import Any
 
 PAGE_LIMIT = 20
 

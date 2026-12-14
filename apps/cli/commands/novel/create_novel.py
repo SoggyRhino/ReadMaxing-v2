@@ -1,26 +1,23 @@
-from __future__ import annotations
-
 import argparse
 import json
 import os
+import questionary
 import subprocess
 import sys
 import urllib.error
 import urllib.request
-from pathlib import Path
-from typing import Any, Sequence
-
-import questionary
-
 from commands.base import Command
 from commands.cloudflare.env import get_env_value
+from pathlib import Path
+from typing import Any, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
 def _epub_cli_binary() -> Path:
     bin_name = "epub-cli.bat" if os.name == "nt" else "epub-cli"
-    return REPO_ROOT / "tools" / "epub-cli" / "build" / "install" / "epub-cli" / "bin" / bin_name
+    return (REPO_ROOT / "tools" / "epub-cli" / "build" / "install" / "epub-cli" /
+            "bin" / bin_name)
 
 
 def _gradle_wrapper() -> Path:
@@ -47,7 +44,10 @@ def ensure_epub_cli_built() -> Path:
     return binary
 
 
-def parse_epub_with_cli(epub_path: Path, *, simplify_html: bool = False) -> dict[str, Any]:
+def parse_epub_with_cli(epub_path: Path, *, simplify_html: bool = False) -> dict[
+    str,
+    Any,
+]:
     binary = ensure_epub_cli_built()
 
     cmd = [str(binary), str(epub_path)]
@@ -64,7 +64,9 @@ def parse_epub_with_cli(epub_path: Path, *, simplify_html: bool = False) -> dict
     )
 
     if proc.returncode != 0:
-        detail = proc.stderr.strip() or proc.stdout.strip() or f"exit code {proc.returncode}"
+        detail = (
+            proc.stderr.strip() or proc.stdout.strip() or f"exit code {proc.returncode}"
+        )
         try:
             err_json = json.loads(detail)
             if isinstance(err_json, dict) and err_json.get("error"):
@@ -98,7 +100,9 @@ def print_parse_summary(parsed: dict[str, Any], *, simplify_html: bool) -> None:
     chapters = parsed.get("chapters") or []
     file_hash = str(parsed.get("hash") or "")
 
-    total_bytes = sum(len(str(ch.get("raw_content") or "").encode("utf-8")) for ch in chapters)
+    total_bytes = sum(
+        len(str(ch.get("raw_content") or "").encode("utf-8")) for ch in chapters
+    )
 
     print()
     print("EPUB Parse Summary")
@@ -199,7 +203,8 @@ def run_create_novel(*, epub_path: Path, simplify_html: bool = False) -> int:
 
     try:
         answer = input(
-            f"Press Enter to upload to {worker_url}/novels (or type 'n' / Ctrl+C to cancel): ",
+            f"Press Enter to upload to {worker_url}/novels (or type 'n' / Ctrl+C to "
+            f"cancel): ",
         ).strip().lower()
     except (KeyboardInterrupt, EOFError):
         print("\nUpload cancelled.")
@@ -243,7 +248,8 @@ def run_create_novel(*, epub_path: Path, simplify_html: bool = False) -> int:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="just cli novel create",
-        description="Parse an EPUB via tools/epub-cli and upload it to the Cloudflare Edge API.",
+        description="Parse an EPUB via tools/epub-cli and upload it to the Cloudflare "
+                    "Edge API.",
     )
     parser.add_argument(
         "file",
@@ -274,7 +280,8 @@ class CreateNovelCommand(Command):
     def run(self) -> int:
         if not (sys.stdin.isatty() and sys.stdout.isatty()):
             print(
-                "Interactive mode requires a TTY. Use: just cli novel create <file.epub>",
+                "Interactive mode requires a TTY. Use: just cli novel create "
+                "<file.epub>",
                 file=sys.stderr,
             )
             return 1
