@@ -4,9 +4,9 @@ from typing import Sequence
 
 
 def pick_command(
-    commands: Sequence[Command],
+    commands: Sequence["Command"],
     prompt: str = "Select a command:",
-) -> Command | None:
+) -> "Command | None":
     if not commands:
         return None
     choices = [
@@ -22,7 +22,7 @@ class Command:
         name: str,
         description: str = "",
         aliases: Sequence[str] = (),
-        subcommands: Sequence[Command] = (),
+        subcommands: Sequence["Command"] = (),
     ):
         self.name = name
         self.description = description

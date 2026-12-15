@@ -1,12 +1,19 @@
 import { Hono } from "hono";
 import { requireAuth, type AppEnv } from "../auth/middleware";
 import { buildPaginationMeta, parsePagination } from "../pagination";
+import { aiStageRoutes } from "./ai/routes";
 import { parseRulesJson, regexStageRoutes } from "./regex/routes";
 
-interface RegexStageRow {
+interface UnifiedStageRow {
   id: string;
+  type: "REGEX" | "AI";
   name: string;
-  rules_json: string;
+  rules_json: string | null;
+  provider: string | null;
+  model_name: string | null;
+  system_prompt: string | null;
+  user_prompt_template: string | null;
+  temperature: number | null;
   created_at: number;
 }
 
@@ -23,25 +30,67 @@ stageRoutes.get("/", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) => {
   }
   const { page, limit, offset } = pagination.value;
 
-  // TODO: include AI and TTS stages once implemented
+  // TODO: include TTS stages once implemented
   const [countRes, stagesRes] = await c.env.DB.batch([
-    c.env.DB.prepare("SELECT COUNT(*) AS total FROM regex_stages"),
     c.env.DB.prepare(
-      `SELECT id, name, rules_json, created_at
+      `SELECT
+         (SELECT COUNT(*) FROM regex_stages) + (SELECT COUNT(*) FROM ai_stages) AS total`,
+    ),
+    c.env.DB.prepare(
+      `SELECT
+         id,
+         'REGEX' AS type,
+         name,
+         rules_json,
+         NULL AS provider,
+         NULL AS model_name,
+         NULL AS system_prompt,
+         NULL AS user_prompt_template,
+         NULL AS temperature,
+         created_at
        FROM regex_stages
+       UNION ALL
+       SELECT
+         id,
+         'AI' AS type,
+         name,
+         NULL AS rules_json,
+         provider,
+         model_name,
+         system_prompt,
+         user_prompt_template,
+         temperature,
+         created_at
+       FROM ai_stages
        ORDER BY created_at DESC, id ASC
        LIMIT ? OFFSET ?`,
     ).bind(limit, offset),
   ]);
 
   const total = Number(((countRes.results[0] as CountRow | undefined)?.total) ?? 0);
-  const stages = (stagesRes.results as RegexStageRow[]).map((row) => ({
-    id: row.id,
-    type: "REGEX" as const,
-    name: row.name,
-    rules: parseRulesJson(row.rules_json),
-    created_at: row.created_at,
-  }));
+  const stages = (stagesRes.results as UnifiedStageRow[]).map((row) => {
+    if (row.type === "REGEX") {
+      return {
+        id: row.id,
+        type: "REGEX" as const,
+        name: row.name,
+        rules: parseRulesJson(row.rules_json ?? "[]"),
+        created_at: row.created_at,
+      };
+    }
+
+    return {
+      id: row.id,
+      type: "AI" as const,
+      name: row.name,
+      provider: row.provider,
+      model_name: row.model_name,
+      system_prompt: row.system_prompt,
+      user_prompt_template: row.user_prompt_template,
+      temperature: row.temperature,
+      created_at: row.created_at,
+    };
+  });
 
   return c.json({
     stages,
@@ -49,4 +98,5 @@ stageRoutes.get("/", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) => {
   });
 });
 
+stageRoutes.route("/ai", aiStageRoutes);
 stageRoutes.route("/regex", regexStageRoutes);

@@ -8,6 +8,7 @@ from commands.help import HelpCommand
 from commands.novel.create_novel import CreateNovelCommand
 from commands.novel.list_novels import ListNovelsCommand
 from commands.novel.novel import NovelCommand
+from commands.stage.create_ai_stage import CreateAIStageCommand
 from commands.stage.create_regex_stage import CreateRegexStageCommand
 from commands.stage.list_stages import ListStagesCommand
 from commands.stage.stage import CreateStageCommand, StageCommand
@@ -29,6 +30,7 @@ __all__ = [
     "CloudflarePairCommand",
     "CloudflareRedeemCommand",
     "Command",
+    "CreateAIStageCommand",
     "CreateNovelCommand",
     "CreateRegexStageCommand",
     "CreateStageCommand",

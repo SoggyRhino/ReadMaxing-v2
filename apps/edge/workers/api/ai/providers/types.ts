@@ -1,9 +1,17 @@
 export type AiProvider = "gemini" | "cloudflare";
 
-export const DEFAULT_MODELS: Record<AiProvider, string> = {
-  gemini: "gemini-2.5-flash",
-  cloudflare: "@cf/meta/llama-3.1-8b-instruct-fast",
-};
+export function parseProvider(input: unknown): AiProvider | null {
+  if (typeof input !== "string") return null;
+  const normalized = input.trim().toLowerCase();
+  if (normalized === "gemini" || normalized === "cloudflare") {
+    return normalized;
+  }
+  return null;
+}
+
+export function isValidTemperature(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 2;
+}
 
 export interface AiGenerateParams {
   model: string;

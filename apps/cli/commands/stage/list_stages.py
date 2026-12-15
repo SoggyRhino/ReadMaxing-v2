@@ -68,6 +68,8 @@ def _stage_type(stage: dict[str, Any]) -> str:
         return raw
     if "rules" in stage:
         return "REGEX"
+    if "model_name" in stage and "user_prompt_template" in stage:
+        return "AI"
     return raw or "UNKNOWN"
 
 
@@ -88,7 +90,20 @@ def _stage_preview_info(stage: dict[str, Any]) -> str:
         parts = [_format_rule(r) for r in rules if isinstance(r, dict)]
         return _truncate("; ".join(parts))
 
-    # TODO: format preview info for AI and TTS stages once implemented
+    if kind == "AI":
+        provider = str(stage.get("provider") or "").strip()
+        model_name = str(stage.get("model_name") or "").strip()
+        model_info = (
+            f"{provider}/{model_name}"
+            if provider and model_name
+            else (model_name or provider)
+        )
+        prompt = str(stage.get("user_prompt_template") or "").strip()
+        if model_info and prompt:
+            return _truncate(f"{model_info} — {prompt}")
+        return _truncate(model_info or prompt)
+
+    # TODO: format preview info for TTS stages once implemented
     return ""
 
 
@@ -127,7 +142,19 @@ def print_stage_summary(stage: dict[str, Any]) -> None:
         for idx, rule in enumerate(rules, start=1):
             if isinstance(rule, dict):
                 print(f"  #{idx} {_format_rule(rule)}")
-    # TODO: print details for AI and TTS stages once implemented
+    elif kind == "AI":
+        provider = stage.get("provider") or "(none)"
+        model_name = stage.get("model_name") or "(none)"
+        temperature = stage.get("temperature")
+        system_prompt = stage.get("system_prompt")
+        user_prompt_template = stage.get("user_prompt_template") or ""
+        print(f"Provider: {provider}")
+        print(f"Model   : {model_name}")
+        if temperature is not None:
+            print(f"Temp    : {temperature}")
+        print(f"System  : {system_prompt if system_prompt else '(none)'}")
+        print(f"Prompt  : {user_prompt_template}")
+    # TODO: print details for TTS stages once implemented
     print()
 
 

@@ -80,6 +80,7 @@ describe("AI generate proxy API", () => {
       },
       body: JSON.stringify({
         provider: "gemini",
+        model: "gemini-2.5-flash",
         system_prompt: "Clean up OCR typos.",
         prompt: "Teh hero walked in.",
         temperature: 0.2,
@@ -131,6 +132,7 @@ describe("AI generate proxy API", () => {
       },
       body: JSON.stringify({
         provider: "cloudflare",
+        model: "@cf/meta/llama-3.1-8b-instruct-fast",
         prompt: "Summarize this paragraph.",
       }),
     });
@@ -168,9 +170,20 @@ describe("AI generate proxy API", () => {
         "Content-Type": "application/json",
         "CF-Connecting-IP": "198.51.100.84",
       },
-      body: JSON.stringify({ provider: "unknown", prompt: "hi" }),
+      body: JSON.stringify({ provider: "unknown", model: "gemini-2.5-flash", prompt: "hi" }),
     });
     expect(badProviderRes.status).toBe(400);
+
+    const missingModelRes = await exports.default.fetch("https://example.com/ai/generate", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.84",
+      },
+      body: JSON.stringify({ provider: "gemini", prompt: "hi" }),
+    });
+    expect(missingModelRes.status).toBe(400);
 
     const emptyPromptRes = await exports.default.fetch("https://example.com/ai/generate", {
       method: "POST",
@@ -179,7 +192,7 @@ describe("AI generate proxy API", () => {
         "Content-Type": "application/json",
         "CF-Connecting-IP": "198.51.100.84",
       },
-      body: JSON.stringify({ provider: "gemini", prompt: "   " }),
+      body: JSON.stringify({ provider: "gemini", model: "gemini-2.5-flash", prompt: "   " }),
     });
     expect(emptyPromptRes.status).toBe(400);
 
@@ -194,7 +207,7 @@ describe("AI generate proxy API", () => {
           "Content-Type": "application/json",
           "CF-Connecting-IP": "198.51.100.84",
         },
-        body: JSON.stringify({ provider: "gemini", prompt: "hi" }),
+        body: JSON.stringify({ provider: "gemini", model: "gemini-2.5-flash", prompt: "hi" }),
       }),
       { ...env, CF_ACCOUNT_ID: "acct-123" },
     );
