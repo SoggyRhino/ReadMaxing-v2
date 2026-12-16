@@ -151,9 +151,28 @@ class EdgeClient:
     def post(
         self,
         path: str,
-        payload: dict[str, Any],
+        payload: dict[str, Any] | None = None,
         *,
         timeout: float = 15,
     ) -> dict[str, Any]:
         _, data = self.request("POST", path, payload=payload, timeout=timeout)
+        return data
+
+    def patch(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        *,
+        timeout: float = 15,
+    ) -> dict[str, Any]:
+        _, data = self.request("PATCH", path, payload=payload, timeout=timeout)
+        return data
+
+    def delete(
+        self,
+        path: str,
+        *,
+        timeout: float = 15,
+    ) -> dict[str, Any]:
+        _, data = self.request("DELETE", path, timeout=timeout)
         return data

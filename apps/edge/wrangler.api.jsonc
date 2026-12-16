@@ -32,6 +32,14 @@
       "bucket_name": "readmaxing-data"
     }
   ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "WORK_QUEUE",
+        "queue": "readmaxing-window"
+      }
+    ]
+  },
   "ai": {
     "binding": "AI"
   },

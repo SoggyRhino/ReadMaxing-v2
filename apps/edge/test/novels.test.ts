@@ -39,7 +39,8 @@ describe("novels and chapters API", () => {
   let workerToken: string;
 
   beforeEach(async () => {
-    await env.DB.prepare("DELETE FROM novel_queues").run();
+    await env.DB.prepare("DELETE FROM chapter_dispatches").run();
+    await env.DB.prepare("DELETE FROM novel_cursors").run();
     await env.DB.prepare("DELETE FROM chapters").run();
     await env.DB.prepare("DELETE FROM novels").run();
     await env.DB.prepare("DELETE FROM auth_tokens").run();
@@ -49,7 +50,7 @@ describe("novels and chapters API", () => {
     workerToken = await issueToken("WORKER", "test-worker", adminToken, "198.51.100.51");
   });
 
-  it("creates a novel with all chapters without inserting into novel_queues", async () => {
+  it("creates a novel with all chapters without inserting into novel_cursors", async () => {
     const chapters = Array.from({ length: 35 }, (_, i) => ({
       chapter_title: `Chapter ${i + 1}`,
       raw_content: `Content of chapter ${i + 1}.`,
@@ -95,13 +96,13 @@ describe("novels and chapters API", () => {
     )
       .bind(created.id)
       .first<{ count: number }>();
-    const queueCount = await env.DB.prepare("SELECT COUNT(*) AS count FROM novel_queues").first<{
+    const cursorCount = await env.DB.prepare("SELECT COUNT(*) AS count FROM novel_cursors").first<{
       count: number;
     }>();
 
     expect(novelCount?.count).toBe(1);
     expect(chapterCount?.count).toBe(35);
-    expect(queueCount?.count).toBe(0);
+    expect(cursorCount?.count).toBe(0);
   });
 
   it("blocks WORKER tokens from creating novels", async () => {

@@ -258,3 +258,111 @@ def print_epub_parse_summary(parsed: dict[str, Any], *, simplify_html: bool) -> 
     if file_hash:
         fields.append(("SHA-256", f"{file_hash[:16]}..."))
     print_summary("EPUB Parse Summary", fields)
+
+
+def format_cursor_label(cursor: dict[str, Any]) -> str:
+    status = str(cursor.get("status") or "PENDING")
+    novel_title = str(cursor.get("novel_title") or cursor.get("novel_id") or "(unknown novel)")
+    pipeline_name = str(
+        cursor.get("pipeline_name") or cursor.get("pipeline_id") or "(unknown pipeline)",
+    )
+    seek = cursor.get("seek_chapter", 1)
+    total = cursor.get("total_chapters")
+    completed = cursor.get("completed_chapters")
+    priority = cursor.get("priority", 0)
+
+    meta: list[str] = [f"seek #{seek}"]
+    if completed is not None and total is not None:
+        meta.append(f"{completed}/{total} done")
+    elif total is not None:
+        meta.append(f"{total} ch")
+    if status == "PENDING" or priority != 0:
+        meta.append(f"prio {priority}")
+    if cursor.get("loop_to_start"):
+        meta.append("loop")
+    if cursor.get("window_size") is not None:
+        meta.append(f"win {cursor['window_size']}")
+
+    return f"[{status:<9}] {truncate(novel_title, 32)} | {truncate(pipeline_name, 24)} — {', '.join(meta)}"
+
+
+def print_cursor_summary(cursor: dict[str, Any], *, title: str = "Cursor Summary") -> None:
+    novel_title = str(cursor.get("novel_title") or "(unknown)")
+    novel_id = str(cursor.get("novel_id") or "")
+    novel_display = f"{novel_title} ({novel_id})" if novel_id else novel_title
+
+    pipeline_name = str(cursor.get("pipeline_name") or "(unknown)")
+    pipeline_id = str(cursor.get("pipeline_id") or "")
+    pipeline_display = f"{pipeline_name} ({pipeline_id})" if pipeline_id else pipeline_name
+
+    fields: list[tuple[str, str]] = []
+    if cursor.get("id"):
+        fields.append(("ID", str(cursor["id"])))
+    fields.extend(
+        [
+            ("Novel", novel_display),
+            ("Pipeline", pipeline_display),
+            ("Status", str(cursor.get("status") or "PENDING")),
+            ("Priority", str(cursor.get("priority", 0))),
+            ("Seek Chapter", f"#{cursor.get('seek_chapter', 1)}"),
+            ("Loop to Start", "yes" if cursor.get("loop_to_start") else "no"),
+            ("Auto-Advance", "yes" if cursor.get("auto_advance", True) else "no"),
+            (
+                "Window Size",
+                str(cursor["window_size"])
+                if cursor.get("window_size") is not None
+                else "(worker default)",
+            ),
+        ],
+    )
+
+    total = cursor.get("total_chapters")
+    completed = cursor.get("completed_chapters")
+    in_flight = cursor.get("in_flight_chapters")
+    if total is not None and completed is not None:
+        progress = f"{completed}/{total} completed"
+        if in_flight is not None:
+            progress += f", {in_flight} in-flight"
+        fields.append(("Progress", progress))
+    elif total is not None:
+        fields.append(("Chapters", str(total)))
+
+    created_at = cursor.get("created_at")
+    if isinstance(created_at, (int, float)):
+        fields.append(("Created", format_utc_timestamp(created_at)))
+    updated_at = cursor.get("updated_at")
+    if isinstance(updated_at, (int, float)):
+        fields.append(("Updated", format_utc_timestamp(updated_at)))
+
+    print_summary(title, fields)
+
+
+def print_feed_summary(feed: dict[str, Any] | None) -> None:
+    if not isinstance(feed, dict):
+        return
+    dispatched = feed.get("dispatched") or []
+    in_flight = feed.get("in_flight", 0)
+    window_size = feed.get("window_size", 0)
+    promoted_id = feed.get("promoted_cursor_id")
+
+    if promoted_id:
+        print(f"Auto-promoted next pending cursor: {promoted_id}")
+
+    if dispatched:
+        chapters = [str(m.get("chapter_number")) for m in dispatched if isinstance(m, dict)]
+        if len(chapters) <= 6:
+            ch_list = ", ".join(f"#{c}" for c in chapters)
+        else:
+            ch_list = f"#{chapters[0]}..#{chapters[-1]}"
+        print(
+            f"Dispatched {len(dispatched)} chapter(s) ({ch_list}); "
+            f"in-flight {in_flight}/{window_size}.",
+        )
+    else:
+        status = feed.get("active_cursor_status")
+        if status == "COMPLETED":
+            print(f"Active cursor completed; in-flight {in_flight}/{window_size}.")
+        elif feed.get("active_cursor_id") is None:
+            print(f"No active cursor to dispatch; in-flight {in_flight}/{window_size}.")
+        else:
+            print(f"Queue already topped up; in-flight {in_flight}/{window_size}.")
