@@ -1,7 +1,40 @@
+from pathlib import Path
 from typing import Any
 import unittest
 from client import PulledMessage
 from simple_runner import SimpleRunner
+from stages.models import ModelManager, TTSModel
+from stages.models.model import encode_pcm16, float32_to_pcm16_bytes
+
+
+class _DummyTTSModel(TTSModel):
+    engine_id = "kokoro"
+
+    def __init__(self, *, model_name: str, models_dir: Path | None = None) -> None:
+        super().__init__(model_name=model_name, models_dir=models_dir)
+
+    def load(self, config: dict[str, Any]) -> None:
+        self._loaded = True
+
+    def unload(self) -> None:
+        self._loaded = False
+
+    def synthesize(
+        self,
+        text: str,
+        *,
+        sample_rate_hz: int,
+        bitrate_kbps: int,
+        audio_format: str,
+        config: dict[str, Any],
+    ) -> bytes:
+        return encode_pcm16(
+            float32_to_pcm16_bytes([0.0, 0.25]),
+            sample_rate_hz,
+            audio_format=audio_format,
+            sample_rate_hz=sample_rate_hz,
+            bitrate_kbps=bitrate_kbps,
+        )
 
 
 class FakeWorkerClient:
@@ -17,12 +50,17 @@ class FakeWorkerClient:
         self._chapters = chapters
         self.pipeline_fetches: list[str] = []
         self.ai_calls: list[dict[str, Any]] = []
+        self.uploaded_audio: list[dict[str, Any]] = []
         self.completed: list[dict[str, Any]] = []
         self.failed: list[dict[str, Any]] = []
 
     def run_ai_stage(self, **kwargs: Any) -> dict[str, Any]:
         self.ai_calls.append(kwargs)
         return {"text": f"AI:{kwargs['text']}", "cached": False}
+
+    def upload_chapter_audio(self, **kwargs: Any) -> dict[str, Any]:
+        self.uploaded_audio.append(kwargs)
+        return {"id": f"audio-{kwargs['chapter_number']}"}
 
     def pull(self, *, batch_size: int = 1, visibility_timeout_ms: int = 300_000) -> list[PulledMessage]:
         if not self._batches:
@@ -86,6 +124,20 @@ class TestSimpleRunner(unittest.TestCase):
                             "stage_name": "Polish",
                             "config": {"provider": "gemini", "model_name": "gemini-2.5-flash"},
                         },
+                        {
+                            "step_order": 3,
+                            "stage_type": "TTS",
+                            "stage_id": "tts-1",
+                            "stage_name": "Kokoro",
+                            "config": {
+                                "engine_id": "kokoro",
+                                "model_name": "kokoro-v1.0",
+                                "sample_rate_hz": 24000,
+                                "bitrate_kbps": 32,
+                                "audio_format": "wav",
+                                "config": {"voice": "af_heart"},
+                            },
+                        },
                     ],
                 },
             },
@@ -94,17 +146,20 @@ class TestSimpleRunner(unittest.TestCase):
                 ("novel-1", 2): {"chapter_title": "Ch 2", "raw_content": "Next [2] chapter"},
             },
         )
-        runner = SimpleRunner(client)  # type: ignore[arg-type]
+        manager = ModelManager(registry={"kokoro": _DummyTTSModel})
+        runner = SimpleRunner(client, model_manager=manager)  # type: ignore[arg-type]
         self.assertTrue(runner.run_once())
         self.assertTrue(runner.run_once())
 
         # Pipeline was fetched once and cached for chapter 2
         self.assertEqual(client.pipeline_fetches, ["pipe-1"])
         self.assertEqual([c["text"] for c in client.ai_calls], ["Hello  world", "Next  chapter"])
+        self.assertEqual(len(client.uploaded_audio), 2)
+        self.assertEqual([c["audio_id"] for c in client.completed], ["audio-1", "audio-2"])
         self.assertEqual([c["chapter_number"] for c in client.completed], [1, 2])
         self.assertEqual(client.failed, [])
 
-    def test_unsupported_stage_retries_until_max_attempts(self) -> None:
+    def test_unsupported_engine_retries_until_max_attempts(self) -> None:
         client = FakeWorkerClient(
             pulled_batches=[
                 [self._msg(1, pipeline_id="pipe-tts", attempts=1)],
@@ -113,21 +168,21 @@ class TestSimpleRunner(unittest.TestCase):
             pipelines={
                 "pipe-tts": {
                     "id": "pipe-tts",
-                    "name": "TTS Pipe",
+                    "name": "Unknown TTS Pipe",
                     "steps": [
                         {
                             "step_order": 1,
                             "stage_type": "TTS",
                             "stage_id": "tts-1",
-                            "stage_name": "Kokoro",
-                            "config": {},
+                            "stage_name": "FutureEngine",
+                            "config": {"engine_id": "future_tts", "model_name": "v1"},
                         },
                     ],
                 },
             },
             chapters={("novel-1", 1): {"chapter_title": "Ch 1", "raw_content": "text"}},
         )
-        runner = SimpleRunner(client, max_attempts=3)  # type: ignore[arg-type]
+        runner = SimpleRunner(client, model_manager=ModelManager(registry={}), max_attempts=3)  # type: ignore[arg-type]
         self.assertTrue(runner.run_once())
         self.assertTrue(runner.run_once())
 

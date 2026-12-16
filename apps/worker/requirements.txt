@@ -1,2 +1,4 @@
-# Pure Python standard library for the initial pull -> regex -> complete loop.
-# Runtime dependencies (e.g. kokoro-onnx, audio encoding) will be added with TTSStage.
+# Core worker runs on pure Python stdlib.
+# Optional TTS dependencies for Kokoro worker nodes:
+#   kokoro-onnx>=0.4.0
+# Plus `ffmpeg` on PATH for Opus/MP3/FLAC encoding.

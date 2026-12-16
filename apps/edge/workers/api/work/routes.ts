@@ -75,6 +75,10 @@ const workLeaseBaseSchema = z.object({
   chapter_number: z.int().min(1),
 });
 
+const completeWorkSchema = workLeaseBaseSchema.extend({
+  audio_id: nullishDefault(nonEmptyTrimmedString(), null),
+});
+
 const failWorkSchema = workLeaseBaseSchema.extend({
   error_message: nonEmptyTrimmedString().transform((msg) => msg.slice(0, MAX_ERROR_MESSAGE_LENGTH)),
   failed_stage_type: nullishDefault(stageTypeSchema, null),
@@ -188,21 +192,42 @@ async function finalizeReceiptAndAck(
     pipelineId: string;
     chapterNumber: number;
     leaseId: string;
+    audioId: string | null;
     failureId: string | null;
     nowSec: number;
     preStatements?: D1PreparedStatement[];
   },
 ): Promise<{ ok: true; feed: FeedResult | null } | { ok: false; status: 502; error: string }> {
-  const { novelId, pipelineId, chapterNumber, leaseId, failureId, nowSec, preStatements = [] } =
-    params;
+  const {
+    novelId,
+    pipelineId,
+    chapterNumber,
+    leaseId,
+    audioId,
+    failureId,
+    nowSec,
+    preStatements = [],
+  } = params;
+
+  const receiptStmt =
+    audioId !== null
+      ? c.env.DB.prepare(
+          `INSERT INTO chapter_receipts (novel_id, pipeline_id, chapter_number, audio_id, failure_id, completed_at)
+           VALUES (?, ?, ?, ?, NULL, ?)
+           ON CONFLICT(novel_id, pipeline_id, chapter_number) DO UPDATE SET
+             audio_id = excluded.audio_id,
+             failure_id = NULL,
+             completed_at = excluded.completed_at`,
+        ).bind(novelId, pipelineId, chapterNumber, audioId, nowSec)
+      : c.env.DB.prepare(
+          `INSERT INTO chapter_receipts (novel_id, pipeline_id, chapter_number, audio_id, failure_id, completed_at)
+           VALUES (?, ?, ?, NULL, ?, ?)
+           ON CONFLICT(novel_id, pipeline_id, chapter_number) DO NOTHING`,
+        ).bind(novelId, pipelineId, chapterNumber, failureId, nowSec);
 
   await c.env.DB.batch([
     ...preStatements,
-    c.env.DB.prepare(
-      `INSERT INTO chapter_receipts (novel_id, pipeline_id, chapter_number, audio_id, failure_id, completed_at)
-       VALUES (?, ?, ?, NULL, ?, ?)
-       ON CONFLICT(novel_id, pipeline_id, chapter_number) DO NOTHING`,
-    ).bind(novelId, pipelineId, chapterNumber, failureId, nowSec),
+    receiptStmt,
     c.env.DB.prepare(
       `DELETE FROM chapter_dispatches
        WHERE novel_id = ? AND pipeline_id = ? AND chapter_number = ?`,
@@ -251,26 +276,42 @@ workRoutes.post("/pull", validateJson(pullWorkSchema, { allowEmpty: true }), asy
   });
 });
 
-workRoutes.post("/complete", validateJson(workLeaseBaseSchema), async (c) => {
+workRoutes.post("/complete", validateJson(completeWorkSchema), async (c) => {
   const {
     lease_id: leaseId,
     novel_id: novelId,
     pipeline_id: pipelineId,
     chapter_number: chapterNumber,
+    audio_id: audioId,
   } = c.req.valid("json");
 
-  const [chapterRes, pipelineRes] = await c.env.DB.batch([
+  const checkStmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
       "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ? LIMIT 1",
     ).bind(novelId, chapterNumber),
     c.env.DB.prepare("SELECT id FROM pipelines WHERE id = ? LIMIT 1").bind(pipelineId),
-  ]);
+  ];
+  if (audioId !== null) {
+    checkStmts.push(
+      c.env.DB.prepare(
+        `SELECT id FROM chapter_audio
+         WHERE id = ? AND novel_id = ? AND pipeline_id = ? AND chapter_number = ?
+         LIMIT 1`,
+      ).bind(audioId, novelId, pipelineId, chapterNumber),
+    );
+  }
+
+  const checkResults = await c.env.DB.batch(checkStmts);
+  const [chapterRes, pipelineRes, audioRes] = checkResults;
 
   if (chapterRes.results.length === 0) {
     return c.json({ error: "Chapter not found" }, 404);
   }
   if (pipelineRes.results.length === 0) {
     return c.json({ error: "Pipeline not found" }, 404);
+  }
+  if (audioId !== null && audioRes.results.length === 0) {
+    return c.json({ error: "Chapter audio not found" }, 404);
   }
 
   const nowSec = unixNow();
@@ -279,6 +320,7 @@ workRoutes.post("/complete", validateJson(workLeaseBaseSchema), async (c) => {
     pipelineId,
     chapterNumber,
     leaseId,
+    audioId,
     failureId: null,
     nowSec,
   });
@@ -290,6 +332,7 @@ workRoutes.post("/complete", validateJson(workLeaseBaseSchema), async (c) => {
     novelId,
     pipelineId,
     chapterNumber,
+    audioId,
     dispatchedCount: finalized.feed?.dispatched.length ?? 0,
     actor: c.get("auth").name,
   });
@@ -299,6 +342,7 @@ workRoutes.post("/complete", validateJson(workLeaseBaseSchema), async (c) => {
       novel_id: novelId,
       pipeline_id: pipelineId,
       chapter_number: chapterNumber,
+      audio_id: audioId,
       completed_at: nowSec,
     },
     acked: true,
@@ -399,6 +443,7 @@ workRoutes.post("/fail", validateJson(failWorkSchema), async (c) => {
     pipelineId,
     chapterNumber,
     leaseId,
+    audioId: null,
     failureId,
     nowSec,
     preStatements: [failureStmt],

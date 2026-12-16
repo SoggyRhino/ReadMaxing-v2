@@ -90,17 +90,28 @@ class WorkerClient:
         method: str,
         path: str,
         *,
+        params: dict[str, Any] | None = None,
         payload: dict[str, Any] | None = None,
+        raw_body: bytes | None = None,
+        content_type: str | None = None,
+        extra_headers: dict[str, str] | None = None,
         timeout: float | None = None,
     ) -> dict[str, Any]:
         target_url = self._url(path)
+        if params:
+            target_url = f"{target_url}?{urllib.parse.urlencode(params)}"
         headers: dict[str, str] = {
             "Accept": "application/json",
             "Authorization": f"Bearer {self.worker_token}",
             "User-Agent": USER_AGENT,
         }
+        if extra_headers:
+            headers.update(extra_headers)
         data: bytes | None = None
-        if payload is not None:
+        if raw_body is not None:
+            headers["Content-Type"] = content_type or "application/octet-stream"
+            data = raw_body
+        elif payload is not None:
             headers["Content-Type"] = "application/json"
             data = json.dumps(payload).encode("utf-8")
 
@@ -170,6 +181,32 @@ class WorkerClient:
             payload["bypass_cache"] = True
         return self._request("POST", "/ai/run", payload=payload, timeout=timeout)
 
+    def upload_chapter_audio(
+        self,
+        *,
+        novel_id: str,
+        chapter_number: int,
+        pipeline_id: str,
+        tts_stage_id: str,
+        audio_bytes: bytes,
+        content_type: str,
+        sha256_hex: str,
+        timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        encoded_novel = urllib.parse.quote(novel_id, safe="")
+        return self._request(
+            "PUT",
+            f"/novels/{encoded_novel}/chapters/{chapter_number}/audio",
+            params={
+                "pipeline_id": pipeline_id,
+                "tts_stage_id": tts_stage_id,
+            },
+            raw_body=audio_bytes,
+            content_type=content_type,
+            extra_headers={"X-Audio-Sha256": sha256_hex},
+            timeout=timeout,
+        )
+
     def complete(
         self,
         *,
@@ -177,17 +214,17 @@ class WorkerClient:
         novel_id: str,
         pipeline_id: str,
         chapter_number: int,
+        audio_id: str | None = None,
     ) -> dict[str, Any]:
-        return self._request(
-            "POST",
-            "/work/complete",
-            payload={
-                "lease_id": lease_id,
-                "novel_id": novel_id,
-                "pipeline_id": pipeline_id,
-                "chapter_number": chapter_number,
-            },
-        )
+        payload: dict[str, Any] = {
+            "lease_id": lease_id,
+            "novel_id": novel_id,
+            "pipeline_id": pipeline_id,
+            "chapter_number": chapter_number,
+        }
+        if audio_id is not None:
+            payload["audio_id"] = audio_id
+        return self._request("POST", "/work/complete", payload=payload)
 
     def fail(
         self,

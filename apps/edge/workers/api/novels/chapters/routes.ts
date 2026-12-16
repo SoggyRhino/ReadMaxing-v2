@@ -13,6 +13,7 @@ import {
   validateParam,
   validateQuery,
 } from "../../validation";
+import { chapterAudioRoutes } from "../audio/routes";
 
 interface ChapterSummaryRow {
   id: string;
@@ -110,3 +111,5 @@ chapterRoutes.get("/:chapterNumber", validateParam(chapterNumberParamSchema), as
 
   return c.json(chapter);
 });
+
+chapterRoutes.route("/:chapterNumber/audio", chapterAudioRoutes);

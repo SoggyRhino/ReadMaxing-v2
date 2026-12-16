@@ -2,6 +2,15 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 
+@dataclass(frozen=True)
+class AudioArtifact:
+    data: bytes
+    audio_format: str
+    content_type: str
+    sha256_hex: str
+    tts_stage_id: str
+
+
 @dataclass
 class ChapterContext:
     novel_id: str
@@ -9,7 +18,7 @@ class ChapterContext:
     chapter_number: int
     chapter_title: str | None
     text: str
-    audio: bytes | None = None
+    audio: AudioArtifact | None = None
 
 
 class StageError(Exception):

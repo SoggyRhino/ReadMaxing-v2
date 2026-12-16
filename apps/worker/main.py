@@ -8,6 +8,7 @@ import threading
 from typing import Sequence
 from client import WorkerClient, WorkerConfigError
 from simple_runner import SimpleRunner
+from stages import ModelManager
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ENV_LOCAL_PATH = REPO_ROOT / ".env.local"
@@ -67,6 +68,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Queue message lease visibility timeout in seconds (default: 300).",
     )
     parser.add_argument(
+        "--models-dir",
+        help="Directory containing local TTS model weights (defaults to READMAXING_MODELS_DIR or <repo>/models).",
+    )
+    parser.add_argument(
         "--once",
         action="store_true",
         help="Pull and process at most one chapter, then exit.",
@@ -99,15 +104,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         logger.error("%s (pass via CLI flags, environment, or .env.local)", exc)
         return 1
 
+    models_dir = Path(args.models_dir) if args.models_dir else None
+    model_manager = ModelManager(models_dir=models_dir)
+
     runner = SimpleRunner(
         client,
+        model_manager=model_manager,
         poll_interval_s=args.poll_interval,
         max_poll_interval_s=args.max_poll_interval,
         visibility_timeout_ms=args.visibility_timeout * 1000,
     )
 
     if args.once:
-        worked = runner.run_once()
+        try:
+            worked = runner.run_once()
+        finally:
+            model_manager.unload_all()
         logger.info("Single run finished (processed=%s)", worked)
         return 0
 

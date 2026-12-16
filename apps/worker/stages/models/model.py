@@ -1,0 +1,158 @@
+from abc import ABC, abstractmethod
+import array
+import io
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from typing import Any, Sequence
+import wave
+
+AUDIO_CONTENT_TYPES: dict[str, str] = {
+    "opus": "audio/ogg; codecs=opus",
+    "ogg": "audio/ogg",
+    "mp3": "audio/mpeg",
+    "wav": "audio/wav",
+    "flac": "audio/flac",
+    "m4a": "audio/mp4",
+    "aac": "audio/aac",
+}
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DEFAULT_MODELS_DIR = REPO_ROOT / "models"
+
+
+def content_type_for_format(audio_format: str) -> str:
+    return AUDIO_CONTENT_TYPES.get(audio_format.strip().lower(), "application/octet-stream")
+
+
+def resolve_models_dir(explicit: Path | None = None) -> Path:
+    if explicit is not None:
+        return explicit.expanduser().resolve()
+    env_dir = os.environ.get("READMAXING_MODELS_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser().resolve()
+    return DEFAULT_MODELS_DIR
+
+
+def float32_to_pcm16_bytes(samples: Sequence[float]) -> bytes:
+    """Convert mono float32 samples in [-1.0, 1.0] into little-endian signed 16-bit PCM bytes."""
+    # Fast path when numpy is available (e.g. kokoro-onnx returns np.ndarray)
+    tobytes = getattr(samples, "tobytes", None)
+    dtype = getattr(samples, "dtype", None)
+    if callable(tobytes) and dtype is not None:
+        try:
+            import numpy as np  # type: ignore[import-not-found]
+
+            arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+            clipped = np.clip(arr, -1.0, 1.0)
+            pcm16 = (clipped * 32767.0).astype("<i2")
+            return pcm16.tobytes()
+        except Exception:
+            pass
+
+    pcm = array.array("h")
+    for s in samples:
+        clamped = -1.0 if s < -1.0 else (1.0 if s > 1.0 else float(s))
+        pcm.append(int(clamped * 32767.0))
+    if array.array("h", [1]).tobytes() != b"\x01\x00":
+        pcm.byteswap()
+    return pcm.tobytes()
+
+
+def encode_pcm16(
+    pcm16_bytes: bytes,
+    source_sample_rate_hz: int,
+    *,
+    audio_format: str,
+    sample_rate_hz: int,
+    bitrate_kbps: int,
+) -> bytes:
+    """Encode mono s16le PCM bytes into the requested target audio format."""
+    fmt = audio_format.strip().lower()
+    if fmt == "wav" and sample_rate_hz == source_sample_rate_hz:
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(source_sample_rate_hz)
+            wf.writeframes(pcm16_bytes)
+        return buf.getvalue()
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise RuntimeError(
+            f"ffmpeg is required to encode '{fmt}' audio (not found on PATH)",
+        )
+
+    cmd = [
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "s16le",
+        "-ar",
+        str(source_sample_rate_hz),
+        "-ac",
+        "1",
+        "-i",
+        "pipe:0",
+    ]
+    if sample_rate_hz != source_sample_rate_hz:
+        cmd.extend(["-ar", str(sample_rate_hz)])
+
+    if fmt in ("opus", "ogg"):
+        cmd.extend(["-c:a", "libopus", "-b:a", f"{bitrate_kbps}k", "-f", "ogg", "pipe:1"])
+    elif fmt == "mp3":
+        cmd.extend(["-c:a", "libmp3lame", "-b:a", f"{bitrate_kbps}k", "-f", "mp3", "pipe:1"])
+    elif fmt == "flac":
+        cmd.extend(["-c:a", "flac", "-f", "flac", "pipe:1"])
+    elif fmt == "wav":
+        cmd.extend(["-c:a", "pcm_s16le", "-f", "wav", "pipe:1"])
+    else:
+        raise ValueError(f"Unsupported audio format '{audio_format}'")
+
+    proc = subprocess.run(cmd, input=pcm16_bytes, capture_output=True, check=False)
+    if proc.returncode != 0 or not proc.stdout:
+        stderr = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"ffmpeg failed encoding '{fmt}': {stderr or f'exit {proc.returncode}'}")
+    return proc.stdout
+
+
+class TTSModel(ABC):
+    """Base wrapper for a local TTS engine. Converts text -> encoded audio bytes."""
+
+    engine_id: str = ""
+
+    def __init__(self, *, model_name: str, models_dir: Path | None = None) -> None:
+        self.model_name = model_name
+        self.models_dir = resolve_models_dir(models_dir)
+        self._loaded = False
+
+    @property
+    def is_loaded(self) -> bool:
+        return self._loaded
+
+    @abstractmethod
+    def load(self, config: dict[str, Any]) -> None:
+        """Load model weights into memory."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def unload(self) -> None:
+        """Release model weights from memory."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def synthesize(
+        self,
+        text: str,
+        *,
+        sample_rate_hz: int,
+        bitrate_kbps: int,
+        audio_format: str,
+        config: dict[str, Any],
+    ) -> bytes:
+        """Synthesize text into encoded audio bytes according to engine-specific config."""
+        raise NotImplementedError

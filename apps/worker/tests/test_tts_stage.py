@@ -1,0 +1,184 @@
+import io
+from pathlib import Path
+from typing import Any
+import unittest
+import wave
+from stages.models import ModelManager, TTSModel
+from stages.models.kokoro import KokoroModel, chunk_text
+from stages.models.model import encode_pcm16, float32_to_pcm16_bytes
+from stages.stage import ChapterContext, StageExecutionError
+from stages.tts_stage import TTSStage
+
+
+class FakeTTSModel(TTSModel):
+    engine_id = "fake"
+    events: list[str] = []
+
+    def __init__(self, *, model_name: str, models_dir: Path | None = None) -> None:
+        super().__init__(model_name=model_name, models_dir=models_dir)
+        self.synth_calls: list[dict[str, Any]] = []
+
+    def load(self, config: dict[str, Any]) -> None:
+        self._loaded = True
+        self.events.append(f"load:{self.model_name}")
+
+    def unload(self) -> None:
+        self._loaded = False
+        self.events.append(f"unload:{self.model_name}")
+
+    def synthesize(
+        self,
+        text: str,
+        *,
+        sample_rate_hz: int,
+        bitrate_kbps: int,
+        audio_format: str,
+        config: dict[str, Any],
+    ) -> bytes:
+        self.synth_calls.append(
+            {
+                "text": text,
+                "sample_rate_hz": sample_rate_hz,
+                "bitrate_kbps": bitrate_kbps,
+                "audio_format": audio_format,
+                "config": config,
+            },
+        )
+        pcm = float32_to_pcm16_bytes([0.0, 0.5, -0.5, 0.25])
+        return encode_pcm16(
+            pcm,
+            sample_rate_hz,
+            audio_format=audio_format,
+            sample_rate_hz=sample_rate_hz,
+            bitrate_kbps=bitrate_kbps,
+        )
+
+
+class TestTTSStageAndModels(unittest.TestCase):
+    def setUp(self) -> None:
+        FakeTTSModel.events = []
+
+    def test_chunk_text_respects_paragraphs_and_sentences(self) -> None:
+        text = "First sentence. Second sentence is slightly longer.\n\nThird paragraph here!"
+        chunks = chunk_text(text, max_chars=35)
+        self.assertEqual(
+            chunks,
+            [
+                "First sentence.",
+                "Second sentence is slightly longer.",
+                "Third paragraph here!",
+            ],
+        )
+
+    def test_model_manager_keeps_single_model_in_memory(self) -> None:
+        manager = ModelManager(registry={"fake": FakeTTSModel})
+        m1 = manager.acquire("fake", "model-a", config={})
+        m1_again = manager.acquire("fake", "model-a", config={})
+        self.assertIs(m1, m1_again)
+
+        m2 = manager.acquire("fake", "model-b", config={})
+        self.assertIsNot(m1, m2)
+        self.assertFalse(m1.is_loaded)
+        self.assertTrue(m2.is_loaded)
+
+        manager.unload_all()
+        self.assertFalse(m2.is_loaded)
+        self.assertEqual(
+            FakeTTSModel.events,
+            ["load:model-a", "unload:model-a", "load:model-b", "unload:model-b"],
+        )
+
+    def test_tts_stage_synthesizes_wav_and_populates_audio_artifact(self) -> None:
+        manager = ModelManager(registry={"fake": FakeTTSModel})
+        stage = TTSStage.from_step(
+            {
+                "step_order": 3,
+                "stage_type": "TTS",
+                "stage_id": "tts-1",
+                "stage_name": "Fake Narrator",
+                "config": {
+                    "engine_id": "fake",
+                    "model_name": "v1",
+                    "sample_rate_hz": 24000,
+                    "bitrate_kbps": 32,
+                    "audio_format": "wav",
+                    "config": {"voice": "af_heart", "speed": 1.1},
+                },
+            },
+            model_manager=manager,
+        )
+
+        ctx = ChapterContext(
+            novel_id="novel-1",
+            pipeline_id="pipe-1",
+            chapter_number=1,
+            chapter_title="Ch 1",
+            text="Hello narrator.",
+        )
+        out = stage.run(ctx)
+        self.assertIsNotNone(out.audio)
+        assert out.audio is not None
+        self.assertEqual(out.audio.audio_format, "wav")
+        self.assertEqual(out.audio.content_type, "audio/wav")
+        self.assertEqual(out.audio.tts_stage_id, "tts-1")
+        self.assertEqual(len(out.audio.sha256_hex), 64)
+
+        with wave.open(io.BytesIO(out.audio.data), "rb") as wf:
+            self.assertEqual(wf.getnchannels(), 1)
+            self.assertEqual(wf.getframerate(), 24000)
+            self.assertEqual(wf.getnframes(), 4)
+
+    def test_kokoro_wrapper_chunks_and_encodes_with_mock_backend(self) -> None:
+        class _FakeKokoroEngine:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, str, float, str]] = []
+
+            def create(self, text: str, *, voice: str, speed: float, lang: str):
+                self.calls.append((text, voice, speed, lang))
+                return [0.0, 0.25, -0.25, 0.0], 24000
+
+        fake_engine = _FakeKokoroEngine()
+        model = KokoroModel(model_name="kokoro-v1.0")
+        model._kokoro = fake_engine
+        model._loaded = True
+
+        wav_bytes = model.synthesize(
+            "Para one.\n\nPara two.",
+            sample_rate_hz=24000,
+            bitrate_kbps=32,
+            audio_format="wav",
+            config={"voice": "af_sarah", "speed": 1.2, "lang": "en-gb", "pause_ms": 100},
+        )
+
+        self.assertEqual(
+            fake_engine.calls,
+            [
+                ("Para one.", "af_sarah", 1.2, "en-gb"),
+                ("Para two.", "af_sarah", 1.2, "en-gb"),
+            ],
+        )
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+            # 4 samples chunk 1 + 2400 silence samples (100ms @ 24kHz) + 4 samples chunk 2
+            self.assertEqual(wf.getnframes(), 2408)
+
+    def test_unknown_engine_raises_retryable_tts_error(self) -> None:
+        manager = ModelManager(registry={})
+        stage = TTSStage.from_step(
+            {
+                "step_order": 2,
+                "stage_type": "TTS",
+                "stage_id": "tts-x",
+                "stage_name": "Unknown",
+                "config": {"engine_id": "chatterbox", "model_name": "v1"},
+            },
+            model_manager=manager,
+        )
+        ctx = ChapterContext("n", "p", 1, None, "hello")
+        with self.assertRaises(StageExecutionError) as exc_ctx:
+            stage.run(ctx)
+        self.assertEqual(exc_ctx.exception.stage_type, "TTS")
+        self.assertTrue(exc_ctx.exception.retryable)
+
+
+if __name__ == "__main__":
+    unittest.main()

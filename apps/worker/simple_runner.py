@@ -2,7 +2,7 @@ import logging
 import threading
 from client import PulledMessage, WorkerApiError, WorkerClient
 from pipeline import Pipeline
-from stages import ChapterContext, StageError
+from stages import ChapterContext, ModelManager, StageError
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +14,7 @@ class SimpleRunner:
         self,
         client: WorkerClient,
         *,
+        model_manager: ModelManager | None = None,
         poll_interval_s: float = 5.0,
         max_poll_interval_s: float = 30.0,
         visibility_timeout_ms: int = 300_000,
@@ -21,6 +22,7 @@ class SimpleRunner:
         retry_delay_s: int = 30,
     ) -> None:
         self.client = client
+        self.model_manager = model_manager if model_manager is not None else ModelManager()
         self.poll_interval_s = poll_interval_s
         self.max_poll_interval_s = max_poll_interval_s
         self.visibility_timeout_ms = visibility_timeout_ms
@@ -33,7 +35,11 @@ class SimpleRunner:
         if cached is not None:
             return cached
         data = self.client.get_pipeline(pipeline_id)
-        pipeline = Pipeline.from_api(data, client=self.client)
+        pipeline = Pipeline.from_api(
+            data,
+            client=self.client,
+            model_manager=self.model_manager,
+        )
         self._pipelines[pipeline_id] = pipeline
         return pipeline
 
@@ -57,20 +63,35 @@ class SimpleRunner:
             )
             ctx = pipeline.run(ctx)
 
+            audio_id: str | None = None
+            if ctx.audio is not None:
+                uploaded = self.client.upload_chapter_audio(
+                    novel_id=msg.novel_id,
+                    chapter_number=msg.chapter_number,
+                    pipeline_id=msg.pipeline_id,
+                    tts_stage_id=ctx.audio.tts_stage_id,
+                    audio_bytes=ctx.audio.data,
+                    content_type=ctx.audio.content_type,
+                    sha256_hex=ctx.audio.sha256_hex,
+                )
+                audio_id = str(uploaded["id"])
+
             result = self.client.complete(
                 lease_id=msg.lease_id,
                 novel_id=msg.novel_id,
                 pipeline_id=msg.pipeline_id,
                 chapter_number=msg.chapter_number,
+                audio_id=audio_id,
             )
             feed = result.get("feed") if isinstance(result, dict) else None
             dispatched = len(feed.get("dispatched") or []) if isinstance(feed, dict) else 0
             logger.info(
-                "Completed novel=%s pipeline=%s chapter=%d (output_chars=%d, feeder_dispatched=%d)",
+                "Completed novel=%s pipeline=%s chapter=%d (output_chars=%d, audio_id=%s, feeder_dispatched=%d)",
                 msg.novel_id,
                 msg.pipeline_id,
                 msg.chapter_number,
                 len(ctx.text),
+                audio_id,
                 dispatched,
             )
         except StageError as exc:
@@ -152,20 +173,27 @@ class SimpleRunner:
 
     def run_forever(self, stop_event: threading.Event | None = None) -> None:
         backoff = self.poll_interval_s
-        while stop_event is None or not stop_event.is_set():
-            try:
-                worked = self.run_once()
-                if worked:
-                    backoff = self.poll_interval_s
-                    continue
-                logger.debug("Queue empty; sleeping %.1fs", backoff)
-            except WorkerApiError as exc:
-                logger.error("Edge API error during pull: %s; retrying in %.1fs", exc, backoff)
-            except Exception:
-                logger.exception("Unhandled error in runner loop; retrying in %.1fs", backoff)
+        try:
+            while stop_event is None or not stop_event.is_set():
+                try:
+                    worked = self.run_once()
+                    if worked:
+                        backoff = self.poll_interval_s
+                        continue
+                    logger.debug("Queue empty; sleeping %.1fs", backoff)
+                except WorkerApiError as exc:
+                    logger.error(
+                        "Edge API error during pull: %s; retrying in %.1fs",
+                        exc,
+                        backoff,
+                    )
+                except Exception:
+                    logger.exception("Unhandled error in runner loop; retrying in %.1fs", backoff)
 
-            if stop_event is not None:
-                stop_event.wait(backoff)
-            else:
-                threading.Event().wait(backoff)
-            backoff = min(backoff * 2, self.max_poll_interval_s)
+                if stop_event is not None:
+                    stop_event.wait(backoff)
+                else:
+                    threading.Event().wait(backoff)
+                backoff = min(backoff * 2, self.max_poll_interval_s)
+        finally:
+            self.model_manager.unload_all()

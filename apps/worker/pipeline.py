@@ -1,7 +1,14 @@
 from dataclasses import dataclass
 from typing import Any
 from client import WorkerClient
-from stages import ChapterContext, Stage, StageError, StageExecutionError, build_stage
+from stages import (
+    ChapterContext,
+    ModelManager,
+    Stage,
+    StageError,
+    StageExecutionError,
+    build_stage,
+)
 
 
 @dataclass(frozen=True)
@@ -16,10 +23,14 @@ class Pipeline:
         data: dict[str, Any],
         *,
         client: WorkerClient | None = None,
+        model_manager: ModelManager | None = None,
     ) -> "Pipeline":
         raw_steps = [s for s in (data.get("steps") or []) if isinstance(s, dict)]
         ordered_steps = sorted(raw_steps, key=lambda s: int(s.get("step_order") or 0))
-        stages = tuple(build_stage(step, client=client) for step in ordered_steps)
+        stages = tuple(
+            build_stage(step, client=client, model_manager=model_manager)
+            for step in ordered_steps
+        )
         return cls(
             id=str(data.get("id") or ""),
             name=str(data.get("name") or "(unnamed)"),
