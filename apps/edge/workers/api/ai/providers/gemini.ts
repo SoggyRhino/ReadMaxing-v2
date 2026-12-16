@@ -90,6 +90,8 @@ export async function generateWithGemini(
     .map((p) => (typeof p.text === "string" ? p.text : ""))
     .join("");
 
+  const usage = parsed?.usageMetadata;
+
   return {
     ok: true,
     data: {
@@ -97,14 +99,9 @@ export async function generateWithGemini(
       provider: "gemini",
       model: params.model,
       usage: {
-        input_tokens:
-          typeof parsed?.usageMetadata?.promptTokenCount === "number"
-            ? parsed!.usageMetadata.promptTokenCount
-            : null,
+        input_tokens: typeof usage?.promptTokenCount === "number" ? usage.promptTokenCount : null,
         output_tokens:
-          typeof parsed?.usageMetadata?.candidatesTokenCount === "number"
-            ? parsed!.usageMetadata.candidatesTokenCount
-            : null,
+          typeof usage?.candidatesTokenCount === "number" ? usage.candidatesTokenCount : null,
       },
     },
   };

@@ -1,7 +1,15 @@
 import { Hono } from "hono";
-import type { Context } from "hono";
-import { requireAuth, type AppEnv } from "../../auth/middleware";
-import { buildPaginationMeta, parsePagination } from "../../pagination";
+import { z } from "zod";
+import { requireAdmin, requireAnyRole, type AppEnv } from "../../auth/middleware";
+import { paginateQuery, validatePagination } from "../../pagination";
+import { isUniqueConstraintError, logEvent, parseJsonRecord, unixNow } from "../../utils";
+import {
+  jsonObjectSchema,
+  nonEmptyTrimmedString,
+  nullishDefault,
+  optionalNullableTrimmedString,
+  validateJson,
+} from "../../validation";
 
 const MAX_ENGINE_ID_LENGTH = 100;
 const ENGINE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
@@ -40,35 +48,40 @@ interface TtsStageRow {
   created_at: number;
 }
 
-interface CountRow {
-  total: number;
-}
+const createTtsEngineSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(1)
+    .max(MAX_ENGINE_ID_LENGTH)
+    .regex(
+      ENGINE_ID_PATTERN,
+      `Must be 1-${MAX_ENGINE_ID_LENGTH} lowercase letters, digits, '-' or '_'`,
+    ),
+  name: nonEmptyTrimmedString(MAX_NAME_LENGTH),
+  description: optionalNullableTrimmedString(MAX_DESCRIPTION_LENGTH),
+  param_schema: nullishDefault(jsonObjectSchema, {}),
+});
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isIntInRange(value: unknown, min: number, max: number): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
-}
-
-async function parseJsonObject(c: Context<AppEnv>): Promise<Record<string, unknown> | null> {
-  try {
-    const parsed: unknown = await c.req.json();
-    return isPlainObject(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-export function parseJsonRecord(raw: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    return isPlainObject(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
+const createTtsStageSchema = z.object({
+  name: nonEmptyTrimmedString(MAX_NAME_LENGTH),
+  engine_id: z.string().trim().toLowerCase().min(1).max(MAX_ENGINE_ID_LENGTH),
+  model_name: nonEmptyTrimmedString(MAX_MODEL_LENGTH),
+  sample_rate_hz: nullishDefault(
+    z.int().min(MIN_SAMPLE_RATE_HZ).max(MAX_SAMPLE_RATE_HZ),
+    DEFAULT_SAMPLE_RATE_HZ,
+  ),
+  bitrate_kbps: nullishDefault(
+    z.int().min(MIN_BITRATE_KBPS).max(MAX_BITRATE_KBPS),
+    DEFAULT_BITRATE_KBPS,
+  ),
+  audio_format: nullishDefault(
+    z.string().trim().toLowerCase().min(1).max(MAX_AUDIO_FORMAT_LENGTH),
+    DEFAULT_AUDIO_FORMAT,
+  ),
+  config: nullishDefault(jsonObjectSchema, {}),
+});
 
 function formatTtsEngine(row: TtsEngineRow) {
   return {
@@ -96,81 +109,29 @@ function formatTtsStage(row: TtsStageRow) {
 
 export const ttsStageRoutes = new Hono<AppEnv>();
 
-ttsStageRoutes.post("/engines", requireAuth({ roles: ["ADMIN"] }), async (c) => {
-  const body = await parseJsonObject(c);
-  if (!body) {
-    return c.json({ error: "Invalid JSON body" }, 400);
-  }
-
-  if (typeof body.id !== "string") {
-    return c.json({ error: "Field 'id' is required" }, 400);
-  }
-  const id = body.id.trim().toLowerCase();
-  if (id.length === 0 || id.length > MAX_ENGINE_ID_LENGTH || !ENGINE_ID_PATTERN.test(id)) {
-    return c.json(
-      {
-        error: `Field 'id' must be 1-${MAX_ENGINE_ID_LENGTH} lowercase letters, digits, '-' or '_'`,
-      },
-      400,
-    );
-  }
-
-  if (typeof body.name !== "string") {
-    return c.json({ error: "Field 'name' is required" }, 400);
-  }
-  const name = body.name.trim();
-  if (name.length === 0 || name.length > MAX_NAME_LENGTH) {
-    return c.json(
-      { error: `Field 'name' must be between 1 and ${MAX_NAME_LENGTH} characters` },
-      400,
-    );
-  }
-
-  if (body.description != null && typeof body.description !== "string") {
-    return c.json({ error: "Field 'description' must be a string" }, 400);
-  }
-  const trimmedDescription = body.description?.trim() ?? "";
-  if (trimmedDescription.length > MAX_DESCRIPTION_LENGTH) {
-    return c.json(
-      { error: `Field 'description' must be at most ${MAX_DESCRIPTION_LENGTH} characters` },
-      400,
-    );
-  }
-  const description = trimmedDescription.length > 0 ? trimmedDescription : null;
-
-  if (body.param_schema != null && !isPlainObject(body.param_schema)) {
-    return c.json({ error: "Field 'param_schema' must be a JSON object" }, 400);
-  }
-  const paramSchema = body.param_schema ?? {};
-
-  const nowSec = Math.floor(Date.now() / 1000);
-  const paramSchemaJson = JSON.stringify(paramSchema);
+ttsStageRoutes.post("/engines", requireAdmin, validateJson(createTtsEngineSchema), async (c) => {
+  const { id, name, description, param_schema: paramSchema } = c.req.valid("json");
+  const nowSec = unixNow();
 
   try {
     await c.env.DB.prepare(
       `INSERT INTO tts_engines (id, name, description, param_schema_json, created_at)
        VALUES (?, ?, ?, ?, ?)`,
     )
-      .bind(id, name, description, paramSchemaJson, nowSec)
+      .bind(id, name, description, JSON.stringify(paramSchema), nowSec)
       .run();
   } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    if (message.includes("UNIQUE") || message.includes("PRIMARY KEY")) {
+    if (isUniqueConstraintError(err)) {
       return c.json({ error: `TTS engine '${id}' already exists` }, 409);
     }
     throw err;
   }
 
-  const auth = c.get("auth");
-  console.log(
-    JSON.stringify({
-      worker: "readmaxing-edge",
-      event: "tts_engine_created",
-      engineId: id,
-      name,
-      actor: auth.name,
-    }),
-  );
+  logEvent("tts_engine_created", {
+    engineId: id,
+    name,
+    actor: c.get("auth").name,
+  });
 
   return c.json(
     {
@@ -184,114 +145,39 @@ ttsStageRoutes.post("/engines", requireAuth({ roles: ["ADMIN"] }), async (c) => 
   );
 });
 
-ttsStageRoutes.get("/engines", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) => {
-  const pagination = parsePagination(c);
-  if (!pagination.ok) {
-    return c.json({ error: pagination.error }, 400);
-  }
-  const { page, limit, offset } = pagination.value;
-
-  const [countRes, enginesRes] = await c.env.DB.batch([
-    c.env.DB.prepare("SELECT COUNT(*) AS total FROM tts_engines"),
-    c.env.DB.prepare(
+ttsStageRoutes.get("/engines", requireAnyRole, validatePagination, async (c) => {
+  const pagination = c.req.valid("query");
+  const { items: engines, pagination: meta } = await paginateQuery<
+    TtsEngineRow,
+    ReturnType<typeof formatTtsEngine>
+  >(c.env.DB, {
+    countStmt: c.env.DB.prepare("SELECT COUNT(*) AS total FROM tts_engines"),
+    itemsStmt: c.env.DB.prepare(
       `SELECT id, name, description, param_schema_json, created_at
        FROM tts_engines
        ORDER BY created_at DESC, id ASC
        LIMIT ? OFFSET ?`,
-    ).bind(limit, offset),
-  ]);
-
-  const total = Number(((countRes.results[0] as CountRow | undefined)?.total) ?? 0);
-  const engines = (enginesRes.results as TtsEngineRow[]).map(formatTtsEngine);
+    ).bind(pagination.limit, pagination.offset),
+    pagination,
+    map: formatTtsEngine,
+  });
 
   return c.json({
     engines,
-    pagination: buildPaginationMeta(page, limit, total),
+    pagination: meta,
   });
 });
 
-ttsStageRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
-  const body = await parseJsonObject(c);
-  if (!body) {
-    return c.json({ error: "Invalid JSON body" }, 400);
-  }
-
-  if (typeof body.name !== "string") {
-    return c.json({ error: "Field 'name' is required" }, 400);
-  }
-  const name = body.name.trim();
-  if (name.length === 0 || name.length > MAX_NAME_LENGTH) {
-    return c.json(
-      { error: `Field 'name' must be between 1 and ${MAX_NAME_LENGTH} characters` },
-      400,
-    );
-  }
-
-  if (typeof body.engine_id !== "string") {
-    return c.json({ error: "Field 'engine_id' is required" }, 400);
-  }
-  const engineId = body.engine_id.trim().toLowerCase();
-  if (engineId.length === 0 || engineId.length > MAX_ENGINE_ID_LENGTH) {
-    return c.json(
-      { error: `Field 'engine_id' must be between 1 and ${MAX_ENGINE_ID_LENGTH} characters` },
-      400,
-    );
-  }
-
-  if (typeof body.model_name !== "string") {
-    return c.json({ error: "Field 'model_name' is required" }, 400);
-  }
-  const modelName = body.model_name.trim();
-  if (modelName.length === 0 || modelName.length > MAX_MODEL_LENGTH) {
-    return c.json(
-      { error: `Field 'model_name' must be between 1 and ${MAX_MODEL_LENGTH} characters` },
-      400,
-    );
-  }
-
-  if (
-    body.sample_rate_hz != null &&
-    !isIntInRange(body.sample_rate_hz, MIN_SAMPLE_RATE_HZ, MAX_SAMPLE_RATE_HZ)
-  ) {
-    return c.json(
-      {
-        error: `Field 'sample_rate_hz' must be an integer between ${MIN_SAMPLE_RATE_HZ} and ${MAX_SAMPLE_RATE_HZ}`,
-      },
-      400,
-    );
-  }
-  const sampleRateHz = body.sample_rate_hz ?? DEFAULT_SAMPLE_RATE_HZ;
-
-  if (
-    body.bitrate_kbps != null &&
-    !isIntInRange(body.bitrate_kbps, MIN_BITRATE_KBPS, MAX_BITRATE_KBPS)
-  ) {
-    return c.json(
-      {
-        error: `Field 'bitrate_kbps' must be an integer between ${MIN_BITRATE_KBPS} and ${MAX_BITRATE_KBPS}`,
-      },
-      400,
-    );
-  }
-  const bitrateKbps = body.bitrate_kbps ?? DEFAULT_BITRATE_KBPS;
-
-  if (body.audio_format != null && typeof body.audio_format !== "string") {
-    return c.json({ error: "Field 'audio_format' must be a string" }, 400);
-  }
-  const audioFormat = body.audio_format?.trim().toLowerCase() ?? DEFAULT_AUDIO_FORMAT;
-  if (audioFormat.length === 0 || audioFormat.length > MAX_AUDIO_FORMAT_LENGTH) {
-    return c.json(
-      {
-        error: `Field 'audio_format' must be between 1 and ${MAX_AUDIO_FORMAT_LENGTH} characters`,
-      },
-      400,
-    );
-  }
-
-  if (body.config != null && !isPlainObject(body.config)) {
-    return c.json({ error: "Field 'config' must be a JSON object" }, 400);
-  }
-  const config = body.config ?? {};
+ttsStageRoutes.post("/", requireAdmin, validateJson(createTtsStageSchema), async (c) => {
+  const {
+    name,
+    engine_id: engineId,
+    model_name: modelName,
+    sample_rate_hz: sampleRateHz,
+    bitrate_kbps: bitrateKbps,
+    audio_format: audioFormat,
+    config,
+  } = c.req.valid("json");
 
   const engineRow = await c.env.DB.prepare("SELECT id FROM tts_engines WHERE id = ? LIMIT 1")
     .bind(engineId)
@@ -301,8 +187,7 @@ ttsStageRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
   }
 
   const id = crypto.randomUUID();
-  const nowSec = Math.floor(Date.now() / 1000);
-  const configJson = JSON.stringify(config);
+  const nowSec = unixNow();
 
   await c.env.DB.prepare(
     `INSERT INTO tts_stages (id, name, engine_id, model_name, sample_rate_hz, bitrate_kbps, audio_format, config_json, created_at)
@@ -316,23 +201,18 @@ ttsStageRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
       sampleRateHz,
       bitrateKbps,
       audioFormat,
-      configJson,
+      JSON.stringify(config),
       nowSec,
     )
     .run();
 
-  const auth = c.get("auth");
-  console.log(
-    JSON.stringify({
-      worker: "readmaxing-edge",
-      event: "tts_stage_created",
-      stageId: id,
-      name,
-      engineId,
-      modelName,
-      actor: auth.name,
-    }),
-  );
+  logEvent("tts_stage_created", {
+    stageId: id,
+    name,
+    engineId,
+    modelName,
+    actor: c.get("auth").name,
+  });
 
   return c.json(
     {
@@ -350,28 +230,25 @@ ttsStageRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
   );
 });
 
-ttsStageRoutes.get("/", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) => {
-  const pagination = parsePagination(c);
-  if (!pagination.ok) {
-    return c.json({ error: pagination.error }, 400);
-  }
-  const { page, limit, offset } = pagination.value;
-
-  const [countRes, stagesRes] = await c.env.DB.batch([
-    c.env.DB.prepare("SELECT COUNT(*) AS total FROM tts_stages"),
-    c.env.DB.prepare(
+ttsStageRoutes.get("/", requireAnyRole, validatePagination, async (c) => {
+  const pagination = c.req.valid("query");
+  const { items: stages, pagination: meta } = await paginateQuery<
+    TtsStageRow,
+    ReturnType<typeof formatTtsStage>
+  >(c.env.DB, {
+    countStmt: c.env.DB.prepare("SELECT COUNT(*) AS total FROM tts_stages"),
+    itemsStmt: c.env.DB.prepare(
       `SELECT id, name, engine_id, model_name, sample_rate_hz, bitrate_kbps, audio_format, config_json, created_at
        FROM tts_stages
        ORDER BY created_at DESC, id ASC
        LIMIT ? OFFSET ?`,
-    ).bind(limit, offset),
-  ]);
-
-  const total = Number(((countRes.results[0] as CountRow | undefined)?.total) ?? 0);
-  const stages = (stagesRes.results as TtsStageRow[]).map(formatTtsStage);
+    ).bind(pagination.limit, pagination.offset),
+    pagination,
+    map: formatTtsStage,
+  });
 
   return c.json({
     stages,
-    pagination: buildPaginationMeta(page, limit, total),
+    pagination: meta,
   });
 });

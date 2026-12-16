@@ -1,7 +1,15 @@
 import { Hono } from "hono";
-import type { Context } from "hono";
-import { requireAuth, type AppEnv } from "../auth/middleware";
-import { buildPaginationMeta, parsePagination } from "../pagination";
+import { z } from "zod";
+import { requireAdmin, requireAnyRole, type AppEnv } from "../auth/middleware";
+import { paginateQuery, validatePagination } from "../pagination";
+import { logEvent, safeJsonParse, trimmedParam, unixNow } from "../utils";
+import {
+  jsonObjectSchema,
+  nonEmptyTrimmedString,
+  nullishDefault,
+  optionalNullableTrimmedString,
+  validateJson,
+} from "../validation";
 import { chapterRoutes } from "./chapters/routes";
 
 const MAX_TITLE_LENGTH = 500;
@@ -22,43 +30,54 @@ interface NovelRow {
   chapter_count: number;
 }
 
-interface CountRow {
-  total: number;
-}
-
 interface ValidatedChapterInput {
   chapter_number: number;
   chapter_title: string | null;
   raw_content: string;
 }
 
-async function parseJsonObject(c: Context<AppEnv>): Promise<Record<string, unknown> | null> {
-  try {
-    const parsed: unknown = await c.req.json();
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return null;
-    }
-    return parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
+const chapterInputSchema = z.object({
+  chapter_number: nullishDefault(z.int().min(1), null),
+  chapter_title: optionalNullableTrimmedString(MAX_CHAPTER_TITLE_LENGTH),
+  raw_content: z.string(),
+});
 
-function parseMetadataJson(raw: string | null): unknown {
-  if (raw === null) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
+const createNovelSchema = z
+  .object({
+    title: nonEmptyTrimmedString(MAX_TITLE_LENGTH),
+    author: optionalNullableTrimmedString(MAX_AUTHOR_LENGTH),
+    metadata: nullishDefault(jsonObjectSchema, null),
+    chapters: z.array(chapterInputSchema).min(1, "Must be a non-empty array"),
+  })
+  .superRefine((data, ctx) => {
+    const seen = new Set<number>();
+    data.chapters.forEach((ch, idx) => {
+      const chapterNumber = ch.chapter_number ?? idx + 1;
+      if (seen.has(chapterNumber)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["chapters", idx, "chapter_number"],
+          message: `Duplicate chapter_number: ${chapterNumber}`,
+        });
+      }
+      seen.add(chapterNumber);
+    });
+  })
+  .transform((data) => ({
+    ...data,
+    chapters: data.chapters.map<ValidatedChapterInput>((ch, idx) => ({
+      chapter_number: ch.chapter_number ?? idx + 1,
+      chapter_title: ch.chapter_title,
+      raw_content: ch.raw_content,
+    })),
+  }));
 
 function formatNovel(row: NovelRow) {
   return {
     id: row.id,
     title: row.title,
     author: row.author,
-    metadata: parseMetadataJson(row.metadata_json),
+    metadata: safeJsonParse<unknown>(row.metadata_json, null),
     chapter_count: Number(row.chapter_count),
     created_at: row.created_at,
   };
@@ -103,112 +122,11 @@ function buildChapterInsertStatements(
 
 export const novelRoutes = new Hono<AppEnv>();
 
-novelRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
-  const body = await parseJsonObject(c);
-  if (!body) {
-    return c.json({ error: "Invalid JSON body" }, 400);
-  }
-
-  if (typeof body.title !== "string") {
-    return c.json({ error: "Field 'title' is required" }, 400);
-  }
-  const title = body.title.trim();
-  if (title.length === 0 || title.length > MAX_TITLE_LENGTH) {
-    return c.json(
-      { error: `Field 'title' must be between 1 and ${MAX_TITLE_LENGTH} characters` },
-      400,
-    );
-  }
-
-  let author: string | null = null;
-  if (body.author !== undefined && body.author !== null) {
-    if (typeof body.author !== "string") {
-      return c.json({ error: "Field 'author' must be a string" }, 400);
-    }
-    const trimmed = body.author.trim();
-    if (trimmed.length > MAX_AUTHOR_LENGTH) {
-      return c.json(
-        { error: `Field 'author' must be at most ${MAX_AUTHOR_LENGTH} characters` },
-        400,
-      );
-    }
-    author = trimmed.length > 0 ? trimmed : null;
-  }
-
-  let metadata: Record<string, unknown> | null = null;
-  let metadataJson: string | null = null;
-  if (body.metadata !== undefined && body.metadata !== null) {
-    if (typeof body.metadata !== "object" || Array.isArray(body.metadata)) {
-      return c.json({ error: "Field 'metadata' must be a JSON object" }, 400);
-    }
-    metadata = body.metadata as Record<string, unknown>;
-    metadataJson = JSON.stringify(metadata);
-  }
-
-  if (!Array.isArray(body.chapters) || body.chapters.length === 0) {
-    return c.json({ error: "Field 'chapters' must be a non-empty array" }, 400);
-  }
-
-  const validatedChapters: ValidatedChapterInput[] = [];
-  const seenChapterNumbers = new Set<number>();
-
-  for (let idx = 0; idx < body.chapters.length; idx++) {
-    const rawItem: unknown = body.chapters[idx];
-    if (typeof rawItem !== "object" || rawItem === null || Array.isArray(rawItem)) {
-      return c.json({ error: `chapters[${idx}] must be an object` }, 400);
-    }
-    const item = rawItem as Record<string, unknown>;
-
-    let chapterNumber = idx + 1;
-    if (item.chapter_number !== undefined && item.chapter_number !== null) {
-      if (
-        typeof item.chapter_number !== "number" ||
-        !Number.isSafeInteger(item.chapter_number) ||
-        item.chapter_number < 1
-      ) {
-        return c.json(
-          { error: `chapters[${idx}].chapter_number must be a positive integer` },
-          400,
-        );
-      }
-      chapterNumber = item.chapter_number;
-    }
-
-    if (seenChapterNumbers.has(chapterNumber)) {
-      return c.json({ error: `Duplicate chapter_number: ${chapterNumber}` }, 400);
-    }
-    seenChapterNumbers.add(chapterNumber);
-
-    let chapterTitle: string | null = null;
-    if (item.chapter_title !== undefined && item.chapter_title !== null) {
-      if (typeof item.chapter_title !== "string") {
-        return c.json({ error: `chapters[${idx}].chapter_title must be a string` }, 400);
-      }
-      const trimmedTitle = item.chapter_title.trim();
-      if (trimmedTitle.length > MAX_CHAPTER_TITLE_LENGTH) {
-        return c.json(
-          {
-            error: `chapters[${idx}].chapter_title must be at most ${MAX_CHAPTER_TITLE_LENGTH} characters`,
-          },
-          400,
-        );
-      }
-      chapterTitle = trimmedTitle.length > 0 ? trimmedTitle : null;
-    }
-
-    if (typeof item.raw_content !== "string") {
-      return c.json({ error: `chapters[${idx}].raw_content must be a string` }, 400);
-    }
-
-    validatedChapters.push({
-      chapter_number: chapterNumber,
-      chapter_title: chapterTitle,
-      raw_content: item.raw_content,
-    });
-  }
-
+novelRoutes.post("/", requireAdmin, validateJson(createNovelSchema), async (c) => {
+  const { title, author, metadata, chapters: validatedChapters } = c.req.valid("json");
+  const metadataJson = metadata ? JSON.stringify(metadata) : null;
   const novelId = crypto.randomUUID();
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowSec = unixNow();
 
   const insertNovelStmt = c.env.DB.prepare(
     `INSERT INTO novels (id, title, author, metadata_json, created_at)
@@ -237,17 +155,12 @@ novelRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
     }
   }
 
-  const auth = c.get("auth");
-  console.log(
-    JSON.stringify({
-      worker: "readmaxing-edge",
-      event: "novel_created",
-      novelId,
-      title,
-      chapterCount: validatedChapters.length,
-      actor: auth.name,
-    }),
-  );
+  logEvent("novel_created", {
+    novelId,
+    title,
+    chapterCount: validatedChapters.length,
+    actor: c.get("auth").name,
+  });
 
   return c.json(
     {
@@ -262,38 +175,35 @@ novelRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
   );
 });
 
-novelRoutes.get("/", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) => {
-  const pagination = parsePagination(c);
-  if (!pagination.ok) {
-    return c.json({ error: pagination.error }, 400);
-  }
-  const { page, limit, offset } = pagination.value;
-
-  const [countRes, novelsRes] = await c.env.DB.batch([
-    c.env.DB.prepare("SELECT COUNT(*) AS total FROM novels"),
-    c.env.DB.prepare(
-      `SELECT n.id, n.title, n.author, n.metadata_json, n.created_at,
-              COUNT(c.id) AS chapter_count
-       FROM novels n
-       LEFT JOIN chapters c ON c.novel_id = n.id
-       GROUP BY n.id
-       ORDER BY n.created_at DESC, n.id ASC
-       LIMIT ? OFFSET ?`,
-    ).bind(limit, offset),
-  ]);
-
-  const total = Number(((countRes.results[0] as CountRow | undefined)?.total) ?? 0);
-  const novels = (novelsRes.results as NovelRow[]).map(formatNovel);
+novelRoutes.get("/", requireAnyRole, validatePagination, async (c) => {
+  const pagination = c.req.valid("query");
+  const { items: novels, pagination: meta } = await paginateQuery<NovelRow, ReturnType<typeof formatNovel>>(
+    c.env.DB,
+    {
+      countStmt: c.env.DB.prepare("SELECT COUNT(*) AS total FROM novels"),
+      itemsStmt: c.env.DB.prepare(
+        `SELECT n.id, n.title, n.author, n.metadata_json, n.created_at,
+                COUNT(c.id) AS chapter_count
+         FROM novels n
+         LEFT JOIN chapters c ON c.novel_id = n.id
+         GROUP BY n.id
+         ORDER BY n.created_at DESC, n.id ASC
+         LIMIT ? OFFSET ?`,
+      ).bind(pagination.limit, pagination.offset),
+      pagination,
+      map: formatNovel,
+    },
+  );
 
   return c.json({
     novels,
-    pagination: buildPaginationMeta(page, limit, total),
+    pagination: meta,
   });
 });
 
-novelRoutes.get("/:id", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) => {
-  const novelId = c.req.param("id").trim();
-  if (novelId.length === 0) {
+novelRoutes.get("/:id", requireAnyRole, async (c) => {
+  const novelId = trimmedParam(c, "id");
+  if (!novelId) {
     return c.json({ error: "Novel not found" }, 404);
   }
 

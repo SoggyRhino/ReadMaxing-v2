@@ -1,9 +1,9 @@
-import type { Context } from "hono";
-import type { AppEnv } from "./auth/middleware";
+import { z } from "zod";
+import { positiveIntStringSchema, validateQuery } from "./validation";
 
-const DEFAULT_PAGE = 1;
-const DEFAULT_LIMIT = 20;
-const MAX_LIMIT = 100;
+export const DEFAULT_PAGE = 1;
+export const DEFAULT_LIMIT = 20;
+export const MAX_LIMIT = 100;
 
 export interface PaginationParams {
   page: number;
@@ -20,50 +20,30 @@ export interface PaginationMeta {
   has_prev: boolean;
 }
 
-export function parsePositiveInt(raw: string | undefined): number | null {
-  if (raw === undefined) return null;
-  if (!/^\d+$/.test(raw)) return null;
-  const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < 1) return null;
-  return value;
+interface CountRow {
+  total: number;
 }
 
-export function parsePagination(
-  c: Context<AppEnv>,
-): { ok: true; value: PaginationParams } | { ok: false; error: string } {
-  const rawPage = c.req.query("page");
-  const rawLimit = c.req.query("limit");
+export const paginationQueryFields = {
+  page: positiveIntStringSchema.optional(),
+  limit: positiveIntStringSchema
+    .refine((v) => v <= MAX_LIMIT, `Must be an integer between 1 and ${MAX_LIMIT}`)
+    .optional(),
+};
 
-  let page = DEFAULT_PAGE;
-  if (rawPage !== undefined) {
-    const parsed = parsePositiveInt(rawPage);
-    if (parsed === null) {
-      return { ok: false, error: "Query parameter 'page' must be a positive integer" };
-    }
-    page = parsed;
-  }
-
-  let limit = DEFAULT_LIMIT;
-  if (rawLimit !== undefined) {
-    const parsed = parsePositiveInt(rawLimit);
-    if (parsed === null || parsed > MAX_LIMIT) {
-      return {
-        ok: false,
-        error: `Query parameter 'limit' must be an integer between 1 and ${MAX_LIMIT}`,
-      };
-    }
-    limit = parsed;
-  }
-
+export function toPaginationParams(raw: { page?: number; limit?: number }): PaginationParams {
+  const page = raw.page ?? DEFAULT_PAGE;
+  const limit = raw.limit ?? DEFAULT_LIMIT;
   return {
-    ok: true,
-    value: {
-      page,
-      limit,
-      offset: (page - 1) * limit,
-    },
+    page,
+    limit,
+    offset: (page - 1) * limit,
   };
 }
+
+export const paginationQuerySchema = z.object(paginationQueryFields).transform(toPaginationParams);
+
+export const validatePagination = validateQuery(paginationQuerySchema);
 
 export function buildPaginationMeta(page: number, limit: number, total: number): PaginationMeta {
   const totalPages = total === 0 ? 0 : Math.ceil(total / limit);
@@ -74,5 +54,25 @@ export function buildPaginationMeta(page: number, limit: number, total: number):
     total_pages: totalPages,
     has_next: page < totalPages,
     has_prev: page > 1,
+  };
+}
+
+export async function paginateQuery<TRow, TOut = TRow>(
+  db: D1Database,
+  options: {
+    countStmt: D1PreparedStatement;
+    itemsStmt: D1PreparedStatement;
+    pagination: PaginationParams;
+    map?: (row: TRow) => TOut;
+  },
+): Promise<{ items: TOut[]; pagination: PaginationMeta }> {
+  const [countRes, itemsRes] = await db.batch([options.countStmt, options.itemsStmt]);
+  const total = Number(((countRes.results[0] as CountRow | undefined)?.total) ?? 0);
+  const rawItems = itemsRes.results as TRow[];
+  const items = options.map ? rawItems.map(options.map) : (rawItems as unknown as TOut[]);
+
+  return {
+    items,
+    pagination: buildPaginationMeta(options.pagination.page, options.pagination.limit, total),
   };
 }

@@ -1,6 +1,13 @@
 import { Hono } from "hono";
-import type { Context } from "hono";
-import { requireAuth, type AppEnv } from "../auth/middleware";
+import { z } from "zod";
+import { requireAdmin, requireAnyRole, type AppEnv } from "../auth/middleware";
+import { logEvent, trimmedParam, unixNow } from "../utils";
+import {
+  nonEmptyTrimmedString,
+  nullishDefault,
+  trimmedEnum,
+  validateJson,
+} from "../validation";
 import {
   DEFAULT_MAX_IN_FLIGHT,
   MAX_CURSORS,
@@ -12,14 +19,6 @@ import {
 
 const MIN_PRIORITY = -1000;
 const MAX_PRIORITY = 1000;
-
-const CREATE_STATUSES: ReadonlySet<CursorStatus> = new Set(["ACTIVE", "PENDING", "STOPPED"]);
-const ALL_STATUSES: ReadonlySet<CursorStatus> = new Set([
-  "ACTIVE",
-  "PENDING",
-  "STOPPED",
-  "COMPLETED",
-]);
 
 interface EnrichedCursorRow {
   id: string;
@@ -68,6 +67,44 @@ interface CountRow {
   count: number;
 }
 
+const createStatusSchema = trimmedEnum(["ACTIVE", "PENDING", "STOPPED"], "upper");
+const allStatusSchema = trimmedEnum(["ACTIVE", "PENDING", "STOPPED", "COMPLETED"], "upper");
+const prioritySchema = z.int().min(MIN_PRIORITY).max(MAX_PRIORITY);
+const windowSizeSchema = z.int().min(1).max(MAX_WINDOW_SIZE);
+
+const createCursorSchema = z.object({
+  novel_id: nonEmptyTrimmedString(),
+  pipeline_id: nonEmptyTrimmedString(),
+  status: nullishDefault(createStatusSchema, "PENDING"),
+  priority: nullishDefault(prioritySchema, 0),
+  seek_chapter: nullishDefault(z.int(), null),
+  loop_to_start: nullishDefault(z.boolean(), false),
+  auto_advance: nullishDefault(z.boolean(), true),
+  window_size: nullishDefault(windowSizeSchema, null),
+  trigger: z.boolean().nullish(),
+});
+
+const patchCursorSchema = z
+  .object({
+    status: allStatusSchema.optional(),
+    priority: prioritySchema.optional(),
+    seek_chapter: z.int().optional(),
+    loop_to_start: z.boolean().optional(),
+    auto_advance: z.boolean().optional(),
+    window_size: windowSizeSchema.nullable().optional(),
+    trigger: z.boolean().nullish(),
+  })
+  .refine(
+    (data) =>
+      data.status !== undefined ||
+      data.priority !== undefined ||
+      data.seek_chapter !== undefined ||
+      data.loop_to_start !== undefined ||
+      data.auto_advance !== undefined ||
+      data.window_size !== undefined,
+    "At least one field ('status', 'priority', 'seek_chapter', 'loop_to_start', 'auto_advance', 'window_size') is required",
+  );
+
 const ENRICHED_CURSOR_SELECT = `
   SELECT
     c.id,
@@ -115,25 +152,6 @@ const CURSOR_ORDER_BY = `
     c.created_at ASC
 `;
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-async function parseJsonObject(c: Context<AppEnv>): Promise<Record<string, unknown> | null> {
-  try {
-    const parsed: unknown = await c.req.json();
-    return isPlainObject(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function parseStatus(input: unknown, allowed: ReadonlySet<CursorStatus>): CursorStatus | null {
-  if (typeof input !== "string") return null;
-  const normalized = input.trim().toUpperCase() as CursorStatus;
-  return allowed.has(normalized) ? normalized : null;
-}
-
 function formatCursor(row: EnrichedCursorRow) {
   return {
     id: row.id,
@@ -166,26 +184,25 @@ async function fetchCursorById(db: D1Database, cursorId: string) {
   return row ? formatCursor(row) : null;
 }
 
+function isSeekInRange(seek: number, minChapter: number, maxChapter: number): boolean {
+  return seek >= minChapter && seek <= maxChapter;
+}
+
 export const cursorRoutes = new Hono<AppEnv>();
 
-cursorRoutes.post("/trigger", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) => {
+cursorRoutes.post("/trigger", requireAnyRole, async (c) => {
   const feed = await runWindowFeeder(c.env.DB, c.env.WORK_QUEUE);
-  const auth = c.get("auth");
-  console.log(
-    JSON.stringify({
-      worker: "readmaxing-edge",
-      event: "cursor_feeder_triggered",
-      activeCursorId: feed.active_cursor_id,
-      promotedCursorId: feed.promoted_cursor_id,
-      dispatchedCount: feed.dispatched.length,
-      inFlight: feed.in_flight,
-      actor: auth.name,
-    }),
-  );
+  logEvent("cursor_feeder_triggered", {
+    activeCursorId: feed.active_cursor_id,
+    promotedCursorId: feed.promoted_cursor_id,
+    dispatchedCount: feed.dispatched.length,
+    inFlight: feed.in_flight,
+    actor: c.get("auth").name,
+  });
   return c.json({ feed });
 });
 
-cursorRoutes.get("/", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) => {
+cursorRoutes.get("/", requireAnyRole, async (c) => {
   const [cursorsRes, inFlightRes] = await c.env.DB.batch([
     c.env.DB.prepare(`${ENRICHED_CURSOR_SELECT} ${CURSOR_ORDER_BY}`),
     c.env.DB.prepare(
@@ -211,9 +228,9 @@ cursorRoutes.get("/", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) => 
   });
 });
 
-cursorRoutes.get("/:id", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) => {
-  const cursorId = c.req.param("id").trim();
-  if (cursorId.length === 0) {
+cursorRoutes.get("/:id", requireAnyRole, async (c) => {
+  const cursorId = trimmedParam(c, "id");
+  if (!cursorId) {
     return c.json({ error: "Cursor not found" }, 404);
   }
 
@@ -225,86 +242,20 @@ cursorRoutes.get("/:id", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) 
   return c.json(cursor);
 });
 
-cursorRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
-  const body = await parseJsonObject(c);
-  if (!body) {
-    return c.json({ error: "Invalid JSON body" }, 400);
-  }
+cursorRoutes.post("/", requireAdmin, validateJson(createCursorSchema), async (c) => {
+  const {
+    novel_id: novelId,
+    pipeline_id: pipelineId,
+    status,
+    priority,
+    seek_chapter: requestedSeek,
+    loop_to_start: loopToStart,
+    auto_advance: autoAdvance,
+    window_size: windowSize,
+    trigger: requestedTrigger,
+  } = c.req.valid("json");
 
-  if (typeof body.novel_id !== "string" || body.novel_id.trim().length === 0) {
-    return c.json({ error: "Field 'novel_id' is required" }, 400);
-  }
-  const novelId = body.novel_id.trim();
-
-  if (typeof body.pipeline_id !== "string" || body.pipeline_id.trim().length === 0) {
-    return c.json({ error: "Field 'pipeline_id' is required" }, 400);
-  }
-  const pipelineId = body.pipeline_id.trim();
-
-  let status: CursorStatus = "PENDING";
-  if (body.status !== undefined && body.status !== null) {
-    const parsedStatus = parseStatus(body.status, CREATE_STATUSES);
-    if (!parsedStatus) {
-      return c.json({ error: "Field 'status' must be 'ACTIVE', 'PENDING', or 'STOPPED'" }, 400);
-    }
-    status = parsedStatus;
-  }
-
-  let priority = 0;
-  if (body.priority !== undefined && body.priority !== null) {
-    if (
-      typeof body.priority !== "number" ||
-      !Number.isSafeInteger(body.priority) ||
-      body.priority < MIN_PRIORITY ||
-      body.priority > MAX_PRIORITY
-    ) {
-      return c.json(
-        { error: `Field 'priority' must be an integer between ${MIN_PRIORITY} and ${MAX_PRIORITY}` },
-        400,
-      );
-    }
-    priority = body.priority;
-  }
-
-  let loopToStart = false;
-  if (body.loop_to_start !== undefined && body.loop_to_start !== null) {
-    if (typeof body.loop_to_start !== "boolean") {
-      return c.json({ error: "Field 'loop_to_start' must be a boolean" }, 400);
-    }
-    loopToStart = body.loop_to_start;
-  }
-
-  let autoAdvance = true;
-  if (body.auto_advance !== undefined && body.auto_advance !== null) {
-    if (typeof body.auto_advance !== "boolean") {
-      return c.json({ error: "Field 'auto_advance' must be a boolean" }, 400);
-    }
-    autoAdvance = body.auto_advance;
-  }
-
-  let windowSize: number | null = null;
-  if (body.window_size !== undefined && body.window_size !== null) {
-    if (
-      typeof body.window_size !== "number" ||
-      !Number.isSafeInteger(body.window_size) ||
-      body.window_size < 1 ||
-      body.window_size > MAX_WINDOW_SIZE
-    ) {
-      return c.json(
-        { error: `Field 'window_size' must be an integer between 1 and ${MAX_WINDOW_SIZE}` },
-        400,
-      );
-    }
-    windowSize = body.window_size;
-  }
-
-  let trigger = status === "ACTIVE";
-  if (body.trigger !== undefined && body.trigger !== null) {
-    if (typeof body.trigger !== "boolean") {
-      return c.json({ error: "Field 'trigger' must be a boolean" }, 400);
-    }
-    trigger = body.trigger;
-  }
+  const trigger = requestedTrigger ?? status === "ACTIVE";
 
   const [countRes, duplicateRes, novelRes, pipelineRes] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT COUNT(*) AS count FROM novel_cursors"),
@@ -362,24 +313,16 @@ cursorRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
 
   const minChapter = Number(novelBounds.min_chapter);
   const maxChapter = Number(novelBounds.max_chapter);
-  let seekChapter = minChapter;
-  if (body.seek_chapter !== undefined && body.seek_chapter !== null) {
-    if (
-      typeof body.seek_chapter !== "number" ||
-      !Number.isSafeInteger(body.seek_chapter) ||
-      body.seek_chapter < minChapter ||
-      body.seek_chapter > maxChapter
-    ) {
-      return c.json(
-        { error: `Field 'seek_chapter' must be an integer between ${minChapter} and ${maxChapter}` },
-        400,
-      );
-    }
-    seekChapter = body.seek_chapter;
+  const seekChapter = requestedSeek ?? minChapter;
+  if (!isSeekInRange(seekChapter, minChapter, maxChapter)) {
+    return c.json(
+      { error: `Field 'seek_chapter' must be an integer between ${minChapter} and ${maxChapter}` },
+      400,
+    );
   }
 
   const cursorId = crypto.randomUUID();
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowSec = unixNow();
 
   const stmts: D1PreparedStatement[] = [];
   if (status === "ACTIVE") {
@@ -419,51 +362,26 @@ cursorRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
 
   const created = await fetchCursorById(c.env.DB, cursorId);
 
-  const auth = c.get("auth");
-  console.log(
-    JSON.stringify({
-      worker: "readmaxing-edge",
-      event: "cursor_created",
-      cursorId,
-      novelId,
-      pipelineId,
-      status,
-      seekChapter,
-      dispatchedCount: feed?.dispatched.length ?? 0,
-      actor: auth.name,
-    }),
-  );
+  logEvent("cursor_created", {
+    cursorId,
+    novelId,
+    pipelineId,
+    status,
+    seekChapter,
+    dispatchedCount: feed?.dispatched.length ?? 0,
+    actor: c.get("auth").name,
+  });
 
   return c.json({ cursor: created, feed }, 201);
 });
 
-cursorRoutes.patch("/:id", requireAuth({ roles: ["ADMIN"] }), async (c) => {
-  const cursorId = c.req.param("id").trim();
-  if (cursorId.length === 0) {
+cursorRoutes.patch("/:id", requireAdmin, validateJson(patchCursorSchema), async (c) => {
+  const cursorId = trimmedParam(c, "id");
+  if (!cursorId) {
     return c.json({ error: "Cursor not found" }, 404);
   }
 
-  const body = await parseJsonObject(c);
-  if (!body) {
-    return c.json({ error: "Invalid JSON body" }, 400);
-  }
-
-  const hasStatus = "status" in body && body.status !== undefined;
-  const hasPriority = "priority" in body && body.priority !== undefined;
-  const hasSeek = "seek_chapter" in body && body.seek_chapter !== undefined;
-  const hasLoop = "loop_to_start" in body && body.loop_to_start !== undefined;
-  const hasAutoAdvance = "auto_advance" in body && body.auto_advance !== undefined;
-  const hasWindowSize = "window_size" in body && body.window_size !== undefined;
-
-  if (!hasStatus && !hasPriority && !hasSeek && !hasLoop && !hasAutoAdvance && !hasWindowSize) {
-    return c.json(
-      {
-        error:
-          "At least one field ('status', 'priority', 'seek_chapter', 'loop_to_start', 'auto_advance', 'window_size') is required",
-      },
-      400,
-    );
-  }
+  const patch = c.req.valid("json");
 
   const existing = await c.env.DB.prepare(
     `SELECT c.id, c.novel_id, c.pipeline_id, c.status, c.priority, c.seek_chapter,
@@ -483,102 +401,43 @@ cursorRoutes.patch("/:id", requireAuth({ roles: ["ADMIN"] }), async (c) => {
     return c.json({ error: "Cursor not found" }, 404);
   }
 
-  let nextStatus: CursorStatus = existing.status;
-  if (hasStatus) {
-    const parsedStatus = parseStatus(body.status, ALL_STATUSES);
-    if (!parsedStatus) {
-      return c.json(
-        { error: "Field 'status' must be 'ACTIVE', 'PENDING', 'STOPPED', or 'COMPLETED'" },
-        400,
-      );
-    }
-    nextStatus = parsedStatus;
-  }
-
-  let nextPriority = Number(existing.priority);
-  if (hasPriority) {
-    if (
-      typeof body.priority !== "number" ||
-      !Number.isSafeInteger(body.priority) ||
-      body.priority < MIN_PRIORITY ||
-      body.priority > MAX_PRIORITY
-    ) {
-      return c.json(
-        { error: `Field 'priority' must be an integer between ${MIN_PRIORITY} and ${MAX_PRIORITY}` },
-        400,
-      );
-    }
-    nextPriority = body.priority;
-  }
-
+  let nextStatus: CursorStatus = patch.status ?? existing.status;
   let nextSeek = Number(existing.seek_chapter);
-  if (hasSeek) {
+
+  if (patch.seek_chapter !== undefined) {
     const minChapter = existing.min_chapter === null ? 1 : Number(existing.min_chapter);
     const maxChapter = existing.max_chapter === null ? minChapter : Number(existing.max_chapter);
-    if (
-      typeof body.seek_chapter !== "number" ||
-      !Number.isSafeInteger(body.seek_chapter) ||
-      body.seek_chapter < minChapter ||
-      body.seek_chapter > maxChapter
-    ) {
+    if (!isSeekInRange(patch.seek_chapter, minChapter, maxChapter)) {
       return c.json(
         { error: `Field 'seek_chapter' must be an integer between ${minChapter} and ${maxChapter}` },
         400,
       );
     }
-    nextSeek = body.seek_chapter;
-    if (!hasStatus && existing.status === "COMPLETED") {
+    nextSeek = patch.seek_chapter;
+    if (patch.status === undefined && existing.status === "COMPLETED") {
       nextStatus = "PENDING";
     }
   }
 
-  let nextLoop = Boolean(existing.loop_to_start);
-  if (hasLoop) {
-    if (typeof body.loop_to_start !== "boolean") {
-      return c.json({ error: "Field 'loop_to_start' must be a boolean" }, 400);
-    }
-    nextLoop = body.loop_to_start;
-  }
+  const nextPriority = patch.priority ?? Number(existing.priority);
+  const nextLoop = patch.loop_to_start ?? Boolean(existing.loop_to_start);
+  const nextAutoAdvance = patch.auto_advance ?? Boolean(existing.auto_advance);
+  const nextWindowSize =
+    patch.window_size !== undefined
+      ? patch.window_size
+      : existing.window_size === null
+        ? null
+        : Number(existing.window_size);
 
-  let nextAutoAdvance = Boolean(existing.auto_advance);
-  if (hasAutoAdvance) {
-    if (typeof body.auto_advance !== "boolean") {
-      return c.json({ error: "Field 'auto_advance' must be a boolean" }, 400);
-    }
-    nextAutoAdvance = body.auto_advance;
-  }
+  const shouldTrigger =
+    patch.trigger ??
+    (nextStatus === "ACTIVE" &&
+      (existing.status !== "ACTIVE" ||
+        patch.seek_chapter !== undefined ||
+        patch.loop_to_start !== undefined ||
+        patch.window_size !== undefined));
 
-  let nextWindowSize: number | null =
-    existing.window_size === null ? null : Number(existing.window_size);
-  if (hasWindowSize) {
-    if (body.window_size === null) {
-      nextWindowSize = null;
-    } else if (
-      typeof body.window_size !== "number" ||
-      !Number.isSafeInteger(body.window_size) ||
-      body.window_size < 1 ||
-      body.window_size > MAX_WINDOW_SIZE
-    ) {
-      return c.json(
-        { error: `Field 'window_size' must be null or an integer between 1 and ${MAX_WINDOW_SIZE}` },
-        400,
-      );
-    } else {
-      nextWindowSize = body.window_size;
-    }
-  }
-
-  let shouldTrigger =
-    nextStatus === "ACTIVE" &&
-    (existing.status !== "ACTIVE" || hasSeek || hasLoop || hasWindowSize);
-  if (body.trigger !== undefined && body.trigger !== null) {
-    if (typeof body.trigger !== "boolean") {
-      return c.json({ error: "Field 'trigger' must be a boolean" }, 400);
-    }
-    shouldTrigger = body.trigger;
-  }
-
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowSec = unixNow();
   const stmts: D1PreparedStatement[] = [];
   if (nextStatus === "ACTIVE" && existing.status !== "ACTIVE") {
     stmts.push(
@@ -614,25 +473,20 @@ cursorRoutes.patch("/:id", requireAuth({ roles: ["ADMIN"] }), async (c) => {
 
   const updated = await fetchCursorById(c.env.DB, cursorId);
 
-  const auth = c.get("auth");
-  console.log(
-    JSON.stringify({
-      worker: "readmaxing-edge",
-      event: "cursor_updated",
-      cursorId,
-      status: updated?.status ?? nextStatus,
-      seekChapter: updated?.seek_chapter ?? nextSeek,
-      dispatchedCount: feed?.dispatched.length ?? 0,
-      actor: auth.name,
-    }),
-  );
+  logEvent("cursor_updated", {
+    cursorId,
+    status: updated?.status ?? nextStatus,
+    seekChapter: updated?.seek_chapter ?? nextSeek,
+    dispatchedCount: feed?.dispatched.length ?? 0,
+    actor: c.get("auth").name,
+  });
 
   return c.json({ cursor: updated, feed });
 });
 
-cursorRoutes.delete("/:id", requireAuth({ roles: ["ADMIN"] }), async (c) => {
-  const cursorId = c.req.param("id").trim();
-  if (cursorId.length === 0) {
+cursorRoutes.delete("/:id", requireAdmin, async (c) => {
+  const cursorId = trimmedParam(c, "id");
+  if (!cursorId) {
     return c.json({ error: "Cursor not found" }, 404);
   }
 
@@ -644,15 +498,10 @@ cursorRoutes.delete("/:id", requireAuth({ roles: ["ADMIN"] }), async (c) => {
     return c.json({ error: "Cursor not found" }, 404);
   }
 
-  const auth = c.get("auth");
-  console.log(
-    JSON.stringify({
-      worker: "readmaxing-edge",
-      event: "cursor_deleted",
-      cursorId,
-      actor: auth.name,
-    }),
-  );
+  logEvent("cursor_deleted", {
+    cursorId,
+    actor: c.get("auth").name,
+  });
 
   return c.json({ deleted: true, id: cursorId });
 });

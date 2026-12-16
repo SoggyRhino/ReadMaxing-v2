@@ -1,12 +1,24 @@
 import { Hono } from "hono";
-import type { Context } from "hono";
+import { z } from "zod";
+import { isUniqueConstraintError, logEvent, unixNow } from "../utils";
+import {
+  nonEmptyTrimmedString,
+  optionalNullableTrimmedString,
+  trimmedEnum,
+  validateJson,
+} from "../validation";
 import {
   generateBearerToken,
   generatePairingCode,
   normalizePairingCode,
   sha256Hex,
 } from "./crypto";
-import { requireAuth, type AppEnv, type TokenRole } from "./middleware";
+import {
+  requireAdminOrBootstrap,
+  requireAnyRoleOrBootstrap,
+  type AppEnv,
+  type TokenRole,
+} from "./middleware";
 
 const PAIRING_CODE_TTL_SECONDS = 300;
 const MAX_LABEL_LENGTH = 100;
@@ -35,53 +47,32 @@ interface ListedTokenRow {
   revoked_at: number | null;
 }
 
-async function parseJsonObject(c: Context<AppEnv>): Promise<Record<string, unknown> | null> {
-  try {
-    const parsed: unknown = await c.req.json();
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-      return null;
-    }
-    return parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-}
+const pairSchema = z.object({
+  role: trimmedEnum(["ADMIN", "WORKER"], "upper"),
+  label: optionalNullableTrimmedString(MAX_LABEL_LENGTH),
+});
 
-function parseRole(input: unknown): TokenRole | null {
-  if (typeof input !== "string") return null;
-  const normalized = input.trim().toUpperCase();
-  if (normalized === "ADMIN" || normalized === "WORKER") {
+const redeemSchema = z.object({
+  code: z.string().transform((raw, ctx) => {
+    const normalized = normalizePairingCode(raw);
+    if (!normalized) {
+      ctx.addIssue({ code: "custom", message: "Invalid pairing code format" });
+      return z.NEVER;
+    }
     return normalized;
-  }
-  return null;
-}
+  }),
+  device_name: nonEmptyTrimmedString(MAX_DEVICE_NAME_LENGTH),
+});
+
+const revokeSchema = z.object({
+  id: nonEmptyTrimmedString(),
+});
 
 export const authRoutes = new Hono<AppEnv>();
 
-authRoutes.post("/pair", requireAuth({ roles: ["ADMIN"], allowBootstrap: true }), async (c) => {
-  const body = await parseJsonObject(c);
-  if (!body) {
-    return c.json({ error: "Invalid JSON body" }, 400);
-  }
-
-  const role = parseRole(body.role);
-  if (!role) {
-    return c.json({ error: "Field 'role' must be 'ADMIN' or 'WORKER'" }, 400);
-  }
-
-  let label: string | null = null;
-  if (body.label !== undefined && body.label !== null) {
-    if (typeof body.label !== "string") {
-      return c.json({ error: "Field 'label' must be a string" }, 400);
-    }
-    const trimmed = body.label.trim();
-    if (trimmed.length > MAX_LABEL_LENGTH) {
-      return c.json({ error: `Field 'label' must be at most ${MAX_LABEL_LENGTH} characters` }, 400);
-    }
-    label = trimmed.length > 0 ? trimmed : null;
-  }
-
-  const nowSec = Math.floor(Date.now() / 1000);
+authRoutes.post("/pair", requireAdminOrBootstrap, validateJson(pairSchema), async (c) => {
+  const { role, label } = c.req.valid("json");
+  const nowSec = unixNow();
   const expiresAt = nowSec + PAIRING_CODE_TTL_SECONDS;
   let generated = generatePairingCode();
   let inserted = false;
@@ -97,8 +88,7 @@ authRoutes.post("/pair", requireAuth({ roles: ["ADMIN"], allowBootstrap: true })
       inserted = true;
       break;
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (message.includes("UNIQUE") || message.includes("PRIMARY KEY")) {
+      if (isUniqueConstraintError(err)) {
         generated = generatePairingCode();
         continue;
       }
@@ -111,17 +101,13 @@ authRoutes.post("/pair", requireAuth({ roles: ["ADMIN"], allowBootstrap: true })
   }
 
   const auth = c.get("auth");
-  console.log(
-    JSON.stringify({
-      worker: "readmaxing-edge",
-      event: "pairing_code_created",
-      role,
-      label,
-      actor: auth.name,
-      isBootstrap: auth.isBootstrap,
-      expiresAt,
-    }),
-  );
+  logEvent("pairing_code_created", {
+    role,
+    label,
+    actor: auth.name,
+    isBootstrap: auth.isBootstrap,
+    expiresAt,
+  });
 
   c.header("Cache-Control", "no-store");
   return c.json(
@@ -136,29 +122,10 @@ authRoutes.post("/pair", requireAuth({ roles: ["ADMIN"], allowBootstrap: true })
   );
 });
 
-authRoutes.post("/redeem", async (c) => {
-  const body = await parseJsonObject(c);
-  if (!body) {
-    return c.json({ error: "Invalid JSON body" }, 400);
-  }
+authRoutes.post("/redeem", validateJson(redeemSchema), async (c) => {
+  const { code: normalizedCode, device_name: deviceName } = c.req.valid("json");
+  const nowSec = unixNow();
 
-  const normalizedCode = normalizePairingCode(body.code);
-  if (!normalizedCode) {
-    return c.json({ error: "Invalid pairing code format" }, 400);
-  }
-
-  if (typeof body.device_name !== "string") {
-    return c.json({ error: "Field 'device_name' is required" }, 400);
-  }
-  const deviceName = body.device_name.trim();
-  if (deviceName.length === 0 || deviceName.length > MAX_DEVICE_NAME_LENGTH) {
-    return c.json(
-      { error: `Field 'device_name' must be between 1 and ${MAX_DEVICE_NAME_LENGTH} characters` },
-      400,
-    );
-  }
-
-  const nowSec = Math.floor(Date.now() / 1000);
   const redeemed = await c.env.DB.prepare(
     `UPDATE pairing_codes
      SET used_at = ?
@@ -185,15 +152,11 @@ authRoutes.post("/redeem", async (c) => {
     .bind(tokenId, deviceName, redeemed.role, tokenHash, nowSec)
     .run();
 
-  console.log(
-    JSON.stringify({
-      worker: "readmaxing-edge",
-      event: "auth_token_issued",
-      tokenId,
-      name: deviceName,
-      role: redeemed.role,
-    }),
-  );
+  logEvent("auth_token_issued", {
+    tokenId,
+    name: deviceName,
+    role: redeemed.role,
+  });
 
   c.header("Cache-Control", "no-store");
   return c.json(
@@ -208,17 +171,9 @@ authRoutes.post("/redeem", async (c) => {
   );
 });
 
-authRoutes.post("/revoke", requireAuth({ roles: ["ADMIN"], allowBootstrap: true }), async (c) => {
-  const body = await parseJsonObject(c);
-  if (!body) {
-    return c.json({ error: "Invalid JSON body" }, 400);
-  }
-
-  if (typeof body.id !== "string" || body.id.trim().length === 0) {
-    return c.json({ error: "Field 'id' is required" }, 400);
-  }
-  const tokenId = body.id.trim();
-  const nowSec = Math.floor(Date.now() / 1000);
+authRoutes.post("/revoke", requireAdminOrBootstrap, validateJson(revokeSchema), async (c) => {
+  const { id: tokenId } = c.req.valid("json");
+  const nowSec = unixNow();
 
   const updated = await c.env.DB.prepare(
     `UPDATE auth_tokens
@@ -231,17 +186,13 @@ authRoutes.post("/revoke", requireAuth({ roles: ["ADMIN"], allowBootstrap: true 
 
   if (updated) {
     const auth = c.get("auth");
-    console.log(
-      JSON.stringify({
-        worker: "readmaxing-edge",
-        event: "auth_token_revoked",
-        tokenId: updated.id,
-        targetName: updated.name,
-        targetRole: updated.role,
-        actor: auth.name,
-        isBootstrap: auth.isBootstrap,
-      }),
-    );
+    logEvent("auth_token_revoked", {
+      tokenId: updated.id,
+      targetName: updated.name,
+      targetRole: updated.role,
+      actor: auth.name,
+      isBootstrap: auth.isBootstrap,
+    });
 
     return c.json({
       id: updated.id,
@@ -276,7 +227,7 @@ authRoutes.post("/revoke", requireAuth({ roles: ["ADMIN"], allowBootstrap: true 
   });
 });
 
-authRoutes.get("/tokens", requireAuth({ roles: ["ADMIN"], allowBootstrap: true }), async (c) => {
+authRoutes.get("/tokens", requireAdminOrBootstrap, async (c) => {
   const result = await c.env.DB.prepare(
     `SELECT id, name, role, created_at, last_used_at, revoked_at
      FROM auth_tokens
@@ -288,7 +239,7 @@ authRoutes.get("/tokens", requireAuth({ roles: ["ADMIN"], allowBootstrap: true }
   });
 });
 
-authRoutes.get("/me", requireAuth({ roles: ["ADMIN", "WORKER"], allowBootstrap: true }), (c) => {
+authRoutes.get("/me", requireAnyRoleOrBootstrap, (c) => {
   const auth = c.get("auth");
   return c.json({
     id: auth.tokenId,

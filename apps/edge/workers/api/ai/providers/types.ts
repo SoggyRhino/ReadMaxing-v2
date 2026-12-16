@@ -1,17 +1,10 @@
-export type AiProvider = "gemini" | "cloudflare";
+import { z } from "zod";
+import { trimmedEnum } from "../../validation";
 
-export function parseProvider(input: unknown): AiProvider | null {
-  if (typeof input !== "string") return null;
-  const normalized = input.trim().toLowerCase();
-  if (normalized === "gemini" || normalized === "cloudflare") {
-    return normalized;
-  }
-  return null;
-}
+export const aiProviderSchema = trimmedEnum(["gemini", "cloudflare"], "lower");
+export type AiProvider = z.infer<typeof aiProviderSchema>;
 
-export function isValidTemperature(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 2;
-}
+export const temperatureSchema = z.number().min(0).max(2);
 
 export interface AiGenerateParams {
   model: string;

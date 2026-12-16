@@ -1,5 +1,7 @@
 import { Hono } from "hono";
+import { HTTPException } from "hono/http-exception";
 import { defaultDenyAuth, rateLimitMiddleware, type AppEnv } from "./auth/middleware";
+import { logError } from "./utils";
 import { aiRoutes } from "./ai/routes";
 import { authRoutes } from "./auth/routes";
 import { cursorRoutes } from "./cursors/routes";
@@ -58,14 +60,14 @@ app.notFound((c) =>
 );
 
 app.onError((err, c) => {
-  console.error(
-    JSON.stringify({
-      worker: "readmaxing-edge",
-      message: "unhandled error",
-      path: c.req.path,
-      error: err instanceof Error ? err.message : String(err),
-    }),
-  );
+  if (err instanceof HTTPException) {
+    return err.res ?? c.json({ error: err.message }, err.status);
+  }
+  logError("unhandled_error", {
+    message: "unhandled error",
+    path: c.req.path,
+    error: err instanceof Error ? err.message : String(err),
+  });
   return c.json({ error: "Internal Server Error" }, 500);
 });
 

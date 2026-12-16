@@ -95,4 +95,17 @@ describe("readmaxing-edge API worker", () => {
       expect(res.status, `Expected 401 on unauthenticated ${route.method} ${route.path}`).toBe(401);
     }
   });
+
+  it("returns 400 with a JSON error string on malformed JSON bodies", async () => {
+    const res = await exports.default.fetch("http://example.com/auth/redeem", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.4",
+      },
+      body: "{not valid json",
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Invalid JSON body" });
+  });
 });

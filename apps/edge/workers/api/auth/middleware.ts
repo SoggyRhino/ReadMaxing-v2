@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 import { defineMiddleware } from "hono/handler";
+import { logError, logWarn, unixNow } from "../utils";
 import { sha256Hex, timingSafeEqualString } from "./crypto";
 
 export const MIN_BOOTSTRAP_SECRET_LENGTH = 32;
@@ -88,13 +89,9 @@ async function authenticateRequest(
 
   if (options.allowBootstrap && typeof c.env.BOOTSTRAP_SECRET === "string" && c.env.BOOTSTRAP_SECRET.length > 0) {
     if (c.env.BOOTSTRAP_SECRET.length < MIN_BOOTSTRAP_SECRET_LENGTH) {
-      console.warn(
-        JSON.stringify({
-          worker: "readmaxing-edge",
-          event: "bootstrap_secret_rejected_too_short",
-          minLength: MIN_BOOTSTRAP_SECRET_LENGTH,
-        }),
-      );
+      logWarn("bootstrap_secret_rejected_too_short", {
+        minLength: MIN_BOOTSTRAP_SECRET_LENGTH,
+      });
     } else {
       const isBootstrap = await timingSafeEqualString(token, c.env.BOOTSTRAP_SECRET);
       if (isBootstrap) {
@@ -131,19 +128,15 @@ async function authenticateRequest(
     return { ok: false, response: c.json({ error: "Unauthorized" }, 401) };
   }
 
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowSec = unixNow();
   const touchPromise = c.env.DB.prepare("UPDATE auth_tokens SET last_used_at = ? WHERE id = ?")
     .bind(nowSec, row.id)
     .run()
     .catch((err) => {
-      console.error(
-        JSON.stringify({
-          worker: "readmaxing-edge",
-          event: "auth_last_used_update_failed",
-          tokenId: row.id,
-          error: err instanceof Error ? err.message : String(err),
-        }),
-      );
+      logError("auth_last_used_update_failed", {
+        tokenId: row.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
     });
   await scheduleBackgroundWork(c, touchPromise);
 
@@ -227,3 +220,11 @@ export function requireAuth(options: RequireAuthOptions = {}) {
     await next();
   });
 }
+
+export const requireAdmin = requireAuth({ roles: ["ADMIN"] });
+export const requireAnyRole = requireAuth({ roles: ["ADMIN", "WORKER"] });
+export const requireAdminOrBootstrap = requireAuth({ roles: ["ADMIN"], allowBootstrap: true });
+export const requireAnyRoleOrBootstrap = requireAuth({
+  roles: ["ADMIN", "WORKER"],
+  allowBootstrap: true,
+});

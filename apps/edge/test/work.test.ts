@@ -86,18 +86,63 @@ describe("work pull/complete/fail proxy API", () => {
     vi.restoreAllMocks();
   });
 
-  it("returns 503 when queue pull secrets are not configured", async () => {
-    const res = await app.fetch(
+  it("returns 503 on all /work endpoints when queue pull secrets are not configured", async () => {
+    for (const path of ["/work/pull", "/work/complete", "/work/fail"]) {
+      const res = await app.fetch(
+        new Request(`https://example.com${path}`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${workerToken}`,
+            "CF-Connecting-IP": "198.51.100.112",
+          },
+        }),
+        env,
+      );
+      expect(res.status, `Expected 503 on ${path}`).toBe(503);
+    }
+  });
+
+  it("allows empty body on POST /work/pull even with JSON Content-Type and rejects invalid payloads", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          success: true,
+          errors: [],
+          result: { message_backlog_count: 0, messages: [] },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const emptyJsonRes = await app.fetch(
       new Request("https://example.com/work/pull", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${workerToken}`,
+          "Content-Type": "application/json",
           "CF-Connecting-IP": "198.51.100.112",
         },
+        body: "",
       }),
-      env,
+      { ...env, ...QUEUE_ENV_OVERRIDES },
     );
-    expect(res.status).toBe(503);
+    expect(emptyJsonRes.status).toBe(200);
+
+    const badBatchRes = await app.fetch(
+      new Request("https://example.com/work/pull", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.112",
+        },
+        body: JSON.stringify({ batch_size: 99 }),
+      }),
+      { ...env, ...QUEUE_ENV_OVERRIDES },
+    );
+    expect(badBatchRes.status).toBe(400);
+    const badBatchBody = (await badBatchRes.json()) as { error: string };
+    expect(typeof badBatchBody.error).toBe("string");
   });
 
   it("proxies POST /work/pull and normalizes JSON string bodies", async () => {

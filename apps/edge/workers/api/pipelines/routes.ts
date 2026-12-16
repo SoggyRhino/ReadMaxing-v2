@@ -1,15 +1,26 @@
 import { Hono } from "hono";
-import type { Context } from "hono";
-import { requireAuth, type AppEnv } from "../auth/middleware";
-import { buildPaginationMeta, parsePagination } from "../pagination";
-import { parseRulesJson } from "../stages/regex/routes";
-import { parseJsonRecord } from "../stages/tts/routes";
+import { z } from "zod";
+import { requireAdmin, requireAnyRole, type AppEnv } from "../auth/middleware";
+import { paginateQuery, validatePagination } from "../pagination";
+import {
+  logEvent,
+  parseJsonArray,
+  parseJsonRecord,
+  trimmedParam,
+  unixNow,
+} from "../utils";
+import {
+  nonEmptyTrimmedString,
+  optionalNullableTrimmedString,
+  stageTypeSchema,
+  validateJson,
+  type StageType,
+} from "../validation";
+import type { RegexRule } from "../stages/regex/routes";
 
 const MAX_NAME_LENGTH = 200;
 const MAX_DESCRIPTION_LENGTH = 500;
 const MAX_STEPS = 50;
-
-type StageType = "REGEX" | "AI" | "TTS";
 
 interface ValidatedStep {
   step_order: number;
@@ -51,37 +62,51 @@ interface PipelineStepRow {
   tts_config_json: string | null;
 }
 
-interface CountRow {
-  total: number;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-async function parseJsonObject(c: Context<AppEnv>): Promise<Record<string, unknown> | null> {
-  try {
-    const parsed: unknown = await c.req.json();
-    return isPlainObject(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
-}
-
-function parseStageType(input: unknown): StageType | null {
-  if (typeof input !== "string") return null;
-  const normalized = input.trim().toUpperCase();
-  if (normalized === "REGEX" || normalized === "AI" || normalized === "TTS") {
-    return normalized;
-  }
-  return null;
-}
-
 const STAGE_TABLES: Record<StageType, string> = {
   REGEX: "regex_stages",
   AI: "ai_stages",
   TTS: "tts_stages",
 };
+
+const pipelineStepInputSchema = z.object({
+  stage_type: stageTypeSchema,
+  stage_id: nonEmptyTrimmedString(),
+});
+
+const createPipelineSchema = z
+  .object({
+    name: nonEmptyTrimmedString(MAX_NAME_LENGTH),
+    description: optionalNullableTrimmedString(MAX_DESCRIPTION_LENGTH),
+    steps: z.array(pipelineStepInputSchema).min(1).max(MAX_STEPS),
+  })
+  .superRefine((data, ctx) => {
+    let seenTts = false;
+    data.steps.forEach((step, idx) => {
+      if (step.stage_type !== "TTS") return;
+      if (seenTts) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", idx, "stage_type"],
+          message: "A pipeline can have at most one TTS stage",
+        });
+      } else if (idx !== data.steps.length - 1) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["steps", idx, "stage_type"],
+          message: "TTS stage must be the final step in a pipeline",
+        });
+      }
+      seenTts = true;
+    });
+  })
+  .transform((data) => ({
+    ...data,
+    steps: data.steps.map<ValidatedStep>((step, idx) => ({
+      step_order: idx + 1,
+      stage_type: step.stage_type,
+      stage_id: step.stage_id,
+    })),
+  }));
 
 function formatPipelineSummary(row: PipelineSummaryRow) {
   return {
@@ -95,80 +120,8 @@ function formatPipelineSummary(row: PipelineSummaryRow) {
 
 export const pipelineRoutes = new Hono<AppEnv>();
 
-pipelineRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
-  const body = await parseJsonObject(c);
-  if (!body) {
-    return c.json({ error: "Invalid JSON body" }, 400);
-  }
-
-  if (typeof body.name !== "string") {
-    return c.json({ error: "Field 'name' is required" }, 400);
-  }
-  const name = body.name.trim();
-  if (name.length === 0 || name.length > MAX_NAME_LENGTH) {
-    return c.json(
-      { error: `Field 'name' must be between 1 and ${MAX_NAME_LENGTH} characters` },
-      400,
-    );
-  }
-
-  if (body.description != null && typeof body.description !== "string") {
-    return c.json({ error: "Field 'description' must be a string" }, 400);
-  }
-  const trimmedDescription = body.description?.trim() ?? "";
-  if (trimmedDescription.length > MAX_DESCRIPTION_LENGTH) {
-    return c.json(
-      { error: `Field 'description' must be at most ${MAX_DESCRIPTION_LENGTH} characters` },
-      400,
-    );
-  }
-  const description = trimmedDescription.length > 0 ? trimmedDescription : null;
-
-  if (!Array.isArray(body.steps) || body.steps.length === 0) {
-    return c.json({ error: "Field 'steps' must be a non-empty array" }, 400);
-  }
-  if (body.steps.length > MAX_STEPS) {
-    return c.json({ error: `Field 'steps' must contain at most ${MAX_STEPS} steps` }, 400);
-  }
-
-  const validatedSteps: ValidatedStep[] = [];
-  let seenTts = false;
-
-  for (let idx = 0; idx < body.steps.length; idx++) {
-    const rawItem: unknown = body.steps[idx];
-    if (!isPlainObject(rawItem)) {
-      return c.json({ error: `steps[${idx}] must be an object` }, 400);
-    }
-
-    const stageType = parseStageType(rawItem.stage_type);
-    if (!stageType) {
-      return c.json(
-        { error: `steps[${idx}].stage_type must be 'REGEX', 'AI', or 'TTS'` },
-        400,
-      );
-    }
-
-    if (typeof rawItem.stage_id !== "string" || rawItem.stage_id.trim().length === 0) {
-      return c.json({ error: `steps[${idx}].stage_id must be a non-empty string` }, 400);
-    }
-    const stageId = rawItem.stage_id.trim();
-
-    if (stageType === "TTS") {
-      if (seenTts) {
-        return c.json({ error: "A pipeline can have at most one TTS stage" }, 400);
-      }
-      if (idx !== body.steps.length - 1) {
-        return c.json({ error: "TTS stage must be the final step in a pipeline" }, 400);
-      }
-      seenTts = true;
-    }
-
-    validatedSteps.push({
-      step_order: idx + 1,
-      stage_type: stageType,
-      stage_id: stageId,
-    });
-  }
+pipelineRoutes.post("/", requireAdmin, validateJson(createPipelineSchema), async (c) => {
+  const { name, description, steps: validatedSteps } = c.req.valid("json");
 
   // Verify every referenced stage exists in its table before inserting.
   const idsByType: Record<StageType, Set<string>> = {
@@ -217,7 +170,7 @@ pipelineRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
   }
 
   const pipelineId = crypto.randomUUID();
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowSec = unixNow();
 
   const insertPipelineStmt = c.env.DB.prepare(
     `INSERT INTO pipelines (id, name, description, created_at)
@@ -240,17 +193,12 @@ pipelineRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
 
   await c.env.DB.batch([insertPipelineStmt, ...insertStepStmts]);
 
-  const auth = c.get("auth");
-  console.log(
-    JSON.stringify({
-      worker: "readmaxing-edge",
-      event: "pipeline_created",
-      pipelineId,
-      name,
-      stepCount: validatedSteps.length,
-      actor: auth.name,
-    }),
-  );
+  logEvent("pipeline_created", {
+    pipelineId,
+    name,
+    stepCount: validatedSteps.length,
+    actor: c.get("auth").name,
+  });
 
   return c.json(
     {
@@ -264,16 +212,14 @@ pipelineRoutes.post("/", requireAuth({ roles: ["ADMIN"] }), async (c) => {
   );
 });
 
-pipelineRoutes.get("/", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) => {
-  const pagination = parsePagination(c);
-  if (!pagination.ok) {
-    return c.json({ error: pagination.error }, 400);
-  }
-  const { page, limit, offset } = pagination.value;
-
-  const [countRes, pipelinesRes] = await c.env.DB.batch([
-    c.env.DB.prepare("SELECT COUNT(*) AS total FROM pipelines"),
-    c.env.DB.prepare(
+pipelineRoutes.get("/", requireAnyRole, validatePagination, async (c) => {
+  const pagination = c.req.valid("query");
+  const { items: pipelines, pagination: meta } = await paginateQuery<
+    PipelineSummaryRow,
+    ReturnType<typeof formatPipelineSummary>
+  >(c.env.DB, {
+    countStmt: c.env.DB.prepare("SELECT COUNT(*) AS total FROM pipelines"),
+    itemsStmt: c.env.DB.prepare(
       `SELECT p.id, p.name, p.description, p.created_at,
               COUNT(ps.step_order) AS step_count
        FROM pipelines p
@@ -281,21 +227,20 @@ pipelineRoutes.get("/", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) =
        GROUP BY p.id
        ORDER BY p.created_at DESC, p.id ASC
        LIMIT ? OFFSET ?`,
-    ).bind(limit, offset),
-  ]);
-
-  const total = Number(((countRes.results[0] as CountRow | undefined)?.total) ?? 0);
-  const pipelines = (pipelinesRes.results as PipelineSummaryRow[]).map(formatPipelineSummary);
+    ).bind(pagination.limit, pagination.offset),
+    pagination,
+    map: formatPipelineSummary,
+  });
 
   return c.json({
     pipelines,
-    pagination: buildPaginationMeta(page, limit, total),
+    pagination: meta,
   });
 });
 
-pipelineRoutes.get("/:id", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c) => {
-  const pipelineId = c.req.param("id").trim();
-  if (pipelineId.length === 0) {
+pipelineRoutes.get("/:id", requireAnyRole, async (c) => {
+  const pipelineId = trimmedParam(c, "id");
+  if (!pipelineId) {
     return c.json({ error: "Pipeline not found" }, 404);
   }
 
@@ -342,7 +287,7 @@ pipelineRoutes.get("/:id", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c
     let config: Record<string, unknown>;
     if (row.stage_type === "REGEX") {
       config = {
-        rules: parseRulesJson(row.regex_rules_json ?? "[]"),
+        rules: parseJsonArray<RegexRule>(row.regex_rules_json),
       };
     } else if (row.stage_type === "AI") {
       config = {
@@ -360,7 +305,7 @@ pipelineRoutes.get("/:id", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c
           row.tts_sample_rate_hz === null ? null : Number(row.tts_sample_rate_hz),
         bitrate_kbps: row.tts_bitrate_kbps === null ? null : Number(row.tts_bitrate_kbps),
         audio_format: row.tts_audio_format,
-        config: parseJsonRecord(row.tts_config_json ?? "{}"),
+        config: parseJsonRecord(row.tts_config_json),
       };
     }
 
