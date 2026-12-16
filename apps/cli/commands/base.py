@@ -1,6 +1,8 @@
 import questionary
 import sys
+from api.client import ApiError, ConfigError, ValidationError
 from typing import Sequence
+from ui.prompts import UserCancelled, is_tty
 
 
 def pick_command(
@@ -23,11 +25,15 @@ class Command:
         description: str = "",
         aliases: Sequence[str] = (),
         subcommands: Sequence["Command"] = (),
+        requires_tty: bool = False,
+        tty_error: str = "Interactive input requires a TTY.",
     ):
         self.name = name
         self.description = description
         self.aliases = aliases
         self.subcommands = subcommands
+        self.requires_tty = requires_tty
+        self.tty_error = tty_error
 
     def matches(self, token: str) -> bool:
         return token == self.name or token in self.aliases
@@ -54,7 +60,7 @@ class Command:
                 for sub in self.subcommands:
                     print(f"  {sub.display_title}", file=sys.stderr)
                 return 1
-            if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            if not is_tty():
                 print(self.display_title)
                 for sub in self.subcommands:
                     print(f"  {sub.display_title}")
@@ -63,7 +69,18 @@ class Command:
             if chosen is None:
                 return 0
             return chosen.execute()
-        return self.run()
+
+        if self.requires_tty and not is_tty():
+            print(self.tty_error, file=sys.stderr)
+            return 1
+
+        try:
+            return self.run()
+        except UserCancelled:
+            return 0
+        except (ConfigError, ValidationError, ApiError, RuntimeError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
 
     def run(self) -> int | None:
         raise NotImplementedError(

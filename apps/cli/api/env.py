@@ -1,7 +1,8 @@
 import os
 from pathlib import Path
 
-ENV_FILE = Path(__file__).resolve().parents[4] / ".env.local"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+ENV_FILE = REPO_ROOT / ".env.local"
 
 
 def get_env_value(key: str) -> str:
