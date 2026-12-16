@@ -41,6 +41,18 @@ tf-env:
 ssh *args:
     python -c "import os, shlex, subprocess, sys; host = os.environ.get('ORACLE_SSH_HOST', '').strip(); user = os.environ.get('ORACLE_SSH_USER', '').strip() or 'ubuntu'; ip = host or subprocess.check_output(['terraform', '-chdir={{tf_dir}}', 'output', '-raw', 'public_ip'], text=True).strip(); extra = shlex.split(r'''{{args}}'''); sys.exit(print('No host found. Set ORACLE_SSH_HOST in .env.local or run just tf-apply first.') or 1) if not ip else sys.exit(subprocess.call(['ssh', f'{user}@{ip}', *extra]))"
 
+# Copy apps/worker to the Oracle VM, install deps (ffmpeg, uv, TTS engines), and start systemd runner
+ssh-setup-worker *args:
+    python infra/oracle/deploy_worker.py {{args}}
+
+# Show systemd status of the Oracle worker runner
+ssh-worker-status:
+    just ssh "sudo systemctl status readmaxing-worker --no-pager -l"
+
+# Tail live systemd logs of the Oracle worker runner
+ssh-worker-logs *args:
+    just ssh "sudo journalctl -u readmaxing-worker -n 50 -f {{args}}"
+
 # Check Wrangler authentication (uses .env.local CLOUDFLARE_API_TOKEN)
 cf-whoami:
     wrangler whoami

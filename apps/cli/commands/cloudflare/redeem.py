@@ -12,6 +12,8 @@ def run_redeem(
     device_name: str,
     code: str,
     worker_url: str | None = None,
+    short: bool = False,
+    save_to_env: bool = True,
 ) -> int:
     client = EdgeClient.from_env(
         require_auth=False,
@@ -22,7 +24,12 @@ def run_redeem(
         client,
         code=code,
         device_name=device_name,
+        save_to_env=save_to_env,
     )
+
+    if short:
+        print(str(data.get("token", "")))
+        return 0
 
     print()
     print(f"Name  : {data.get('name', device_name.strip())}")
@@ -71,6 +78,17 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--code", required=True, help="Single-use pairing code.")
     parser.add_argument("--url", default=None, help="Override WORKER_URL.")
+    parser.add_argument(
+        "-s",
+        "--short",
+        action="store_true",
+        help="Print only the issued bearer token (for scripting).",
+    )
+    parser.add_argument(
+        "--no-save",
+        action="store_true",
+        help="Do not write the issued token into local .env.local.",
+    )
     return parser
 
 
@@ -81,6 +99,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         device_name=args.name,
         code=args.code,
         worker_url=args.url,
+        short=args.short,
+        save_to_env=not args.no_save,
     )
 
 

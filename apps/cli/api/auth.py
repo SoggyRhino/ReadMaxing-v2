@@ -26,6 +26,7 @@ def redeem_pairing_code(
     *,
     code: str,
     device_name: str,
+    save_to_env: bool = True,
 ) -> tuple[dict[str, Any], str, Path | None]:
     cleaned_name = device_name.strip()
     if not cleaned_name:
@@ -42,5 +43,5 @@ def redeem_pairing_code(
     role = str(data.get("role", ""))
     token = str(data.get("token", ""))
     env_key = "ADMIN_TOKEN" if role.upper() == "ADMIN" else "WORKER_TOKEN"
-    saved_path = set_env_value(env_key, token) if token else None
+    saved_path = set_env_value(env_key, token) if (save_to_env and token) else None
     return data, env_key, saved_path

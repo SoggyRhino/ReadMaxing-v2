@@ -70,6 +70,7 @@ def run_pair(
     label: str | None = None,
     worker_url: str | None = None,
     auth_token: str | None = None,
+    short: bool = False,
 ) -> int:
     client = EdgeClient.from_env(
         require_auth=True,
@@ -82,6 +83,9 @@ def run_pair(
     data = mint_pairing_code(client, role=role, label=label)
 
     code = str(data["code"])
+    if short:
+        print(code)
+        return 0
     granted_role = str(data.get("role", role.upper()))
     expires_in = int(data.get("expires_in", 300))
     expires_at = data.get("expires_at")
@@ -161,6 +165,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Override ADMIN_TOKEN / BOOTSTRAP_SECRET with an explicit ADMIN Bearer token or bootstrap secret.",
     )
+    parser.add_argument(
+        "-s",
+        "--short",
+        action="store_true",
+        help="Print only the raw pairing code (for scripting).",
+    )
     return parser
 
 
@@ -180,6 +190,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         label=args.label,
         worker_url=args.url,
         auth_token=args.token,
+        short=args.short,
     )
 
 
