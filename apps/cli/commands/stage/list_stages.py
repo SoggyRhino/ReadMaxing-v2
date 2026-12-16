@@ -70,6 +70,8 @@ def _stage_type(stage: dict[str, Any]) -> str:
         return "REGEX"
     if "model_name" in stage and "user_prompt_template" in stage:
         return "AI"
+    if "engine_id" in stage and "model_name" in stage:
+        return "TTS"
     return raw or "UNKNOWN"
 
 
@@ -103,7 +105,26 @@ def _stage_preview_info(stage: dict[str, Any]) -> str:
             return _truncate(f"{model_info} — {prompt}")
         return _truncate(model_info or prompt)
 
-    # TODO: format preview info for TTS stages once implemented
+    if kind == "TTS":
+        engine_id = str(stage.get("engine_id") or "").strip()
+        model_name = str(stage.get("model_name") or "").strip()
+        model_info = (
+            f"{engine_id}/{model_name}"
+            if engine_id and model_name
+            else (model_name or engine_id)
+        )
+        audio_parts = []
+        if stage.get("audio_format"):
+            audio_parts.append(str(stage["audio_format"]))
+        if stage.get("sample_rate_hz") is not None:
+            audio_parts.append(f"{stage['sample_rate_hz']}Hz")
+        if stage.get("bitrate_kbps") is not None:
+            audio_parts.append(f"{stage['bitrate_kbps']}kbps")
+        audio_info = ", ".join(audio_parts)
+        if model_info and audio_info:
+            return _truncate(f"{model_info} ({audio_info})")
+        return _truncate(model_info or audio_info)
+
     return ""
 
 
@@ -154,7 +175,17 @@ def print_stage_summary(stage: dict[str, Any]) -> None:
             print(f"Temp    : {temperature}")
         print(f"System  : {system_prompt if system_prompt else '(none)'}")
         print(f"Prompt  : {user_prompt_template}")
-    # TODO: print details for TTS stages once implemented
+    elif kind == "TTS":
+        engine_id = stage.get("engine_id") or "(none)"
+        model_name = stage.get("model_name") or "(none)"
+        audio_format = stage.get("audio_format") or "(none)"
+        sample_rate_hz = stage.get("sample_rate_hz")
+        bitrate_kbps = stage.get("bitrate_kbps")
+        config = stage.get("config") if isinstance(stage.get("config"), dict) else {}
+        print(f"Engine  : {engine_id}")
+        print(f"Model   : {model_name}")
+        print(f"Audio   : {audio_format}, {sample_rate_hz} Hz, {bitrate_kbps} kbps")
+        print(f"Config  : {json.dumps(config)}")
     print()
 
 

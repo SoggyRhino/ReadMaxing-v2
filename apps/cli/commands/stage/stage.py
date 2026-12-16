@@ -1,6 +1,8 @@
 from commands.base import Command
 from commands.stage.create_ai_stage import CreateAIStageCommand
 from commands.stage.create_regex_stage import CreateRegexStageCommand
+from commands.stage.create_tts_engine import CreateTTSEngineCommand
+from commands.stage.create_tts_stage import CreateTTSStageCommand
 from commands.stage.list_stages import ListStagesCommand
 
 
@@ -12,6 +14,8 @@ class CreateStageCommand(Command):
             subcommands=[
                 CreateRegexStageCommand(),
                 CreateAIStageCommand(),
+                CreateTTSStageCommand(),
+                CreateTTSEngineCommand(),
             ],
         )
 

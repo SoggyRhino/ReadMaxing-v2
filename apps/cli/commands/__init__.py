@@ -10,6 +10,8 @@ from commands.novel.list_novels import ListNovelsCommand
 from commands.novel.novel import NovelCommand
 from commands.stage.create_ai_stage import CreateAIStageCommand
 from commands.stage.create_regex_stage import CreateRegexStageCommand
+from commands.stage.create_tts_engine import CreateTTSEngineCommand
+from commands.stage.create_tts_stage import CreateTTSStageCommand
 from commands.stage.list_stages import ListStagesCommand
 from commands.stage.stage import CreateStageCommand, StageCommand
 
@@ -34,6 +36,8 @@ __all__ = [
     "CreateNovelCommand",
     "CreateRegexStageCommand",
     "CreateStageCommand",
+    "CreateTTSEngineCommand",
+    "CreateTTSStageCommand",
     "HelpCommand",
     "ListNovelsCommand",
     "ListStagesCommand",
