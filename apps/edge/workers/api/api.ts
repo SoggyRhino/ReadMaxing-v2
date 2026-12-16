@@ -3,6 +3,7 @@ import { defaultDenyAuth, rateLimitMiddleware, type AppEnv } from "./auth/middle
 import { aiRoutes } from "./ai/routes";
 import { authRoutes } from "./auth/routes";
 import { novelRoutes } from "./novels/routes";
+import { pipelineRoutes } from "./pipelines/routes";
 import { stageRoutes } from "./stages/routes";
 
 export const PUBLIC_ROUTES: ReadonlySet<string> = new Set([
@@ -39,6 +40,7 @@ app.get("/health", async (c) => {
 app.route("/auth", authRoutes);
 app.route("/ai", aiRoutes);
 app.route("/novels", novelRoutes);
+app.route("/pipelines", pipelineRoutes);
 app.route("/stages", stageRoutes);
 
 app.notFound((c) =>

@@ -8,6 +8,9 @@ from commands.help import HelpCommand
 from commands.novel.create_novel import CreateNovelCommand
 from commands.novel.list_novels import ListNovelsCommand
 from commands.novel.novel import NovelCommand
+from commands.pipeline.create_pipeline import CreatePipelineCommand
+from commands.pipeline.list_pipelines import ListPipelinesCommand
+from commands.pipeline.pipeline import PipelineCommand
 from commands.stage.create_ai_stage import CreateAIStageCommand
 from commands.stage.create_regex_stage import CreateRegexStageCommand
 from commands.stage.create_tts_engine import CreateTTSEngineCommand
@@ -20,6 +23,7 @@ COMMANDS: list[Command] = [
     CloudflareCommand(),
     NovelCommand(),
     StageCommand(),
+    PipelineCommand(),
     AICommand(),
 ]
 
@@ -34,14 +38,17 @@ __all__ = [
     "Command",
     "CreateAIStageCommand",
     "CreateNovelCommand",
+    "CreatePipelineCommand",
     "CreateRegexStageCommand",
     "CreateStageCommand",
     "CreateTTSEngineCommand",
     "CreateTTSStageCommand",
     "HelpCommand",
     "ListNovelsCommand",
+    "ListPipelinesCommand",
     "ListStagesCommand",
     "NovelCommand",
+    "PipelineCommand",
     "StageCommand",
     "pick_command",
 ]
