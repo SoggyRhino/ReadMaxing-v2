@@ -1,61 +1,45 @@
 import logging
 from pathlib import Path
-import re
 from typing import Any
-from stages.models.model import TTSModel, encode_pcm16, float32_to_pcm16_bytes
+import urllib.request
+from stages.models.model import (
+    DEFAULT_MAX_CHUNK_CHARS,
+    TTSModel,
+    chunk_text,
+    encode_pcm16,
+    float32_to_pcm16_bytes,
+)
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_VOICE = "af_heart"
 DEFAULT_SPEED = 1.0
 DEFAULT_LANG = "en-us"
-DEFAULT_MAX_CHUNK_CHARS = 450
 DEFAULT_PAUSE_MS = 200
 
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+KOKORO_RELEASE_BASE = (
+    "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0"
+)
+KOKORO_DEFAULT_MODEL_URL = f"{KOKORO_RELEASE_BASE}/kokoro-v1.0.onnx"
+KOKORO_DEFAULT_VOICES_URL = f"{KOKORO_RELEASE_BASE}/voices-v1.0.bin"
 
 
-def chunk_text(text: str, *, max_chars: int = DEFAULT_MAX_CHUNK_CHARS) -> list[str]:
-    """Split chapter text into chunks respecting paragraph and sentence boundaries."""
-    chunks: list[str] = []
-    paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
-    for para in paragraphs:
-        if len(para) <= max_chars:
-            chunks.append(para)
-            continue
-
-        sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(para) if s.strip()]
-        buf = ""
-        for sentence in sentences:
-            if len(sentence) > max_chars:
-                if buf:
-                    chunks.append(buf)
-                    buf = ""
-                # Fallback split on whitespace for very long sentences without punctuation
-                words = sentence.split()
-                word_buf = ""
-                for word in words:
-                    candidate = f"{word_buf} {word}".strip() if word_buf else word
-                    if len(candidate) <= max_chars:
-                        word_buf = candidate
-                    else:
-                        if word_buf:
-                            chunks.append(word_buf)
-                        word_buf = word
-                if word_buf:
-                    chunks.append(word_buf)
-                continue
-
-            candidate = f"{buf} {sentence}".strip() if buf else sentence
-            if len(candidate) <= max_chars:
-                buf = candidate
-            else:
-                if buf:
-                    chunks.append(buf)
-                buf = sentence
-        if buf:
-            chunks.append(buf)
-    return chunks
+def _download_file(url: str, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    logger.info("Downloading %s -> %s", url, dest)
+    try:
+        with urllib.request.urlopen(url, timeout=300) as resp, open(tmp, "wb") as out:
+            while True:
+                buf = resp.read(1024 * 1024)
+                if not buf:
+                    break
+                out.write(buf)
+        tmp.replace(dest)
+    except Exception:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+        raise
 
 
 class KokoroModel(TTSModel):
@@ -63,7 +47,7 @@ class KokoroModel(TTSModel):
 
     engine_id = "kokoro"
 
-    def __init__(self, *, model_name: str, models_dir: Path | None = None) -> None:
+    def __init__(self, *, model_name: str = "kokoro-v1.0", models_dir: Path | None = None) -> None:
         super().__init__(model_name=model_name, models_dir=models_dir)
         self._kokoro: Any = None
         self._loaded_paths: tuple[Path, Path] | None = None
@@ -95,6 +79,16 @@ class KokoroModel(TTSModel):
         if self._loaded and self._loaded_paths == (model_path, voices_path):
             return
 
+        auto_download = bool(config.get("auto_download", False))
+        if auto_download:
+            if not model_path.is_file():
+                _download_file(str(config.get("model_url") or KOKORO_DEFAULT_MODEL_URL), model_path)
+            if not voices_path.is_file():
+                _download_file(
+                    str(config.get("voices_url") or KOKORO_DEFAULT_VOICES_URL),
+                    voices_path,
+                )
+
         if not model_path.is_file():
             raise FileNotFoundError(f"Kokoro ONNX model not found at {model_path}")
         if not voices_path.is_file():
@@ -123,7 +117,7 @@ class KokoroModel(TTSModel):
         self,
         text: str,
         *,
-        sample_rate_hz: int,
+        sample_rate_hz: int | None,
         bitrate_kbps: int,
         audio_format: str,
         config: dict[str, Any],

@@ -106,6 +106,10 @@ worker *args:
 worker-test:
     uv --directory apps/worker run python -m unittest discover -s tests -v
 
+# Build a naive multithreaded TTS throughput table (speed & hr/hr)
+worker-bench *args:
+    uv --directory apps/worker run python benchmark.py {{args}}
+
 # Initialize Python worker virtual environment in apps/worker/.venv
 worker-install:
     uv venv apps/worker/.venv --allow-existing

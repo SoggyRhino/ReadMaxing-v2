@@ -2,9 +2,14 @@ from pathlib import Path
 from typing import Any
 from stages.models.kokoro import KokoroModel
 from stages.models.model import TTSModel, content_type_for_format
+from stages.models.phonon import PhononModel
+from stages.models.zonos3 import Zonos3MiniGpuModel, Zonos3MiniModel
 
 MODEL_REGISTRY: dict[str, type[TTSModel]] = {
     KokoroModel.engine_id: KokoroModel,
+    PhononModel.engine_id: PhononModel,
+    Zonos3MiniModel.engine_id: Zonos3MiniModel,
+    Zonos3MiniGpuModel.engine_id: Zonos3MiniGpuModel,
 }
 
 
@@ -60,6 +65,9 @@ __all__ = [
     "KokoroModel",
     "MODEL_REGISTRY",
     "ModelManager",
+    "PhononModel",
     "TTSModel",
+    "Zonos3MiniGpuModel",
+    "Zonos3MiniModel",
     "content_type_for_format",
 ]

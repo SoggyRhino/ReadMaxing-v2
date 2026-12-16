@@ -3,6 +3,7 @@ import array
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from typing import Any, Sequence
@@ -18,8 +19,11 @@ AUDIO_CONTENT_TYPES: dict[str, str] = {
     "aac": "audio/aac",
 }
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_MODELS_DIR = REPO_ROOT / "models"
+DEFAULT_MAX_CHUNK_CHARS = 450
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 
 def content_type_for_format(audio_format: str) -> str:
@@ -35,9 +39,50 @@ def resolve_models_dir(explicit: Path | None = None) -> Path:
     return DEFAULT_MODELS_DIR
 
 
+def chunk_text(text: str, *, max_chars: int = DEFAULT_MAX_CHUNK_CHARS) -> list[str]:
+    """Split chapter text into chunks respecting paragraph and sentence boundaries."""
+    chunks: list[str] = []
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n+", text) if p.strip()]
+    for para in paragraphs:
+        if len(para) <= max_chars:
+            chunks.append(para)
+            continue
+
+        sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(para) if s.strip()]
+        buf = ""
+        for sentence in sentences:
+            if len(sentence) > max_chars:
+                if buf:
+                    chunks.append(buf)
+                    buf = ""
+                words = sentence.split()
+                word_buf = ""
+                for word in words:
+                    candidate = f"{word_buf} {word}".strip() if word_buf else word
+                    if len(candidate) <= max_chars:
+                        word_buf = candidate
+                    else:
+                        if word_buf:
+                            chunks.append(word_buf)
+                        word_buf = word
+                if word_buf:
+                    chunks.append(word_buf)
+                continue
+
+            candidate = f"{buf} {sentence}".strip() if buf else sentence
+            if len(candidate) <= max_chars:
+                buf = candidate
+            else:
+                if buf:
+                    chunks.append(buf)
+                buf = sentence
+        if buf:
+            chunks.append(buf)
+    return chunks
+
+
 def float32_to_pcm16_bytes(samples: Sequence[float]) -> bytes:
     """Convert mono float32 samples in [-1.0, 1.0] into little-endian signed 16-bit PCM bytes."""
-    # Fast path when numpy is available (e.g. kokoro-onnx returns np.ndarray)
     tobytes = getattr(samples, "tobytes", None)
     dtype = getattr(samples, "dtype", None)
     if callable(tobytes) and dtype is not None:
@@ -65,12 +110,14 @@ def encode_pcm16(
     source_sample_rate_hz: int,
     *,
     audio_format: str,
-    sample_rate_hz: int,
+    sample_rate_hz: int | None,
     bitrate_kbps: int,
 ) -> bytes:
     """Encode mono s16le PCM bytes into the requested target audio format."""
     fmt = audio_format.strip().lower()
-    if fmt == "wav" and sample_rate_hz == source_sample_rate_hz:
+    target_rate = sample_rate_hz if sample_rate_hz is not None else source_sample_rate_hz
+
+    if fmt == "wav" and target_rate == source_sample_rate_hz:
         buf = io.BytesIO()
         with wave.open(buf, "wb") as wf:
             wf.setnchannels(1)
@@ -82,7 +129,7 @@ def encode_pcm16(
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError(
-            f"ffmpeg is required to encode '{fmt}' audio (not found on PATH)",
+            f"ffmpeg is required to encode '{fmt}' audio at {target_rate}Hz (not found on PATH)",
         )
 
     cmd = [
@@ -99,8 +146,8 @@ def encode_pcm16(
         "-i",
         "pipe:0",
     ]
-    if sample_rate_hz != source_sample_rate_hz:
-        cmd.extend(["-ar", str(sample_rate_hz)])
+    if target_rate != source_sample_rate_hz:
+        cmd.extend(["-ar", str(target_rate)])
 
     if fmt in ("opus", "ogg"):
         cmd.extend(["-c:a", "libopus", "-b:a", f"{bitrate_kbps}k", "-f", "ogg", "pipe:1"])
@@ -149,7 +196,7 @@ class TTSModel(ABC):
         self,
         text: str,
         *,
-        sample_rate_hz: int,
+        sample_rate_hz: int | None,
         bitrate_kbps: int,
         audio_format: str,
         config: dict[str, Any],
