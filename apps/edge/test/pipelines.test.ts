@@ -58,7 +58,7 @@ describe("pipelines API", () => {
       .bind(
         "regex-1",
         "Strip footnotes",
-        JSON.stringify([{ pattern: "\\[\\d+\\]", replacement: "", flags: "g" }]),
+        JSON.stringify([{ pattern: "\\[\\d+\\]", replacement: "", flags: "m" }]),
         1000,
       )
       .run();
@@ -160,9 +160,42 @@ describe("pipelines API", () => {
       name: "Standard Audiobook",
       description: "Clean, polish, and synthesize",
       steps: [
-        { step_order: 1, stage_type: "REGEX", stage_id: "regex-1", stage_name: "Strip footnotes" },
-        { step_order: 2, stage_type: "AI", stage_id: "ai-1", stage_name: "Polish narration" },
-        { step_order: 3, stage_type: "TTS", stage_id: "tts-1", stage_name: "Kokoro narrator" },
+        {
+          step_order: 1,
+          stage_type: "REGEX",
+          stage_id: "regex-1",
+          stage_name: "Strip footnotes",
+          config: {
+            rules: [{ pattern: "\\[\\d+\\]", replacement: "", flags: "m" }],
+          },
+        },
+        {
+          step_order: 2,
+          stage_type: "AI",
+          stage_id: "ai-1",
+          stage_name: "Polish narration",
+          config: {
+            provider: "gemini",
+            model_name: "gemini-2.5-flash",
+            system_prompt: null,
+            user_prompt_template: "Polish:\n{{text}}",
+            temperature: 0.2,
+          },
+        },
+        {
+          step_order: 3,
+          stage_type: "TTS",
+          stage_id: "tts-1",
+          stage_name: "Kokoro narrator",
+          config: {
+            engine_id: "kokoro",
+            model_name: "kokoro-v1.0",
+            sample_rate_hz: 24000,
+            bitrate_kbps: 32,
+            audio_format: "opus",
+            config: {},
+          },
+        },
       ],
     });
 

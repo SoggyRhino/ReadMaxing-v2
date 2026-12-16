@@ -6,6 +6,7 @@ import { cursorRoutes } from "./cursors/routes";
 import { novelRoutes } from "./novels/routes";
 import { pipelineRoutes } from "./pipelines/routes";
 import { stageRoutes } from "./stages/routes";
+import { workRoutes } from "./work/routes";
 
 export const PUBLIC_ROUTES: ReadonlySet<string> = new Set([
   "GET /health",
@@ -44,6 +45,7 @@ app.route("/novels", novelRoutes);
 app.route("/cursors", cursorRoutes);
 app.route("/pipelines", pipelineRoutes);
 app.route("/stages", stageRoutes);
+app.route("/work", workRoutes);
 
 app.notFound((c) =>
   c.json(

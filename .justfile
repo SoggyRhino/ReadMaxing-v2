@@ -97,3 +97,16 @@ gen-bootstrap:
 cli-install:
     uv venv apps/cli/.venv --allow-existing
     uv pip install -r apps/cli/requirements.txt --python apps/cli/.venv
+
+# Run the Python worker node
+worker *args:
+    uv --directory apps/worker run python main.py {{args}}
+
+# Run Python worker unit tests
+worker-test:
+    uv --directory apps/worker run python -m unittest discover -s tests -v
+
+# Initialize Python worker virtual environment in apps/worker/.venv
+worker-install:
+    uv venv apps/worker/.venv --allow-existing
+    uv pip install -r apps/worker/requirements.txt --python apps/worker/.venv

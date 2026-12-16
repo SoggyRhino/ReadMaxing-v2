@@ -35,7 +35,7 @@ class CreateRegexStageCommand(Command):
                 strip=False,
             )
             flags = prompt_text(
-                f"Rule #{rule_num} — Flags (i=ignore case, m=multiline, s=dot matches newline, g=global):",
+                f"Rule #{rule_num} — Flags (i=ignore case, m=multiline, s=dot matches newline):",
                 default="m",
             )
             rules.append(

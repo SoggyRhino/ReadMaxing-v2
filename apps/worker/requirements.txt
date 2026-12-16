@@ -1,0 +1,2 @@
+# Pure Python standard library for the initial pull -> regex -> complete loop.
+# Runtime dependencies (e.g. kokoro-onnx, audio encoding) will be added with TTSStage.

@@ -4,6 +4,8 @@ interface ApiEnv {
   BOOTSTRAP_SECRET?: string;
   CF_ACCOUNT_ID?: string;
   CF_AIG_TOKEN?: string;
+  CF_QUEUE_ID?: string;
+  CF_QUEUE_API_TOKEN?: string;
 }
 
 declare namespace Cloudflare {
@@ -11,5 +13,7 @@ declare namespace Cloudflare {
     BOOTSTRAP_SECRET?: string;
     CF_ACCOUNT_ID?: string;
     CF_AIG_TOKEN?: string;
+    CF_QUEUE_ID?: string;
+    CF_QUEUE_API_TOKEN?: string;
   }
 }

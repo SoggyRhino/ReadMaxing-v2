@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { requireAuth, type AppEnv } from "../auth/middleware";
 import { buildPaginationMeta, parsePagination } from "../pagination";
+import { parseRulesJson } from "../stages/regex/routes";
+import { parseJsonRecord } from "../stages/tts/routes";
 
 const MAX_NAME_LENGTH = 200;
 const MAX_DESCRIPTION_LENGTH = 500;
@@ -35,6 +37,18 @@ interface PipelineStepRow {
   stage_type: StageType;
   stage_id: string;
   stage_name: string | null;
+  regex_rules_json: string | null;
+  ai_provider: string | null;
+  ai_model_name: string | null;
+  ai_system_prompt: string | null;
+  ai_user_prompt_template: string | null;
+  ai_temperature: number | null;
+  tts_engine_id: string | null;
+  tts_model_name: string | null;
+  tts_sample_rate_hz: number | null;
+  tts_bitrate_kbps: number | null;
+  tts_audio_format: string | null;
+  tts_config_json: string | null;
 }
 
 interface CountRow {
@@ -297,7 +311,19 @@ pipelineRoutes.get("/:id", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c
          ps.step_order,
          ps.stage_type,
          COALESCE(ps.ai_stage_id, ps.regex_stage_id, ps.tts_stage_id) AS stage_id,
-         COALESCE(a.name, r.name, t.name) AS stage_name
+         COALESCE(a.name, r.name, t.name) AS stage_name,
+         r.rules_json AS regex_rules_json,
+         a.provider AS ai_provider,
+         a.model_name AS ai_model_name,
+         a.system_prompt AS ai_system_prompt,
+         a.user_prompt_template AS ai_user_prompt_template,
+         a.temperature AS ai_temperature,
+         t.engine_id AS tts_engine_id,
+         t.model_name AS tts_model_name,
+         t.sample_rate_hz AS tts_sample_rate_hz,
+         t.bitrate_kbps AS tts_bitrate_kbps,
+         t.audio_format AS tts_audio_format,
+         t.config_json AS tts_config_json
        FROM pipeline_steps ps
        LEFT JOIN ai_stages a ON a.id = ps.ai_stage_id
        LEFT JOIN regex_stages r ON r.id = ps.regex_stage_id
@@ -312,12 +338,40 @@ pipelineRoutes.get("/:id", requireAuth({ roles: ["ADMIN", "WORKER"] }), async (c
     return c.json({ error: "Pipeline not found" }, 404);
   }
 
-  const steps = (stepsRes.results as PipelineStepRow[]).map((row) => ({
-    step_order: Number(row.step_order),
-    stage_type: row.stage_type,
-    stage_id: row.stage_id,
-    stage_name: row.stage_name,
-  }));
+  const steps = (stepsRes.results as PipelineStepRow[]).map((row) => {
+    let config: Record<string, unknown>;
+    if (row.stage_type === "REGEX") {
+      config = {
+        rules: parseRulesJson(row.regex_rules_json ?? "[]"),
+      };
+    } else if (row.stage_type === "AI") {
+      config = {
+        provider: row.ai_provider,
+        model_name: row.ai_model_name,
+        system_prompt: row.ai_system_prompt,
+        user_prompt_template: row.ai_user_prompt_template,
+        temperature: row.ai_temperature,
+      };
+    } else {
+      config = {
+        engine_id: row.tts_engine_id,
+        model_name: row.tts_model_name,
+        sample_rate_hz:
+          row.tts_sample_rate_hz === null ? null : Number(row.tts_sample_rate_hz),
+        bitrate_kbps: row.tts_bitrate_kbps === null ? null : Number(row.tts_bitrate_kbps),
+        audio_format: row.tts_audio_format,
+        config: parseJsonRecord(row.tts_config_json ?? "{}"),
+      };
+    }
+
+    return {
+      step_order: Number(row.step_order),
+      stage_type: row.stage_type,
+      stage_id: row.stage_id,
+      stage_name: row.stage_name,
+      config,
+    };
+  });
 
   return c.json({
     id: pipeline.id,
