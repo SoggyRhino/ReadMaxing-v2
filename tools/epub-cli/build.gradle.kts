@@ -11,7 +11,7 @@ repositories {
 }
 
 dependencies {
-    implementation(project(":packages:epub-parser"))
+    implementation(project(":packages:epub"))
     implementation(libs.clikt)
     implementation(libs.gson)
 }

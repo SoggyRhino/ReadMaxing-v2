@@ -1,4 +1,4 @@
-package com.readmaxing.epub
+package com.readmaxing.epub.zip
 
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -8,19 +8,19 @@ import java.nio.charset.Charset
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
-class ZipArchive private constructor(
+class ZipDecoder private constructor(
     private val entries: Map<String, ByteArray>,
     val sha256: String,
 ) {
     companion object {
         @JvmStatic
-        fun fromStream(inputStream: InputStream): ZipArchive {
+        fun fromStream(inputStream: InputStream): ZipDecoder {
             val rawBytes = inputStream.use { it.readBytes() }
             return fromBytes(rawBytes)
         }
 
         @JvmStatic
-        fun fromBytes(bytes: ByteArray): ZipArchive {
+        fun fromBytes(bytes: ByteArray): ZipDecoder {
             val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
             val hash = digest.joinToString("") { "%02x".format(it) }
 
@@ -37,7 +37,7 @@ class ZipArchive private constructor(
                 }
             }
 
-            return ZipArchive(entries = entries, sha256 = hash)
+            return ZipDecoder(entries = entries, sha256 = hash)
         }
 
         private val XML_ENCODING_REGEX = Regex(
@@ -73,7 +73,7 @@ class ZipArchive private constructor(
         }
 
         @JvmStatic
-        fun fromFile(file: File): ZipArchive {
+        fun fromFile(file: File): ZipDecoder {
             return fromStream(file.inputStream())
         }
     }

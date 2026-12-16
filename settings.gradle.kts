@@ -3,4 +3,4 @@ plugins {
 }
 
 rootProject.name = "ReadMaxing"
-include(":apps:android", ":packages:epub-parser", ":tools:epub-cli")
+include(":apps:android", ":packages:epub", ":tools:epub-cli")

@@ -83,8 +83,10 @@ object HtmlSimplifier {
         pendingInline: MutableList<Node>,
     ) {
 
+        val tag = element.normalName()
+
         // Non-flushing cases (ignored, inline, or transparent wrappers)
-        when (val tag = element.normalName()) {
+        when (tag) {
             in IGNORED_TAGS -> return
             "br" -> {
                 if (pendingInline.isNotEmpty()) pendingInline.add(Element("br"))
