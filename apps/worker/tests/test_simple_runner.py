@@ -16,8 +16,13 @@ class FakeWorkerClient:
         self._pipelines = pipelines
         self._chapters = chapters
         self.pipeline_fetches: list[str] = []
+        self.ai_calls: list[dict[str, Any]] = []
         self.completed: list[dict[str, Any]] = []
         self.failed: list[dict[str, Any]] = []
+
+    def run_ai_stage(self, **kwargs: Any) -> dict[str, Any]:
+        self.ai_calls.append(kwargs)
+        return {"text": f"AI:{kwargs['text']}", "cached": False}
 
     def pull(self, *, batch_size: int = 1, visibility_timeout_ms: int = 300_000) -> list[PulledMessage]:
         if not self._batches:
@@ -74,6 +79,13 @@ class TestSimpleRunner(unittest.TestCase):
                             "stage_name": "Strip",
                             "config": {"rules": [{"pattern": r"\[\d+\]", "replacement": "", "flags": "m"}]},
                         },
+                        {
+                            "step_order": 2,
+                            "stage_type": "AI",
+                            "stage_id": "ai-1",
+                            "stage_name": "Polish",
+                            "config": {"provider": "gemini", "model_name": "gemini-2.5-flash"},
+                        },
                     ],
                 },
             },
@@ -88,25 +100,26 @@ class TestSimpleRunner(unittest.TestCase):
 
         # Pipeline was fetched once and cached for chapter 2
         self.assertEqual(client.pipeline_fetches, ["pipe-1"])
+        self.assertEqual([c["text"] for c in client.ai_calls], ["Hello  world", "Next  chapter"])
         self.assertEqual([c["chapter_number"] for c in client.completed], [1, 2])
         self.assertEqual(client.failed, [])
 
     def test_unsupported_stage_retries_until_max_attempts(self) -> None:
         client = FakeWorkerClient(
             pulled_batches=[
-                [self._msg(1, pipeline_id="pipe-ai", attempts=1)],
-                [self._msg(1, pipeline_id="pipe-ai", attempts=3)],
+                [self._msg(1, pipeline_id="pipe-tts", attempts=1)],
+                [self._msg(1, pipeline_id="pipe-tts", attempts=3)],
             ],
             pipelines={
-                "pipe-ai": {
-                    "id": "pipe-ai",
-                    "name": "AI Pipe",
+                "pipe-tts": {
+                    "id": "pipe-tts",
+                    "name": "TTS Pipe",
                     "steps": [
                         {
                             "step_order": 1,
-                            "stage_type": "AI",
-                            "stage_id": "ai-1",
-                            "stage_name": "Polish",
+                            "stage_type": "TTS",
+                            "stage_id": "tts-1",
+                            "stage_name": "Kokoro",
                             "config": {},
                         },
                     ],
@@ -120,7 +133,7 @@ class TestSimpleRunner(unittest.TestCase):
 
         self.assertEqual(len(client.failed), 2)
         self.assertFalse(client.failed[0]["permanent"])
-        self.assertEqual(client.failed[0]["failed_stage_type"], "AI")
+        self.assertEqual(client.failed[0]["failed_stage_type"], "TTS")
         self.assertTrue(client.failed[1]["permanent"])
 
     def test_invalid_regex_fails_permanently_on_first_attempt(self) -> None:

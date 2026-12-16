@@ -33,7 +33,7 @@ class SimpleRunner:
         if cached is not None:
             return cached
         data = self.client.get_pipeline(pipeline_id)
-        pipeline = Pipeline.from_api(data)
+        pipeline = Pipeline.from_api(data, client=self.client)
         self._pipelines[pipeline_id] = pipeline
         return pipeline
 

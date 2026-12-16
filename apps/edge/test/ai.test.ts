@@ -40,6 +40,9 @@ describe("AI generate proxy API", () => {
   let workerToken: string;
 
   beforeEach(async () => {
+    await env.DB.prepare("DELETE FROM ai_artifact_cache").run();
+    await env.DB.prepare("DELETE FROM ai_stages").run();
+    await env.DB.prepare("DELETE FROM novels").run();
     await env.DB.prepare("DELETE FROM auth_tokens").run();
     await env.DB.prepare("DELETE FROM pairing_codes").run();
 
@@ -212,5 +215,189 @@ describe("AI generate proxy API", () => {
       { ...env, CF_ACCOUNT_ID: "acct-123" },
     );
     expect(rateLimitedRes.status).toBe(429);
+  });
+
+  it("runs an AI stage via POST /ai/run with template rendering, D1 artifact caching, and bypass_cache", async () => {
+    await env.DB.prepare(
+      "INSERT INTO novels (id, title, author, metadata_json, created_at) VALUES ('novel-ai', 'Test Book', 'Author', NULL, 1000)",
+    ).run();
+    await env.DB.prepare(
+      `INSERT INTO ai_stages (id, name, provider, model_name, system_prompt, user_prompt_template, temperature, created_at)
+       VALUES ('ai-stage-1', 'Polish', 'gemini', 'gemini-2.5-flash', 'Be concise.', 'Title: {{chapter_title}}\n\n{{text}}', 0.3, 1000)`,
+    ).run();
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ text: "Polished chapter costing $100." }] } }],
+            usageMetadata: { promptTokenCount: 50, candidatesTokenCount: 25 },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+    );
+
+    const runStage = (extra: Record<string, unknown> = {}) =>
+      app.fetch(
+        new Request("https://example.com/ai/run", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${workerToken}`,
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.85",
+          },
+          body: JSON.stringify({
+            ai_stage_id: "ai-stage-1",
+            novel_id: "novel-ai",
+            chapter_title: "Chapter 1",
+            text: "Raw chapter costing $100.",
+            ...extra,
+          }),
+        }),
+        { ...env, CF_ACCOUNT_ID: "acct-123" },
+      );
+
+    // 1. Cache miss -> invokes provider and stores in ai_artifact_cache
+    const missRes = await runStage();
+    expect(missRes.status).toBe(200);
+    const missBody = (await missRes.json()) as {
+      text: string;
+      cached: boolean;
+      input_hash: string;
+      provider: string;
+      model: string;
+      usage: { input_tokens: number | null; output_tokens: number | null };
+    };
+    expect(missBody.cached).toBe(false);
+    expect(missBody.text).toBe("Polished chapter costing $100.");
+    expect(missBody.input_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(missBody.usage).toEqual({ input_tokens: 50, output_tokens: 25 });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Verify rendered prompt preserved literal "$100"
+    const sentPayload = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body)) as {
+      contents: Array<{ parts: Array<{ text: string }> }>;
+      systemInstruction: { parts: Array<{ text: string }> };
+      generationConfig: { temperature: number };
+    };
+    expect(sentPayload.contents[0].parts[0].text).toBe("Title: Chapter 1\n\nRaw chapter costing $100.");
+    expect(sentPayload.systemInstruction.parts[0].text).toBe("Be concise.");
+    expect(sentPayload.generationConfig.temperature).toBe(0.3);
+
+    // 2. Cache hit -> returns cached text WITHOUT calling provider again
+    const hitRes = await runStage();
+    expect(hitRes.status).toBe(200);
+    const hitBody = (await hitRes.json()) as {
+      text: string;
+      cached: boolean;
+      input_hash: string;
+    };
+    expect(hitBody.cached).toBe(true);
+    expect(hitBody.text).toBe("Polished chapter costing $100.");
+    expect(hitBody.input_hash).toBe(missBody.input_hash);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // 3. bypass_cache -> forces fresh provider call and updates cache
+    const bypassRes = await runStage({ bypass_cache: true });
+    expect(bypassRes.status).toBe(200);
+    expect(((await bypassRes.json()) as { cached: boolean }).cached).toBe(false);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects empty AI output without caching and supports admin DELETE /ai/cache", async () => {
+    await env.DB.prepare(
+      "INSERT INTO novels (id, title, author, metadata_json, created_at) VALUES ('novel-1', 'Book 1', NULL, NULL, 1000)",
+    ).run();
+    await env.DB.prepare(
+      "INSERT INTO novels (id, title, author, metadata_json, created_at) VALUES ('novel-2', 'Book 2', NULL, NULL, 1000)",
+    ).run();
+    await env.DB.prepare(
+      `INSERT INTO ai_stages (id, name, provider, model_name, system_prompt, user_prompt_template, temperature, created_at)
+       VALUES ('ai-cf', 'CF Stage', 'cloudflare', '@cf/meta/llama-3.1-8b-instruct-fast', NULL, 'Fix text', 0.2, 1000)`,
+    ).run();
+
+    // Missing stage / novel -> 404
+    const missingStageRes = await exports.default.fetch("https://example.com/ai/run", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${workerToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.86",
+      },
+      body: JSON.stringify({ ai_stage_id: "missing", novel_id: "novel-1", text: "hello" }),
+    });
+    expect(missingStageRes.status).toBe(404);
+
+    // Empty output from provider -> 502 and nothing cached
+    const mockAiEmpty = { run: vi.fn().mockResolvedValueOnce({ response: "   " }) } as unknown as Ai;
+    const emptyRes = await app.fetch(
+      new Request("https://example.com/ai/run", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.86",
+        },
+        body: JSON.stringify({ ai_stage_id: "ai-cf", novel_id: "novel-1", text: "hello" }),
+      }),
+      { ...env, AI: mockAiEmpty },
+    );
+    expect(emptyRes.status).toBe(502);
+
+    const cacheAfterEmpty = await env.DB.prepare("SELECT COUNT(*) AS c FROM ai_artifact_cache").first<{
+      c: number;
+    }>();
+    expect(cacheAfterEmpty?.c).toBe(0);
+
+    // Seed two cache rows for two novels
+    await env.DB.prepare(
+      `INSERT INTO ai_artifact_cache (ai_stage_id, input_hash, novel_id, output_content, created_at, last_accessed_at)
+       VALUES
+         ('ai-cf', 'hash-1', 'novel-1', 'out-1', 1000, 1000),
+         ('ai-cf', 'hash-2', 'novel-2', 'out-2', 1000, 1000)`,
+    ).run();
+
+    // WORKER cannot clear cache
+    const workerDelRes = await exports.default.fetch(
+      "https://example.com/ai/cache?novel_id=novel-1",
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "CF-Connecting-IP": "198.51.100.86",
+        },
+      },
+    );
+    expect(workerDelRes.status).toBe(403);
+
+    // Missing filters -> 400
+    const badDelRes = await exports.default.fetch("https://example.com/ai/cache", {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "CF-Connecting-IP": "198.51.100.86",
+      },
+    });
+    expect(badDelRes.status).toBe(400);
+
+    // Admin clears novel-1 only
+    const delRes = await exports.default.fetch("https://example.com/ai/cache?novel_id=novel-1", {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "CF-Connecting-IP": "198.51.100.86",
+      },
+    });
+    expect(delRes.status).toBe(200);
+    expect(await delRes.json()).toEqual({
+      deleted: 1,
+      novel_id: "novel-1",
+      ai_stage_id: null,
+    });
+
+    const remaining = await env.DB.prepare("SELECT novel_id FROM ai_artifact_cache").all<{
+      novel_id: string;
+    }>();
+    expect(remaining.results.map((r) => r.novel_id)).toEqual(["novel-2"]);
   });
 });

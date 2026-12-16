@@ -149,6 +149,27 @@ class WorkerClient:
         encoded_novel = urllib.parse.quote(novel_id, safe="")
         return self._request("GET", f"/novels/{encoded_novel}/chapters/{chapter_number}")
 
+    def run_ai_stage(
+        self,
+        *,
+        ai_stage_id: str,
+        novel_id: str,
+        text: str,
+        chapter_title: str | None = None,
+        bypass_cache: bool = False,
+        timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "ai_stage_id": ai_stage_id,
+            "novel_id": novel_id,
+            "text": text,
+        }
+        if chapter_title is not None:
+            payload["chapter_title"] = chapter_title
+        if bypass_cache:
+            payload["bypass_cache"] = True
+        return self._request("POST", "/ai/run", payload=payload, timeout=timeout)
+
     def complete(
         self,
         *,

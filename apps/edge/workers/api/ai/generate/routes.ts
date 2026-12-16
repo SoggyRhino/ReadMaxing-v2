@@ -8,8 +8,7 @@ import {
   optionalNullablePreservedString,
   validateJson,
 } from "../../validation";
-import { generateWithCloudflare } from "../providers/cloudflare";
-import { generateWithGemini } from "../providers/gemini";
+import { generateWithProvider } from "../providers";
 import { aiProviderSchema, temperatureSchema } from "../providers/types";
 
 const MAX_MODEL_LENGTH = 200;
@@ -33,10 +32,12 @@ aiGenerateRoutes.post("/", requireAnyRole, validateJson(aiGenerateSchema), async
     temperature,
   } = c.req.valid("json");
 
-  const outcome =
-    provider === "gemini"
-      ? await generateWithGemini(c.env, { model, prompt, systemPrompt, temperature })
-      : await generateWithCloudflare(c.env, { model, prompt, systemPrompt, temperature });
+  const outcome = await generateWithProvider(c.env, provider, {
+    model,
+    prompt,
+    systemPrompt,
+    temperature,
+  });
 
   if (!outcome.ok) {
     return c.json({ error: outcome.error }, outcome.status);

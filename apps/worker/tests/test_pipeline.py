@@ -1,15 +1,33 @@
+from typing import Any
 import unittest
 from pipeline import Pipeline
 from stages import ChapterContext, UnsupportedStageError
 
 
+class _StubClient:
+    def __init__(self) -> None:
+        self.ai_inputs: list[str] = []
+
+    def run_ai_stage(self, *, text: str, **kwargs: Any) -> dict[str, Any]:
+        self.ai_inputs.append(text)
+        return {"text": f"[AI] {text}", "cached": False}
+
+
 class TestPipeline(unittest.TestCase):
-    def test_runs_ordered_regex_steps(self) -> None:
+    def test_runs_ordered_regex_and_ai_steps(self) -> None:
+        client = _StubClient()
         pipeline = Pipeline.from_api(
             {
                 "id": "pipe-1",
-                "name": "Regex Cleanup",
+                "name": "Regex + AI",
                 "steps": [
+                    {
+                        "step_order": 3,
+                        "stage_type": "AI",
+                        "stage_id": "ai-1",
+                        "stage_name": "Polish",
+                        "config": {"provider": "gemini", "model_name": "gemini-2.5-flash"},
+                    },
                     {
                         "step_order": 2,
                         "stage_type": "REGEX",
@@ -30,6 +48,7 @@ class TestPipeline(unittest.TestCase):
                     },
                 ],
             },
+            client=client,  # type: ignore[arg-type]
         )
 
         ctx = ChapterContext(
@@ -40,26 +59,27 @@ class TestPipeline(unittest.TestCase):
             text="<p>Hello</p>   <b>world</b>",
         )
         out = pipeline.run(ctx)
-        self.assertEqual(out.text.strip(), "Hello world")
+        self.assertEqual(client.ai_inputs, [" Hello world "])
+        self.assertEqual(out.text, "[AI]  Hello world ")
 
-    def test_raises_unsupported_stage_for_ai_and_tts(self) -> None:
+    def test_raises_unsupported_stage_for_tts(self) -> None:
         with self.assertRaises(UnsupportedStageError) as exc_ctx:
             Pipeline.from_api(
                 {
-                    "id": "pipe-ai",
-                    "name": "AI Pipe",
+                    "id": "pipe-tts",
+                    "name": "TTS Pipe",
                     "steps": [
                         {
                             "step_order": 1,
-                            "stage_type": "AI",
-                            "stage_id": "ai-1",
-                            "stage_name": "Polish",
+                            "stage_type": "TTS",
+                            "stage_id": "tts-1",
+                            "stage_name": "Kokoro",
                             "config": {},
                         },
                     ],
                 },
             )
-        self.assertEqual(exc_ctx.exception.stage_type, "AI")
+        self.assertEqual(exc_ctx.exception.stage_type, "TTS")
         self.assertEqual(exc_ctx.exception.step_order, 1)
         self.assertTrue(exc_ctx.exception.retryable)
 
