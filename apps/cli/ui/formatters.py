@@ -260,6 +260,39 @@ def print_epub_parse_summary(parsed: dict[str, Any], *, simplify_html: bool) -> 
     print_summary("EPUB Parse Summary", fields)
 
 
+def print_novel_download_summary(
+    downloaded: dict[str, Any],
+    *,
+    output_path: str | None = None,
+    size_bytes: int | None = None,
+) -> None:
+    novel = downloaded.get("novel") if isinstance(downloaded.get("novel"), dict) else {}
+    pipeline = downloaded.get("pipeline") if isinstance(downloaded.get("pipeline"), dict) else None
+    chapters = downloaded.get("chapters") or []
+    stats = downloaded.get("stats") if isinstance(downloaded.get("stats"), dict) else {}
+
+    fields: list[tuple[str, str]] = [
+        ("Title", str(novel.get("title") or "(untitled)")),
+        ("Author", str(novel.get("author") or "(none)")),
+        (
+            "Pipeline",
+            f"{pipeline.get('name')} ({pipeline.get('id')})"
+            if pipeline
+            else "(none — raw chapters)",
+        ),
+        ("Chapters", str(len(chapters))),
+    ]
+    if pipeline is not None:
+        processed = int(stats.get("processed_chapters", 0))
+        uncached = int(stats.get("uncached_chapters", 0))
+        fields.append(("Processed", f"{processed}/{len(chapters)} ({uncached} uncached AI)"))
+    if output_path:
+        fields.append(("Output", output_path))
+    if size_bytes is not None:
+        fields.append(("Size", format_size(size_bytes)))
+    print_summary("Novel Download Summary", fields)
+
+
 def format_cursor_label(cursor: dict[str, Any]) -> str:
     status = str(cursor.get("status") or "PENDING")
     novel_title = str(cursor.get("novel_title") or cursor.get("novel_id") or "(unknown novel)")

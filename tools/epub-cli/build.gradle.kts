@@ -14,6 +14,9 @@ dependencies {
     implementation(project(":packages:epub"))
     implementation(libs.clikt)
     implementation(libs.gson)
+    testImplementation(libs.kotlin.test)
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 application {
@@ -24,4 +27,8 @@ application {
 
 kotlin {
     jvmToolchain(17)
+}
+
+tasks.named<Test>("test") {
+    useJUnitPlatform()
 }

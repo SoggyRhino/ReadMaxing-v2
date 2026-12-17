@@ -12,6 +12,7 @@ import {
 } from "../validation";
 import { chapterRoutes } from "./chapters/routes";
 import { novelAudioRoutes } from "./audio/routes";
+import { novelDownloadRoutes } from "./download/routes";
 
 const MAX_TITLE_LENGTH = 500;
 const MAX_AUTHOR_LENGTH = 300;
@@ -229,3 +230,4 @@ novelRoutes.get("/:id", requireAnyRole, async (c) => {
 
 novelRoutes.route("/:id/chapters", chapterRoutes);
 novelRoutes.route("/:id/audio", novelAudioRoutes);
+novelRoutes.route("/:id/download", novelDownloadRoutes);
