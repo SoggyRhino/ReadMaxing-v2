@@ -1,13 +1,11 @@
-import { env, exports } from "cloudflare:workers";
+import { exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { app, PUBLIC_ROUTES } from "../workers/api/api";
-
-const BOOTSTRAP_SECRET = "rm_boot_test_bootstrap_secret_value_32chars";
+import { BOOTSTRAP_SECRET, resetDatabase } from "./helpers";
 
 describe("readmaxing-edge API worker", () => {
   beforeEach(async () => {
-    await env.DB.prepare("DELETE FROM auth_tokens").run();
-    await env.DB.prepare("DELETE FROM pairing_codes").run();
+    await resetDatabase();
   });
 
   it("returns ok from GET /health without auth", async () => {

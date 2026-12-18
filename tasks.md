@@ -38,7 +38,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 - [x] **T1.6 `fix(edge): throttle auth last_used_at writes, fix pagination has_prev, regenerate clean worker types`**
   - Throttle `auth_tokens.last_used_at` updates (`> 60s`) and add CORS in `apps/edge/workers/api/api.ts`; fix `has_prev` when `total === 0` in `apps/edge/workers/api/pagination.ts`; regenerate `apps/edge/types/cron-feeder.d.ts` to purge leaked `.dev.vars` keys.
   - Verify: `npm --prefix apps/edge run check && npm --prefix apps/edge test`.
-- [ ] **T1.7 `test(edge): extract test/helpers.ts and add cron-feeder Vitest project`**
+- [x] **T1.7 `test(edge): extract test/helpers.ts and add cron-feeder Vitest project`**
   - Deduplicate `issueToken` / DB reset across the 10 test files into `apps/edge/test/helpers.ts`; mount `apps/edge/wrangler.cron-feeder.jsonc` in `apps/edge/vitest.config.ts` and add `apps/edge/test/cron-feeder.test.ts`.
 
 ---

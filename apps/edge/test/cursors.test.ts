@@ -2,39 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { WorkQueueMessage } from "../shared/types";
 import { MAX_CURSORS, runWindowFeeder } from "../shared/window-feeder";
-
-const BOOTSTRAP_SECRET = "rm_boot_test_bootstrap_secret_value_32chars";
-
-async function issueToken(
-  role: "ADMIN" | "WORKER",
-  deviceName: string,
-  authBearer: string,
-  ip: string,
-): Promise<string> {
-  const pairRes = await exports.default.fetch("http://example.com/auth/pair", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${authBearer}`,
-      "Content-Type": "application/json",
-      "CF-Connecting-IP": ip,
-    },
-    body: JSON.stringify({ role }),
-  });
-  expect(pairRes.status).toBe(201);
-  const { code } = (await pairRes.json()) as { code: string };
-
-  const redeemRes = await exports.default.fetch("http://example.com/auth/redeem", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "CF-Connecting-IP": ip,
-    },
-    body: JSON.stringify({ code, device_name: deviceName }),
-  });
-  expect(redeemRes.status).toBe(201);
-  const { token } = (await redeemRes.json()) as { token: string };
-  return token;
-}
+import { BOOTSTRAP_SECRET, issueToken, resetDatabase } from "./helpers";
 
 async function seedNovel(id: string, title: string, chapterCount: number): Promise<void> {
   await env.DB.prepare(
@@ -114,16 +82,7 @@ describe("cursors API and sliding-window feeder", () => {
   let workerToken: string;
 
   beforeEach(async () => {
-    await env.DB.prepare("DELETE FROM chapter_dispatches").run();
-    await env.DB.prepare("DELETE FROM chapter_receipts").run();
-    await env.DB.prepare("DELETE FROM chapter_failures").run();
-    await env.DB.prepare("DELETE FROM novel_cursors").run();
-    await env.DB.prepare("DELETE FROM pipeline_steps").run();
-    await env.DB.prepare("DELETE FROM pipelines").run();
-    await env.DB.prepare("DELETE FROM chapters").run();
-    await env.DB.prepare("DELETE FROM novels").run();
-    await env.DB.prepare("DELETE FROM auth_tokens").run();
-    await env.DB.prepare("DELETE FROM pairing_codes").run();
+    await resetDatabase();
 
     adminToken = await issueToken("ADMIN", "cursor-admin", BOOTSTRAP_SECRET, "198.51.100.70");
     workerToken = await issueToken("WORKER", "cursor-worker", adminToken, "198.51.100.71");

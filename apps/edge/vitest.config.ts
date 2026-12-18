@@ -23,6 +23,25 @@ export default defineConfig(async () => {
           test: {
             name: "api",
             include: ["test/**/*.test.ts"],
+            exclude: ["test/cron-feeder.test.ts"],
+            setupFiles: ["./test/setup.ts"],
+          },
+        },
+        {
+          plugins: [
+            cloudflareTest({
+              wrangler: { configPath: "./wrangler.cron-feeder.jsonc" },
+              remoteBindings: false,
+              miniflare: {
+                bindings: {
+                  TEST_MIGRATIONS: migrations,
+                },
+              },
+            }),
+          ],
+          test: {
+            name: "cron-feeder",
+            include: ["test/cron-feeder.test.ts"],
             setupFiles: ["./test/setup.ts"],
           },
         },

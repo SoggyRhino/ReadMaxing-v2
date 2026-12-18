@@ -1,50 +1,13 @@
 import { env, exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
-
-const BOOTSTRAP_SECRET = "rm_boot_test_bootstrap_secret_value_32chars";
-
-async function issueToken(
-  role: "ADMIN" | "WORKER",
-  deviceName: string,
-  authBearer: string,
-  ip: string,
-): Promise<string> {
-  const pairRes = await exports.default.fetch("http://example.com/auth/pair", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${authBearer}`,
-      "Content-Type": "application/json",
-      "CF-Connecting-IP": ip,
-    },
-    body: JSON.stringify({ role }),
-  });
-  expect(pairRes.status).toBe(201);
-  const { code } = (await pairRes.json()) as { code: string };
-
-  const redeemRes = await exports.default.fetch("http://example.com/auth/redeem", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "CF-Connecting-IP": ip,
-    },
-    body: JSON.stringify({ code, device_name: deviceName }),
-  });
-  expect(redeemRes.status).toBe(201);
-  const { token } = (await redeemRes.json()) as { token: string };
-  return token;
-}
+import { BOOTSTRAP_SECRET, issueToken, resetDatabase } from "./helpers";
 
 describe("novels and chapters API", () => {
   let adminToken: string;
   let workerToken: string;
 
   beforeEach(async () => {
-    await env.DB.prepare("DELETE FROM chapter_dispatches").run();
-    await env.DB.prepare("DELETE FROM novel_cursors").run();
-    await env.DB.prepare("DELETE FROM chapters").run();
-    await env.DB.prepare("DELETE FROM novels").run();
-    await env.DB.prepare("DELETE FROM auth_tokens").run();
-    await env.DB.prepare("DELETE FROM pairing_codes").run();
+    await resetDatabase();
 
     adminToken = await issueToken("ADMIN", "test-admin", BOOTSTRAP_SECRET, "198.51.100.50");
     workerToken = await issueToken("WORKER", "test-worker", adminToken, "198.51.100.51");

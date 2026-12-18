@@ -2,8 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { beforeEach, describe, expect, it } from "vitest";
 import { app } from "../workers/api/api";
 import { sha256Hex } from "../workers/api/auth/crypto";
-
-const BOOTSTRAP_SECRET = "rm_boot_test_bootstrap_secret_value_32chars";
+import { BOOTSTRAP_SECRET, resetDatabase } from "./helpers";
 
 let testIpOctet = 10;
 let currentTestIp = "198.51.100.10";
@@ -38,8 +37,7 @@ describe("auth pairing, token lifecycle, and role separation", () => {
   beforeEach(async () => {
     testIpOctet += 1;
     currentTestIp = `198.51.100.${testIpOctet}`;
-    await env.DB.prepare("DELETE FROM auth_tokens").run();
-    await env.DB.prepare("DELETE FROM pairing_codes").run();
+    await resetDatabase();
   });
 
   it("bootstraps an ADMIN token, stores only SHA-256 hash, and enforces single-use codes", async () => {
