@@ -26,7 +26,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 - [x] **T1.2 `fix(edge): fix text-only completion receipts and /work/fail edge cases`**
   - In `apps/edge/workers/api/work/routes.ts`: branch `finalizeReceiptAndAck` on `failureId === null` (not `audioId !== null`); accept unknown/nullable `failed_stage_type` (fixes worker 400 on `UnsupportedStageError`); add `AbortSignal.timeout` on queue API `fetch()`.
   - Verify: `apps/edge/test/work.test.ts` covering text-only completion overwriting a prior failure receipt.
-- [ ] **T1.3 `fix(edge): validate regex rules on create, fix $0 replacement, fix AI template injection`**
+- [x] **T1.3 `fix(edge): validate regex rules on create, fix $0 replacement, fix AI template injection`**
   - Share regex syntax/flag validation (`i`, `m`, `s`) between `apps/edge/workers/api/stages/regex/routes.ts` and `apps/edge/workers/api/novels/download/routes.ts`; fix `$0` handling; make `renderPromptTemplate()` in `apps/edge/workers/api/ai/run/routes.ts` single-pass so `{{text}}` inside `chapter_title` isn't expanded.
   - Verify: `apps/edge/test/stages.test.ts`, `apps/edge/test/novel-download.test.ts`, `apps/edge/test/ai.test.ts`.
 - [ ] **T1.4 `fix(edge): stream audio uploads to R2 and fix upload race & format validation`**

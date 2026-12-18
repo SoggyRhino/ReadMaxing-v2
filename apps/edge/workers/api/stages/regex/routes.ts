@@ -8,11 +8,25 @@ import { nonEmptyTrimmedString, nullishDefault, validateJson } from "../../valid
 const MAX_NAME_LENGTH = 200;
 const MAX_FLAGS_LENGTH = 20;
 const DEFAULT_FLAGS = "m";
+const SUPPORTED_REGEX_FLAGS = new Set(["i", "m", "s"]);
 
 export interface RegexRule {
   pattern: string;
   replacement: string;
   flags: string;
+}
+
+export function buildJsRegexFlags(rawFlags: string): string {
+  const flags = new Set<string>(["g"]);
+  for (const ch of rawFlags) {
+    if (/\s/.test(ch)) continue;
+    const lower = ch.toLowerCase();
+    if (!SUPPORTED_REGEX_FLAGS.has(lower)) {
+      throw new Error(`Unsupported regex flag '${ch}' (supported flags: i, m, s)`);
+    }
+    flags.add(lower);
+  }
+  return [...flags].join("");
 }
 
 interface RegexStageRow {
@@ -22,11 +36,35 @@ interface RegexStageRow {
   created_at: number;
 }
 
-const regexRuleSchema = z.object({
-  pattern: z.string().min(1),
-  replacement: z.string(),
-  flags: nullishDefault(z.string().trim().max(MAX_FLAGS_LENGTH), DEFAULT_FLAGS),
-});
+const regexRuleSchema = z
+  .object({
+    pattern: z.string().min(1),
+    replacement: z.string(),
+    flags: nullishDefault(z.string().trim().max(MAX_FLAGS_LENGTH), DEFAULT_FLAGS),
+  })
+  .superRefine((rule, ctx) => {
+    let jsFlags: string;
+    try {
+      jsFlags = buildJsRegexFlags(rule.flags);
+    } catch (err) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["flags"],
+        message: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+
+    try {
+      new RegExp(rule.pattern, jsFlags);
+    } catch (err) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["pattern"],
+        message: `Invalid regex pattern: ${err instanceof Error ? err.message : String(err)}`,
+      });
+    }
+  });
 
 const createRegexStageSchema = z.object({
   name: nonEmptyTrimmedString(MAX_NAME_LENGTH),

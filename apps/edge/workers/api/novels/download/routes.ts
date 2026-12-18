@@ -9,7 +9,7 @@ import {
   MAX_LIMIT,
   paginationQueryFields,
 } from "../../pagination";
-import type { RegexRule } from "../../stages/regex/routes";
+import { buildJsRegexFlags, type RegexRule } from "../../stages/regex/routes";
 import { logEvent, parseJsonArray, safeJsonParse, trimmedParam } from "../../utils";
 import {
   nonEmptyTrimmedString,
@@ -21,7 +21,6 @@ import {
 const DEFAULT_DOWNLOAD_LIMIT = 50;
 // D1 allows at most 100 bound parameters per query (1 for ai_stage_id + up to 90 hashes).
 const CACHE_LOOKUP_CHUNK_SIZE = 90;
-const SUPPORTED_REGEX_FLAGS = new Set(["i", "m", "s"]);
 
 interface NovelRow {
   id: string;
@@ -133,21 +132,6 @@ function formatNovel(row: NovelRow) {
   };
 }
 
-function buildJsRegexFlags(rawFlags: string): string {
-  const flags = new Set<string>(["g"]);
-  for (const ch of rawFlags) {
-    if (/\s/.test(ch)) continue;
-    const lower = ch.toLowerCase();
-    if (!SUPPORTED_REGEX_FLAGS.has(lower)) {
-      throw new RegexStageError(
-        `Unsupported regex flag '${ch}' (supported flags: i, m, s)`,
-      );
-    }
-    flags.add(lower);
-  }
-  return [...flags].join("");
-}
-
 function applyJsStyleReplacement(template: string, args: unknown[]): string {
   // Callback args from String.prototype.replace: [match, p1, p2, ..., offset, wholeString, groups?]
   let groupCount = 0;
@@ -172,12 +156,13 @@ function applyJsStyleReplacement(template: string, args: unknown[]): string {
         while (j < template.length && template[j] >= "0" && template[j] <= "9") {
           j++;
         }
-        const idx = Number(template.slice(i + 1, j));
-        if (idx <= groupCount) {
+        const rawDigits = template.slice(i + 1, j);
+        const idx = Number(rawDigits);
+        if (idx >= 1 && idx <= groupCount) {
           const val = args[idx];
           out += typeof val === "string" ? val : "";
         } else {
-          out += `$${idx}`;
+          out += `$${rawDigits}`;
         }
         i = j - 1;
         continue;

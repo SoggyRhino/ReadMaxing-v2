@@ -598,4 +598,34 @@ describe("pipeline stages API", () => {
       rules: [{ pattern: "\\[\\d+\\]", replacement: "", flags: "gm" }],
     });
   });
+
+  it("rejects invalid regex patterns and unsupported flags on POST /stages/regex", async () => {
+    const badPatternRes = await exports.default.fetch("http://example.com/stages/regex", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.75",
+      },
+      body: JSON.stringify({
+        name: "Broken pattern",
+        rules: [{ pattern: "[unclosed", replacement: "", flags: "m" }],
+      }),
+    });
+    expect(badPatternRes.status).toBe(400);
+
+    const badFlagRes = await exports.default.fetch("http://example.com/stages/regex", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.75",
+      },
+      body: JSON.stringify({
+        name: "Unsupported flag",
+        rules: [{ pattern: "foo", replacement: "bar", flags: "g" }],
+      }),
+    });
+    expect(badFlagRes.status).toBe(400);
+  });
 });

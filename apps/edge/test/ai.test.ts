@@ -1,5 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderPromptTemplate } from "../workers/api/ai/run/routes";
 import { app } from "../workers/api/api";
 
 const BOOTSTRAP_SECRET = "rm_boot_test_bootstrap_secret_value_32chars";
@@ -400,5 +401,15 @@ describe("AI generate proxy API", () => {
       novel_id: string;
     }>();
     expect(remaining.results.map((r) => r.novel_id)).toEqual(["novel-2"]);
+  });
+
+  it("renders prompt templates in a single pass so {{text}} inside chapter_title is not expanded", () => {
+    expect(
+      renderPromptTemplate("Title: {{chapter_title}}\nBody: {{text}}", "CHAPTER_BODY", "About {{text}}"),
+    ).toBe("Title: About {{text}}\nBody: CHAPTER_BODY");
+
+    expect(
+      renderPromptTemplate("Title: {{chapter_title}}", "CHAPTER_BODY", "About {{text}}"),
+    ).toBe("Title: About {{text}}\n\nCHAPTER_BODY");
   });
 });

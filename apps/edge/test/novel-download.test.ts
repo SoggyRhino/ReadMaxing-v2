@@ -336,4 +336,51 @@ describe("novel download API", () => {
     );
     expect(badChapter.status).toBe(400);
   });
+
+  it("treats $0 as literal text instead of full-match interpolation in regex replacements", async () => {
+    const novelId = await seedNovel();
+
+    const regexRes = await exports.default.fetch("http://example.com/stages/regex", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.76",
+      },
+      body: JSON.stringify({
+        name: "Literal dollar zero",
+        rules: [{ pattern: "NOTE:\\s*(\\w+)", replacement: "$0.50 $1", flags: "m" }],
+      }),
+    });
+    expect(regexRes.status).toBe(201);
+    const { id: regexId } = (await regexRes.json()) as { id: string };
+
+    const pipeRes = await exports.default.fetch("http://example.com/pipelines", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.76",
+      },
+      body: JSON.stringify({
+        name: "Dollar Zero Pipe",
+        steps: [{ stage_type: "REGEX", stage_id: regexId }],
+      }),
+    });
+    expect(pipeRes.status).toBe(201);
+    const { id: pipelineId } = (await pipeRes.json()) as { id: string };
+
+    const chRes = await exports.default.fetch(
+      `http://example.com/novels/${novelId}/download/chapters/1?pipeline_id=${pipelineId}`,
+      {
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "CF-Connecting-IP": "198.51.100.76",
+        },
+      },
+    );
+    expect(chRes.status).toBe(200);
+    const body = (await chRes.json()) as { chapter: { content: string } };
+    expect(body.chapter.content).toBe("<p>$0.50 Hello [Hero]</p>");
+  });
 });

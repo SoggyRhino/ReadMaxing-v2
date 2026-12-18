@@ -29,6 +29,18 @@ class TestRegexStage(unittest.TestCase):
         out = stage.run(self._ctx(raw))
         self.assertEqual(out.text, "Chapter 12 - Dawn\nPrice: $50 and $99.")
 
+    def test_dollar_zero_is_literal_and_preserves_out_of_range_digits(self) -> None:
+        stage = RegexStage(
+            stage_id="r0",
+            name="DollarZero",
+            step_order=1,
+            rules=[
+                RegexRule(pattern=r"cost (\w+)", replacement="$0.50 $1 $09", flags="m"),
+            ],
+        )
+        out = stage.run(self._ctx("cost foo"))
+        self.assertEqual(out.text, "$0.50 foo $09")
+
     def test_literal_backslashes_in_replacement_do_not_crash(self) -> None:
         stage = RegexStage(
             stage_id="r2",

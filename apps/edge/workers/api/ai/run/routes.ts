@@ -41,13 +41,15 @@ export function renderPromptTemplate(
   chapterTitle: string | null,
 ): string {
   const title = chapterTitle ?? "";
-  let rendered = template.split("{{chapter_title}}").join(title);
-  if (rendered.includes("{{text}}")) {
-    rendered = rendered.split("{{text}}").join(text);
-  } else {
-    rendered = `${rendered}\n\n${text}`;
-  }
-  return rendered;
+  let hasTextPlaceholder = false;
+  const rendered = template.replace(/\{\{(chapter_title|text)\}\}/g, (_match, key: string) => {
+    if (key === "chapter_title") {
+      return title;
+    }
+    hasTextPlaceholder = true;
+    return text;
+  });
+  return hasTextPlaceholder ? rendered : `${rendered}\n\n${text}`;
 }
 
 async function scheduleBackgroundWork(c: Context<AppEnv>, work: Promise<unknown>): Promise<void> {

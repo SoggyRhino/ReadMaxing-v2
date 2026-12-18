@@ -33,7 +33,7 @@ def _parse_flags(raw_flags: str) -> int:
 
 def _compile_replacement(template: str) -> Callable[[re.Match[str]], str]:
     """Parse JS-style $1/$2/$$ replacement tokens without Python backslash-escape pitfalls."""
-    tokens: list[tuple[str, str | int]] = []
+    tokens: list[tuple[str, str]] = []
     buf: list[str] = []
     i = 0
     length = len(template)
@@ -52,7 +52,7 @@ def _compile_replacement(template: str) -> Callable[[re.Match[str]], str]:
                 j = i + 1
                 while j < length and template[j].isdigit():
                     j += 1
-                tokens.append(("group", int(template[i + 1 : j])))
+                tokens.append(("group", template[i + 1 : j]))
                 i = j
                 continue
         buf.append(template[i])
@@ -65,13 +65,13 @@ def _compile_replacement(template: str) -> Callable[[re.Match[str]], str]:
         parts: list[str] = []
         for kind, val in tokens:
             if kind == "lit":
-                parts.append(str(val))
+                parts.append(val)
             else:
                 group_idx = int(val)
-                if group_idx <= (match.re.groups):
+                if 1 <= group_idx <= match.re.groups:
                     parts.append(match.group(group_idx) or "")
                 else:
-                    parts.append(f"${group_idx}")
+                    parts.append(f"${val}")
         return "".join(parts)
 
     return apply
