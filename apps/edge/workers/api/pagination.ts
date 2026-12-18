@@ -53,7 +53,7 @@ export function buildPaginationMeta(page: number, limit: number, total: number):
     total,
     total_pages: totalPages,
     has_next: page < totalPages,
-    has_prev: page > 1,
+    has_prev: totalPages > 0 && page > 1,
   };
 }
 

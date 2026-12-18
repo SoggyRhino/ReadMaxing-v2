@@ -108,4 +108,28 @@ describe("readmaxing-edge API worker", () => {
     expect(res.status).toBe(400);
     expect(await res.json()).toEqual({ error: "Invalid JSON body" });
   });
+
+  it("responds to CORS preflight OPTIONS requests without auth and sets CORS headers", async () => {
+    const preflightRes = await exports.default.fetch("http://example.com/novels", {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://app.example.com",
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "Authorization",
+        "CF-Connecting-IP": "198.51.100.5",
+      },
+    });
+    expect(preflightRes.status).toBe(204);
+    expect(preflightRes.headers.get("access-control-allow-origin")).toBe("*");
+    expect(preflightRes.headers.get("access-control-allow-headers")).toContain("Authorization");
+
+    const healthRes = await exports.default.fetch("http://example.com/health", {
+      headers: {
+        Origin: "https://app.example.com",
+        "CF-Connecting-IP": "198.51.100.5",
+      },
+    });
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get("access-control-allow-origin")).toBe("*");
+  });
 });

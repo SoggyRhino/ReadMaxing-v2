@@ -5,6 +5,7 @@ import { sha256Hex, timingSafeEqualString } from "./crypto";
 
 export const MIN_BOOTSTRAP_SECRET_LENGTH = 32;
 const RATE_LIMIT_WINDOW_SECONDS = 60;
+const LAST_USED_THROTTLE_SECONDS = 60;
 
 export type TokenRole = "ADMIN" | "WORKER";
 
@@ -36,6 +37,7 @@ interface AuthTokenRow {
   id: string;
   name: string;
   role: TokenRole;
+  last_used_at: number | null;
 }
 
 type AuthOutcome =
@@ -116,7 +118,7 @@ async function authenticateRequest(
 
   const tokenHash = await sha256Hex(token);
   const row = await c.env.DB.prepare(
-    `SELECT id, name, role
+    `SELECT id, name, role, last_used_at
      FROM auth_tokens
      WHERE token_hash = ? AND revoked_at IS NULL
      LIMIT 1`,
@@ -129,16 +131,18 @@ async function authenticateRequest(
   }
 
   const nowSec = unixNow();
-  const touchPromise = c.env.DB.prepare("UPDATE auth_tokens SET last_used_at = ? WHERE id = ?")
-    .bind(nowSec, row.id)
-    .run()
-    .catch((err) => {
-      logError("auth_last_used_update_failed", {
-        tokenId: row.id,
-        error: err instanceof Error ? err.message : String(err),
+  if (row.last_used_at === null || nowSec - row.last_used_at > LAST_USED_THROTTLE_SECONDS) {
+    const touchPromise = c.env.DB.prepare("UPDATE auth_tokens SET last_used_at = ? WHERE id = ?")
+      .bind(nowSec, row.id)
+      .run()
+      .catch((err) => {
+        logError("auth_last_used_update_failed", {
+          tokenId: row.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
       });
-    });
-  await scheduleBackgroundWork(c, touchPromise);
+    await scheduleBackgroundWork(c, touchPromise);
+  }
 
   return {
     ok: true,

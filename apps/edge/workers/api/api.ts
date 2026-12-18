@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { defaultDenyAuth, rateLimitMiddleware, type AppEnv } from "./auth/middleware";
 import { logError } from "./utils";
@@ -25,6 +26,22 @@ export const BOOTSTRAP_ROUTES: ReadonlySet<string> = new Set([
 export const app = new Hono<AppEnv>();
 
 app.use("*", rateLimitMiddleware());
+app.use(
+  "*",
+  cors({
+    origin: "*",
+    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowHeaders: ["Authorization", "Content-Type", "Range", "X-Audio-Sha256"],
+    exposeHeaders: [
+      "Accept-Ranges",
+      "Content-Length",
+      "Content-Range",
+      "ETag",
+      "Retry-After",
+      "X-Audio-Sha256",
+    ],
+  }),
+);
 app.use(
   "*",
   defaultDenyAuth({

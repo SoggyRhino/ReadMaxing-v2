@@ -474,4 +474,46 @@ describe("auth pairing, token lifecycle, and role separation", () => {
     expect(limitedAuthRes.status).toBe(429);
     expect(limitedAuthRes.headers.get("Retry-After")).toBe("60");
   });
+
+  it("throttles auth_tokens.last_used_at updates to > 60s intervals", async () => {
+    const pairRes = await jsonRequest("/auth/pair", {
+      method: "POST",
+      token: BOOTSTRAP_SECRET,
+      body: { role: "ADMIN", label: "throttle-admin" },
+    });
+    const { code } = (await pairRes.json()) as { code: string };
+    const redeemRes = await jsonRequest("/auth/redeem", {
+      method: "POST",
+      body: { code, device_name: "throttle-admin" },
+    });
+    const { id, token } = (await redeemRes.json()) as { id: string; token: string };
+
+    const recentTs = Math.floor(Date.now() / 1000) - 10;
+    await env.DB.prepare("UPDATE auth_tokens SET last_used_at = ? WHERE id = ?")
+      .bind(recentTs, id)
+      .run();
+
+    const withinWindowRes = await jsonRequest("/auth/me", { token });
+    expect(withinWindowRes.status).toBe(200);
+    const afterRecent = await env.DB.prepare(
+      "SELECT last_used_at FROM auth_tokens WHERE id = ?",
+    )
+      .bind(id)
+      .first<{ last_used_at: number | null }>();
+    expect(afterRecent?.last_used_at).toBe(recentTs);
+
+    const staleTs = Math.floor(Date.now() / 1000) - 120;
+    await env.DB.prepare("UPDATE auth_tokens SET last_used_at = ? WHERE id = ?")
+      .bind(staleTs, id)
+      .run();
+
+    const afterStaleRes = await jsonRequest("/auth/me", { token });
+    expect(afterStaleRes.status).toBe(200);
+    const afterStale = await env.DB.prepare(
+      "SELECT last_used_at FROM auth_tokens WHERE id = ?",
+    )
+      .bind(id)
+      .first<{ last_used_at: number | null }>();
+    expect(afterStale?.last_used_at).toBeGreaterThan(staleTs);
+  });
 });

@@ -35,7 +35,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 - [x] **T1.5 `fix(edge): use env.AI.gateway() binding in Gemini provider with try/catch & timeout`**
   - Replace raw `fetch("https://gateway.ai.cloudflare.com/...")` in `apps/edge/workers/api/ai/providers/gemini.ts` with the AI Gateway binding + error handling.
   - Verify: `apps/edge/test/ai.test.ts`.
-- [ ] **T1.6 `fix(edge): throttle auth last_used_at writes, fix pagination has_prev, regenerate clean worker types`**
+- [x] **T1.6 `fix(edge): throttle auth last_used_at writes, fix pagination has_prev, regenerate clean worker types`**
   - Throttle `auth_tokens.last_used_at` updates (`> 60s`) and add CORS in `apps/edge/workers/api/api.ts`; fix `has_prev` when `total === 0` in `apps/edge/workers/api/pagination.ts`; regenerate `apps/edge/types/cron-feeder.d.ts` to purge leaked `.dev.vars` keys.
   - Verify: `npm --prefix apps/edge run check && npm --prefix apps/edge test`.
 - [ ] **T1.7 `test(edge): extract test/helpers.ts and add cron-feeder Vitest project`**

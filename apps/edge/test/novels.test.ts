@@ -441,4 +441,34 @@ describe("novels and chapters API", () => {
     );
     expect(badChRes.status).toBe(400);
   });
+
+  it("returns has_prev: false when total is 0 even if page > 1", async () => {
+    const res = await exports.default.fetch("http://example.com/novels?page=2&limit=10", {
+      headers: {
+        Authorization: `Bearer ${workerToken}`,
+        "CF-Connecting-IP": "198.51.100.57",
+      },
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      novels: unknown[];
+      pagination: {
+        page: number;
+        limit: number;
+        total: number;
+        total_pages: number;
+        has_next: boolean;
+        has_prev: boolean;
+      };
+    };
+    expect(body.novels).toEqual([]);
+    expect(body.pagination).toEqual({
+      page: 2,
+      limit: 10,
+      total: 0,
+      total_pages: 0,
+      has_next: false,
+      has_prev: false,
+    });
+  });
 });
