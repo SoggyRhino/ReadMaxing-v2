@@ -12,13 +12,24 @@ import {
   optionalNullableTrimmedString,
   validateJson,
 } from "../validation";
-import { chapterRoutes } from "./chapters/routes";
+import {
+  chapterInputSchema,
+  chapterRoutes,
+  resolveChapterNumbers,
+  type ValidatedChapterInput,
+} from "./chapters/routes";
 import { novelAudioRoutes } from "./audio/routes";
 import { novelDownloadRoutes } from "./download/routes";
 
 const MAX_TITLE_LENGTH = 500;
 const MAX_AUTHOR_LENGTH = 300;
-const MAX_CHAPTER_TITLE_LENGTH = 500;
+const R2_DELETE_BATCH_SIZE = 1000;
+
+export async function deleteR2Objects(bucket: R2Bucket, keys: readonly string[]): Promise<void> {
+  for (let i = 0; i < keys.length; i += R2_DELETE_BATCH_SIZE) {
+    await bucket.delete(keys.slice(i, i + R2_DELETE_BATCH_SIZE));
+  }
+}
 
 export interface NovelRow {
   id: string;
@@ -29,18 +40,6 @@ export interface NovelRow {
   chapter_count: number;
 }
 
-interface ValidatedChapterInput {
-  chapter_number: number;
-  chapter_title: string | null;
-  raw_content: string;
-}
-
-const chapterInputSchema = z.object({
-  chapter_number: nullishDefault(z.int().min(1), null),
-  chapter_title: optionalNullableTrimmedString(MAX_CHAPTER_TITLE_LENGTH),
-  raw_content: z.string(),
-});
-
 const createNovelSchema = z
   .object({
     title: nonEmptyTrimmedString(MAX_TITLE_LENGTH),
@@ -48,28 +47,21 @@ const createNovelSchema = z
     metadata: nullishDefault(jsonObjectSchema, null),
     chapters: z.array(chapterInputSchema).min(1, "Must be a non-empty array"),
   })
-  .superRefine((data, ctx) => {
-    const seen = new Set<number>();
-    data.chapters.forEach((ch, idx) => {
-      const chapterNumber = ch.chapter_number ?? idx + 1;
-      if (seen.has(chapterNumber)) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["chapters", idx, "chapter_number"],
-          message: `Duplicate chapter_number: ${chapterNumber}`,
-        });
-      }
-      seen.add(chapterNumber);
-    });
-  })
-  .transform((data) => ({
-    ...data,
-    chapters: data.chapters.map<ValidatedChapterInput>((ch, idx) => ({
-      chapter_number: ch.chapter_number ?? idx + 1,
-      chapter_title: ch.chapter_title,
-      raw_content: ch.raw_content,
-    })),
-  }));
+  .transform((data, ctx) => {
+    const resolved = resolveChapterNumbers(data.chapters, 1);
+    if (!resolved.ok) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["chapters", resolved.index, "chapter_number"],
+        message: `Duplicate chapter_number: ${resolved.chapterNumber}`,
+      });
+      return z.NEVER;
+    }
+    return {
+      ...data,
+      chapters: resolved.chapters as ValidatedChapterInput[],
+    };
+  });
 
 export function formatNovel(row: NovelRow) {
   return {
@@ -178,6 +170,38 @@ novelRoutes.get("/:id", requireAnyRole, idParam("Novel not found"), async (c) =>
   }
 
   return c.json(formatNovel(row));
+});
+
+novelRoutes.delete("/:id", requireAdmin, idParam("Novel not found"), async (c) => {
+  const novelId = c.get("resourceId");
+
+  const [novelRes, audioRes] = await c.env.DB.batch([
+    c.env.DB.prepare("SELECT id FROM novels WHERE id = ? LIMIT 1").bind(novelId),
+    c.env.DB.prepare("SELECT r2_key FROM chapter_audio WHERE novel_id = ?").bind(novelId),
+  ]);
+
+  if (novelRes.results.length === 0) {
+    return c.json({ error: "Novel not found" }, 404);
+  }
+
+  const r2Keys = (audioRes.results as Array<{ r2_key: string }>).map((row) => row.r2_key);
+  if (r2Keys.length > 0) {
+    await deleteR2Objects(c.env.BUCKET, r2Keys);
+  }
+
+  await c.env.DB.prepare("DELETE FROM novels WHERE id = ?").bind(novelId).run();
+
+  logEvent("novel_deleted", {
+    novelId,
+    deletedAudioObjects: r2Keys.length,
+    actor: c.get("auth").name,
+  });
+
+  return c.json({
+    deleted: true,
+    id: novelId,
+    deleted_audio_objects: r2Keys.length,
+  });
 });
 
 novelRoutes.route("/:id/chapters", chapterRoutes);

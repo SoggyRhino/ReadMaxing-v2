@@ -434,4 +434,255 @@ describe("novels and chapters API", () => {
       has_prev: false,
     });
   });
+
+  it("uploads chapters incrementally via POST /novels/:id/chapters with role checks and conflict detection", async () => {
+    const createRes = await exports.default.fetch("http://example.com/novels", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.58",
+      },
+      body: JSON.stringify({
+        title: "Incremental Novel",
+        chapters: [{ chapter_title: "Ch 1", raw_content: "One" }],
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const { id: novelId } = (await createRes.json()) as { id: string };
+
+    // WORKER blocked
+    const forbiddenRes = await exports.default.fetch(
+      `http://example.com/novels/${novelId}/chapters`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.58",
+        },
+        body: JSON.stringify({ chapters: [{ raw_content: "Two" }] }),
+      },
+    );
+    expect(forbiddenRes.status).toBe(403);
+
+    // Missing novel -> 404
+    const missingRes = await exports.default.fetch(
+      "http://example.com/novels/missing-novel/chapters",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.58",
+        },
+        body: JSON.stringify({ chapters: [{ raw_content: "Two" }] }),
+      },
+    );
+    expect(missingRes.status).toBe(404);
+
+    // Auto-numbered batch continues from MAX(chapter_number) + 1
+    const autoRes = await exports.default.fetch(
+      `http://example.com/novels/${novelId}/chapters`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.58",
+        },
+        body: JSON.stringify({
+          chapters: [
+            { chapter_title: "Ch 2", raw_content: "Two" },
+            { chapter_title: "Ch 3", raw_content: "Three" },
+          ],
+        }),
+      },
+    );
+    expect(autoRes.status).toBe(201);
+    expect(await autoRes.json()).toEqual({
+      novel_id: novelId,
+      inserted_count: 2,
+      chapter_count: 3,
+    });
+
+    // Explicit chapter numbers work across batches
+    const explicitRes = await exports.default.fetch(
+      `http://example.com/novels/${novelId}/chapters`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.58",
+        },
+        body: JSON.stringify({
+          chapters: [{ chapter_number: 10, chapter_title: "Ch 10", raw_content: "Ten" }],
+        }),
+      },
+    );
+    expect(explicitRes.status).toBe(201);
+    expect(await explicitRes.json()).toEqual({
+      novel_id: novelId,
+      inserted_count: 1,
+      chapter_count: 4,
+    });
+
+    // Duplicate inside payload -> 400
+    const dupRes = await exports.default.fetch(
+      `http://example.com/novels/${novelId}/chapters`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.58",
+        },
+        body: JSON.stringify({
+          chapters: [
+            { chapter_number: 20, raw_content: "A" },
+            { chapter_number: 20, raw_content: "B" },
+          ],
+        }),
+      },
+    );
+    expect(dupRes.status).toBe(400);
+
+    // Conflict with existing chapter number -> 409
+    const conflictRes = await exports.default.fetch(
+      `http://example.com/novels/${novelId}/chapters`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.58",
+        },
+        body: JSON.stringify({
+          chapters: [
+            { chapter_number: 2, raw_content: "Dup" },
+            { chapter_number: 11, raw_content: "Fresh" },
+          ],
+        }),
+      },
+    );
+    expect(conflictRes.status).toBe(409);
+    const conflictBody = (await conflictRes.json()) as { conflicting_chapters: number[] };
+    expect(conflictBody.conflicting_chapters).toEqual([2]);
+
+    // Verify all expected chapters exist (and 11 was NOT inserted on conflict)
+    const listRes = await exports.default.fetch(
+      `http://example.com/novels/${novelId}/chapters?limit=20`,
+      {
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "CF-Connecting-IP": "198.51.100.58",
+        },
+      },
+    );
+    const listBody = (await listRes.json()) as {
+      chapters: Array<{ chapter_number: number }>;
+    };
+    expect(listBody.chapters.map((ch) => ch.chapter_number)).toEqual([1, 2, 3, 10]);
+  });
+
+  it("deletes a novel via DELETE /novels/:id after cleaning up R2 audio objects and cascading D1 rows", async () => {
+    const createRes = await exports.default.fetch("http://example.com/novels", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.59",
+      },
+      body: JSON.stringify({
+        title: "Doomed Novel",
+        chapters: [
+          { chapter_title: "One", raw_content: "Body 1" },
+          { chapter_title: "Two", raw_content: "Body 2" },
+        ],
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const { id: novelId } = (await createRes.json()) as { id: string };
+
+    // Seed engine, TTS stage, AI stage, pipeline, audio (D1 + R2), cursor, and AI cache
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO tts_engines (id, name, description, param_schema_json, created_at) VALUES ('eng-1', 'Eng', NULL, '{}', 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO tts_stages (id, name, engine_id, model_name, sample_rate_hz, bitrate_kbps, audio_format, config_json, created_at) VALUES ('tts-1', 'TTS', 'eng-1', 'm', 24000, 32, 'opus', '{}', 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO ai_stages (id, name, provider, model_name, system_prompt, user_prompt_template, temperature, created_at) VALUES ('ai-1', 'AI', 'gemini', 'g', NULL, '{{text}}', 0.2, 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO pipelines (id, name, description, created_at) VALUES ('pipe-1', 'Pipe', NULL, 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO novel_cursors (id, novel_id, pipeline_id, status, priority, seek_chapter, loop_to_start, auto_advance, window_size, created_at, updated_at) VALUES ('cur-1', ?, 'pipe-1', 'PENDING', 0, 1, 0, 1, NULL, 1000, 1000)",
+      ).bind(novelId),
+      env.DB.prepare(
+        "INSERT INTO ai_artifact_cache (ai_stage_id, input_hash, novel_id, output_content, created_at, last_accessed_at) VALUES ('ai-1', 'hash-1', ?, 'cached', 1000, 1000)",
+      ).bind(novelId),
+      env.DB.prepare(
+        "INSERT INTO chapter_audio (id, novel_id, chapter_number, pipeline_id, tts_stage_id, r2_key, sha256_hash, size_bytes, expires_at, created_at) VALUES ('aud-1', ?, 1, 'pipe-1', 'tts-1', ?, 'abc', 4, 9999999999, 1000)",
+      ).bind(novelId, `audio/${novelId}/pipe-1/1.opus`),
+    ]);
+
+    const r2Key = `audio/${novelId}/pipe-1/1.opus`;
+    await env.BUCKET.put(r2Key, new Uint8Array([1, 2, 3, 4]));
+
+    // WORKER blocked
+    const forbiddenRes = await exports.default.fetch(`http://example.com/novels/${novelId}`, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${workerToken}`,
+        "CF-Connecting-IP": "198.51.100.59",
+      },
+    });
+    expect(forbiddenRes.status).toBe(403);
+
+    // Missing novel -> 404
+    const missingRes = await exports.default.fetch("http://example.com/novels/missing-novel", {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "CF-Connecting-IP": "198.51.100.59",
+      },
+    });
+    expect(missingRes.status).toBe(404);
+
+    // Delete succeeds
+    const deleteRes = await exports.default.fetch(`http://example.com/novels/${novelId}`, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "CF-Connecting-IP": "198.51.100.59",
+      },
+    });
+    expect(deleteRes.status).toBe(200);
+    expect(await deleteRes.json()).toEqual({
+      deleted: true,
+      id: novelId,
+      deleted_audio_objects: 1,
+    });
+
+    // R2 object removed
+    expect(await env.BUCKET.get(r2Key)).toBeNull();
+
+    // Cascaded D1 rows removed
+    const [novelsRes, chaptersRes, audioRes, cursorsRes, cacheRes] = await env.DB.batch([
+      env.DB.prepare("SELECT id FROM novels WHERE id = ?").bind(novelId),
+      env.DB.prepare("SELECT id FROM chapters WHERE novel_id = ?").bind(novelId),
+      env.DB.prepare("SELECT id FROM chapter_audio WHERE novel_id = ?").bind(novelId),
+      env.DB.prepare("SELECT id FROM novel_cursors WHERE novel_id = ?").bind(novelId),
+      env.DB.prepare("SELECT input_hash FROM ai_artifact_cache WHERE novel_id = ?").bind(novelId),
+    ]);
+    expect(novelsRes.results).toHaveLength(0);
+    expect(chaptersRes.results).toHaveLength(0);
+    expect(audioRes.results).toHaveLength(0);
+    expect(cursorsRes.results).toHaveLength(0);
+    expect(cacheRes.results).toHaveLength(0);
+  });
 });
