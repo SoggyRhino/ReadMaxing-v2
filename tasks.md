@@ -12,7 +12,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 - [x] **T0.2 `fix(cli): normalize epub-cli parse output at boundary and fix raw-chapter selection`**
   - Move camelCase→snake_case normalization from `upload_novel()` into `parse_epub_with_cli()` in `apps/cli/api/novels.py` so `apps/cli/ui/formatters.py` displays real byte counts and titles.
   - Replace `None` cancel check in `apps/cli/ui/prompts.py` / `apps/cli/commands/novel/download_novel.py` with an explicit `_CANCELLED` sentinel so selecting `(None — raw chapters)` doesn't abort.
-- [ ] **T0.3 `docs: add README, .env.local.example, and missing queue vars in .dev.vars.example`**
+- [x] **T0.3 `docs: add README, .env.local.example, and missing queue vars in .dev.vars.example`**
   - Document architecture, local setup, and env vars; add `CF_QUEUE_ID` & `CF_QUEUE_API_TOKEN` to `apps/edge/.dev.vars.example`.
 
 ---

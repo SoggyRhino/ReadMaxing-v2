@@ -1,3 +1,10 @@
+# Auth bootstrap secret (generate with `just gen-bootstrap`, min 32 chars)
 BOOTSTRAP_SECRET=
+
+# Cloudflare account & AI Gateway (used by Gemini provider & Queue proxy)
 CF_ACCOUNT_ID=
 CF_AIG_TOKEN=
+
+# Cloudflare Queues HTTP pull/ack proxy (used by /work/pull, /work/complete, /work/fail)
+CF_QUEUE_ID=
+CF_QUEUE_API_TOKEN=
