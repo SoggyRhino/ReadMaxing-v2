@@ -9,7 +9,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 - [x] **T0.1 `chore(git): unstage 18.6MB epub, ignore *.epub, enforce LF, drop stale .gitkeeps`**
   - Unstage `lewis-carroll_alices-adventures-in-wonderland_john-tenniel.epub`; clean up `.gitignore` (add `*.epub`, remove dead Flutter/schemas rules, un-ignore `.terraform.lock.hcl`); add `.gitattributes` enforcing LF; delete stale `.gitkeep`s in `packages/epub` and `tools/epub-cli`.
   - Verify: `git status` clean of binary & CRLF warnings.
-- [ ] **T0.2 `fix(cli): normalize epub-cli parse output at boundary and fix raw-chapter selection`**
+- [x] **T0.2 `fix(cli): normalize epub-cli parse output at boundary and fix raw-chapter selection`**
   - Move camelCase→snake_case normalization from `upload_novel()` into `parse_epub_with_cli()` in `apps/cli/api/novels.py` so `apps/cli/ui/formatters.py` displays real byte counts and titles.
   - Replace `None` cancel check in `apps/cli/ui/prompts.py` / `apps/cli/commands/novel/download_novel.py` with an explicit `_CANCELLED` sentinel so selecting `(None — raw chapters)` doesn't abort.
 - [ ] **T0.3 `docs: add README, .env.local.example, and missing queue vars in .dev.vars.example`**

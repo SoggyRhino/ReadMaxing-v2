@@ -122,19 +122,23 @@ def run_download_novel(
     return 0
 
 
+_NO_PIPELINE = object()
+
+
 def _pick_optional_pipeline(client: EdgeClient) -> dict[str, Any] | None:
     data = list_pipelines(client, page=1, limit=100)
     pipelines = [p for p in (data.get("pipelines") or []) if isinstance(p, dict)]
     if not pipelines:
         return None
     choices = [
-        questionary.Choice(title="(None — raw chapters)", value=None),
+        questionary.Choice(title="(None — raw chapters)", value=_NO_PIPELINE),
         *[
             questionary.Choice(title=format_pipeline_label(p), value=p)
             for p in pipelines
         ],
     ]
-    return prompt_select("Apply a pipeline (regex + cached AI outputs)?", choices)
+    chosen = prompt_select("Apply a pipeline (regex + cached AI outputs)?", choices)
+    return None if chosen is _NO_PIPELINE else chosen
 
 
 def _build_parser() -> argparse.ArgumentParser:

@@ -69,6 +69,33 @@ def _extract_epub_cli_error(proc: subprocess.CompletedProcess[str]) -> str:
     return detail
 
 
+def _normalize_chapters(chapters: Any) -> list[dict[str, Any]]:
+    if not isinstance(chapters, list):
+        return []
+    normalized: list[dict[str, Any]] = []
+    for idx, ch in enumerate(chapters, start=1):
+        if not isinstance(ch, dict):
+            continue
+        ch_num = ch.get("chapter_number")
+        if ch_num is None:
+            ch_num = ch.get("chapterNumber", idx)
+        ch_title = ch.get("chapter_title")
+        if ch_title is None:
+            ch_title = ch.get("chapterTitle")
+        raw_content = ch.get("raw_content")
+        if raw_content is None:
+            raw_content = ch.get("rawContent", "")
+        title_str = str(ch_title).strip() if ch_title is not None else ""
+        normalized.append(
+            {
+                "chapter_number": int(ch_num),
+                "chapter_title": title_str or None,
+                "raw_content": str(raw_content),
+            },
+        )
+    return normalized
+
+
 def parse_epub_with_cli(
     epub_path: Path,
     *,
@@ -103,6 +130,8 @@ def parse_epub_with_cli(
 
     if not isinstance(parsed, dict):
         raise RuntimeError("epub-cli returned unexpected JSON payload")
+
+    parsed["chapters"] = _normalize_chapters(parsed.get("chapters"))
     return parsed
 
 
@@ -160,33 +189,13 @@ def upload_novel(
         raise ValidationError("Cannot upload novel: Parsed EPUB has an empty title")
 
     chapters = parsed.get("chapters") or []
-    if not chapters:
+    normalized_chapters = _normalize_chapters(chapters)
+    if not normalized_chapters:
         raise ValidationError("Cannot upload novel: Parsed EPUB contains no chapters")
 
     authors = [str(a).strip() for a in (parsed.get("authors") or []) if str(a).strip()]
     tags = [str(t).strip() for t in (parsed.get("tags") or []) if str(t).strip()]
     file_hash = str(parsed.get("hash") or "")
-
-    normalized_chapters: list[dict[str, Any]] = []
-    for idx, ch in enumerate(chapters, start=1):
-        if not isinstance(ch, dict):
-            continue
-        ch_num = ch.get("chapter_number")
-        if ch_num is None:
-            ch_num = ch.get("chapterNumber", idx)
-        ch_title = ch.get("chapter_title")
-        if ch_title is None:
-            ch_title = ch.get("chapterTitle")
-        raw_content = ch.get("raw_content")
-        if raw_content is None:
-            raw_content = ch.get("rawContent", "")
-        normalized_chapters.append(
-            {
-                "chapter_number": int(ch_num),
-                "chapter_title": str(ch_title).strip() if ch_title is not None and str(ch_title).strip() else None,
-                "raw_content": str(raw_content),
-            },
-        )
 
     payload: dict[str, Any] = {
         "title": title,

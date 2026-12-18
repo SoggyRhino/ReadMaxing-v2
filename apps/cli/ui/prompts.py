@@ -58,12 +58,19 @@ def prompt_path(message: str) -> str:
     return value
 
 
+_CANCELLED = object()
+
+
 def prompt_select(
     message: str,
     choices: Sequence[questionary.Choice],
 ) -> Any:
-    chosen = questionary.select(message, choices=list(choices)).ask()
-    if chosen is None:
+    try:
+        chosen = questionary.select(message, choices=list(choices)).unsafe_ask()
+    except KeyboardInterrupt:
+        print("Cancelled by user")
+        chosen = _CANCELLED
+    if chosen is _CANCELLED:
         raise UserCancelled()
     return chosen
 
