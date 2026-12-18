@@ -22,7 +22,12 @@ dependencies {
 application {
     mainClass.set("com.readmaxing.epub.cli.MainKt")
     applicationName = "epub-cli"
-    applicationDefaultJvmArgs = listOf("-Dfile.encoding=UTF-8")
+    applicationDefaultJvmArgs = listOf(
+        "-Dfile.encoding=UTF-8",
+        "-Dstdout.encoding=UTF-8",
+        "-Dstderr.encoding=UTF-8",
+        "-Dstdin.encoding=UTF-8",
+    )
 }
 
 kotlin {

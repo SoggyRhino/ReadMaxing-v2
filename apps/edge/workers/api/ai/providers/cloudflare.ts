@@ -13,6 +13,8 @@ interface CloudflareAiResponsePayload {
   };
 }
 
+const DEFAULT_MAX_TOKENS = 8192;
+
 export async function generateWithCloudflare(
   env: ApiEnv,
   params: AiGenerateParams,
@@ -31,7 +33,10 @@ export async function generateWithCloudflare(
   }
   messages.push({ role: "user", content: params.prompt });
 
-  const aiInput: Record<string, unknown> = { messages };
+  const aiInput: Record<string, unknown> = {
+    messages,
+    max_tokens: DEFAULT_MAX_TOKENS,
+  };
   if (params.temperature !== null) {
     aiInput.temperature = params.temperature;
   }

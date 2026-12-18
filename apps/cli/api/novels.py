@@ -167,6 +167,27 @@ def upload_novel(
     tags = [str(t).strip() for t in (parsed.get("tags") or []) if str(t).strip()]
     file_hash = str(parsed.get("hash") or "")
 
+    normalized_chapters: list[dict[str, Any]] = []
+    for idx, ch in enumerate(chapters, start=1):
+        if not isinstance(ch, dict):
+            continue
+        ch_num = ch.get("chapter_number")
+        if ch_num is None:
+            ch_num = ch.get("chapterNumber", idx)
+        ch_title = ch.get("chapter_title")
+        if ch_title is None:
+            ch_title = ch.get("chapterTitle")
+        raw_content = ch.get("raw_content")
+        if raw_content is None:
+            raw_content = ch.get("rawContent", "")
+        normalized_chapters.append(
+            {
+                "chapter_number": int(ch_num),
+                "chapter_title": str(ch_title).strip() if ch_title is not None and str(ch_title).strip() else None,
+                "raw_content": str(raw_content),
+            },
+        )
+
     payload: dict[str, Any] = {
         "title": title,
         "author": ", ".join(authors) if authors else None,
@@ -176,7 +197,7 @@ def upload_novel(
             "hash": file_hash,
             "simplify_html": simplify_html,
         },
-        "chapters": chapters,
+        "chapters": normalized_chapters,
     }
     return client.post("/novels", payload, timeout=120)
 

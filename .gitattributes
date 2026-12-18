@@ -1,0 +1,25 @@
+# Normalize all text files to LF across platforms (overrides core.autocrlf)
+* text=auto eol=lf
+
+# Shell scripts and Gradle wrapper must always be LF
+*.sh text eol=lf
+gradlew text eol=lf
+
+# Windows batch scripts require CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Explicit binary files
+*.jar binary
+*.epub binary
+*.zip binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ogg binary
+*.opus binary
+*.mp3 binary
+*.wav binary
+*.m4a binary
+*.aac binary
