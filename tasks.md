@@ -32,7 +32,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 - [x] **T1.4 `fix(edge): stream audio uploads to R2 and fix upload race & format validation`**
   - In `apps/edge/workers/api/novels/audio/routes.ts`: replace `c.req.arrayBuffer()` with streaming upload (`FixedLengthStream` + byte-cap `TransformStream` + `crypto.DigestStream("SHA-256")` / `R2PutOptions.sha256`), use atomic `INSERT ... ON CONFLICT DO UPDATE`, return `200` on malformed `Range` headers per RFC 9110, and restrict `audio_format` to an allowlist in `apps/edge/workers/api/stages/tts/routes.ts`.
   - Verify: `apps/edge/test/audio.test.ts`.
-- [ ] **T1.5 `fix(edge): use env.AI.gateway() binding in Gemini provider with try/catch & timeout`**
+- [x] **T1.5 `fix(edge): use env.AI.gateway() binding in Gemini provider with try/catch & timeout`**
   - Replace raw `fetch("https://gateway.ai.cloudflare.com/...")` in `apps/edge/workers/api/ai/providers/gemini.ts` with the AI Gateway binding + error handling.
   - Verify: `apps/edge/test/ai.test.ts`.
 - [ ] **T1.6 `fix(edge): throttle auth last_used_at writes, fix pagination has_prev, regenerate clean worker types`**

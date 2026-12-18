@@ -17,32 +17,25 @@ interface GeminiResponsePayload {
   };
 }
 
+const GEMINI_TIMEOUT_MS = 60_000;
+
 export async function generateWithGemini(
   env: ApiEnv,
   params: AiGenerateParams,
 ): Promise<AiGenerateOutcome> {
-  const accountId = env.CF_ACCOUNT_ID?.trim();
   const gatewayId = env.AI_GATEWAY_ID?.trim();
-  if (!accountId || !gatewayId) {
+  if (!env.AI || !gatewayId) {
     return {
       ok: false,
       status: 503,
-      error: "AI Gateway is not configured (missing CF_ACCOUNT_ID or AI_GATEWAY_ID)",
+      error: "AI Gateway is not configured (missing AI binding or AI_GATEWAY_ID)",
     };
   }
 
-  const url =
-    `https://gateway.ai.cloudflare.com/v1/${encodeURIComponent(accountId)}/` +
-    `${encodeURIComponent(gatewayId)}/google-ai-studio/v1beta/models/` +
-    `${encodeURIComponent(params.model)}:generateContent`;
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
   const aigToken = env.CF_AIG_TOKEN?.trim();
-  if (aigToken) {
-    headers["cf-aig-authorization"] = `Bearer ${aigToken}`;
-  }
+  const extraHeaders = aigToken
+    ? { "cf-aig-authorization": `Bearer ${aigToken}` }
+    : undefined;
 
   const upstreamBody: Record<string, unknown> = {
     contents: [
@@ -63,11 +56,29 @@ export async function generateWithGemini(
     };
   }
 
-  const upstreamRes = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(upstreamBody),
-  });
+  let upstreamRes: Response;
+  try {
+    upstreamRes = await env.AI.gateway(gatewayId).run(
+      {
+        provider: "google-ai-studio",
+        endpoint: `v1beta/models/${encodeURIComponent(params.model)}:generateContent`,
+        headers: {
+          "Content-Type": "application/json",
+        },
+        query: upstreamBody,
+      },
+      {
+        ...(extraHeaders ? { extraHeaders } : {}),
+        signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+      },
+    );
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: `Upstream Gemini request failed: ${err instanceof Error ? err.message : String(err)}`,
+    };
+  }
 
   let parsed: GeminiResponsePayload | null = null;
   try {

@@ -55,8 +55,8 @@ describe("AI generate proxy API", () => {
     vi.restoreAllMocks();
   });
 
-  it("proxies Gemini requests via Cloudflare AI Gateway and normalizes the response", async () => {
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+  it("proxies Gemini requests via Cloudflare AI Gateway binding and normalizes the response", async () => {
+    const mockGatewayRun = vi.fn().mockResolvedValueOnce(
       new Response(
         JSON.stringify({
           candidates: [
@@ -74,6 +74,7 @@ describe("AI generate proxy API", () => {
         { status: 200, headers: { "Content-Type": "application/json" } },
       ),
     );
+    const mockGateway = vi.fn().mockReturnValue({ run: mockGatewayRun });
 
     const req = new Request("https://example.com/ai/generate", {
       method: "POST",
@@ -93,7 +94,7 @@ describe("AI generate proxy API", () => {
 
     const res = await app.fetch(req, {
       ...env,
-      CF_ACCOUNT_ID: "acct-123",
+      AI: { gateway: mockGateway } as unknown as Ai,
       CF_AIG_TOKEN: "aig-secret-token",
     });
 
@@ -108,14 +109,18 @@ describe("AI generate proxy API", () => {
       },
     });
 
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
-    const [calledUrl, calledInit] = fetchSpy.mock.calls[0];
-    expect(String(calledUrl)).toBe(
-      "https://gateway.ai.cloudflare.com/v1/acct-123/readmaxing-ai/google-ai-studio/v1beta/models/gemini-2.5-flash:generateContent",
-    );
-    expect((calledInit?.headers as Record<string, string>)["cf-aig-authorization"]).toBe(
-      "Bearer aig-secret-token",
-    );
+    expect(mockGateway).toHaveBeenCalledWith("readmaxing-ai");
+    expect(mockGatewayRun).toHaveBeenCalledTimes(1);
+    const [reqData, reqOpts] = mockGatewayRun.mock.calls[0];
+    expect(reqData).toMatchObject({
+      provider: "google-ai-studio",
+      endpoint: "v1beta/models/gemini-2.5-flash:generateContent",
+      headers: { "Content-Type": "application/json" },
+    });
+    expect(reqOpts.extraHeaders).toEqual({
+      "cf-aig-authorization": "Bearer aig-secret-token",
+    });
+    expect(reqOpts.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("proxies Cloudflare Workers AI via env.AI and normalizes the response for ADMIN too", async () => {
@@ -201,9 +206,14 @@ describe("AI generate proxy API", () => {
     });
     expect(emptyPromptRes.status).toBe(400);
 
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(JSON.stringify({ error: { message: "Rate limit exceeded" } }), { status: 429 }),
-    );
+    const mockGatewayRun = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: { message: "Rate limit exceeded" } }), { status: 429 }),
+      )
+      .mockRejectedValueOnce(new Error("Gateway timed out"));
+    const mockAi = { gateway: vi.fn().mockReturnValue({ run: mockGatewayRun }) } as unknown as Ai;
+
     const rateLimitedRes = await app.fetch(
       new Request("https://example.com/ai/generate", {
         method: "POST",
@@ -214,9 +224,23 @@ describe("AI generate proxy API", () => {
         },
         body: JSON.stringify({ provider: "gemini", model: "gemini-2.5-flash", prompt: "hi" }),
       }),
-      { ...env, CF_ACCOUNT_ID: "acct-123" },
+      { ...env, AI: mockAi },
     );
     expect(rateLimitedRes.status).toBe(429);
+
+    const networkErrRes = await app.fetch(
+      new Request("https://example.com/ai/generate", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.84",
+        },
+        body: JSON.stringify({ provider: "gemini", model: "gemini-2.5-flash", prompt: "hi" }),
+      }),
+      { ...env, AI: mockAi },
+    );
+    expect(networkErrRes.status).toBe(502);
   });
 
   it("runs an AI stage via POST /ai/run with template rendering, D1 artifact caching, and bypass_cache", async () => {
@@ -228,7 +252,7 @@ describe("AI generate proxy API", () => {
        VALUES ('ai-stage-1', 'Polish', 'gemini', 'gemini-2.5-flash', 'Be concise.', 'Title: {{chapter_title}}\n\n{{text}}', 0.3, 1000)`,
     ).run();
 
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
+    const mockGatewayRun = vi.fn().mockImplementation(
       async () =>
         new Response(
           JSON.stringify({
@@ -238,6 +262,7 @@ describe("AI generate proxy API", () => {
           { status: 200, headers: { "Content-Type": "application/json" } },
         ),
     );
+    const mockAi = { gateway: vi.fn().mockReturnValue({ run: mockGatewayRun }) } as unknown as Ai;
 
     const runStage = (extra: Record<string, unknown> = {}) =>
       app.fetch(
@@ -256,7 +281,7 @@ describe("AI generate proxy API", () => {
             ...extra,
           }),
         }),
-        { ...env, CF_ACCOUNT_ID: "acct-123" },
+        { ...env, AI: mockAi },
       );
 
     // 1. Cache miss -> invokes provider and stores in ai_artifact_cache
@@ -274,10 +299,10 @@ describe("AI generate proxy API", () => {
     expect(missBody.text).toBe("Polished chapter costing $100.");
     expect(missBody.input_hash).toMatch(/^[0-9a-f]{64}$/);
     expect(missBody.usage).toEqual({ input_tokens: 50, output_tokens: 25 });
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(mockGatewayRun).toHaveBeenCalledTimes(1);
 
     // Verify rendered prompt preserved literal "$100"
-    const sentPayload = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body)) as {
+    const sentPayload = mockGatewayRun.mock.calls[0][0].query as {
       contents: Array<{ parts: Array<{ text: string }> }>;
       systemInstruction: { parts: Array<{ text: string }> };
       generationConfig: { temperature: number };
@@ -297,13 +322,13 @@ describe("AI generate proxy API", () => {
     expect(hitBody.cached).toBe(true);
     expect(hitBody.text).toBe("Polished chapter costing $100.");
     expect(hitBody.input_hash).toBe(missBody.input_hash);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(mockGatewayRun).toHaveBeenCalledTimes(1);
 
     // 3. bypass_cache -> forces fresh provider call and updates cache
     const bypassRes = await runStage({ bypass_cache: true });
     expect(bypassRes.status).toBe(200);
     expect(((await bypassRes.json()) as { cached: boolean }).cached).toBe(false);
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(mockGatewayRun).toHaveBeenCalledTimes(2);
   });
 
   it("rejects empty AI output without caching and supports admin DELETE /ai/cache", async () => {
