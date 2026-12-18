@@ -408,4 +408,241 @@ describe("work pull/complete/fail proxy API", () => {
     expect(afterReceipt?.audio_id).toBeNull();
     expect(afterReceipt?.failure_id).toBeNull();
   });
+
+  it("lists, filters, and paginates failures via GET /work/failures even without queue proxy config", async () => {
+    await seedNovelAndPipeline();
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO novels (id, title, author, metadata_json, created_at) VALUES ('novel-2', 'Second Novel', NULL, NULL, 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO chapters (id, novel_id, chapter_number, chapter_title, raw_content, created_at) VALUES ('ch-2-1', 'novel-2', 1, 'Intro', 'Text', 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO pipelines (id, name, description, created_at) VALUES ('pipe-2', 'TTS Pipe', NULL, 1000)",
+      ),
+      env.DB.prepare(
+        `INSERT INTO chapter_failures (id, novel_id, pipeline_id, chapter_number, failed_stage_type, failed_step_order, error_message, attempt_count, created_at)
+         VALUES ('fail-1', 'novel-1', 'pipe-1', 1, 'REGEX', 1, 'Bad regex', 3, 1001)`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO chapter_failures (id, novel_id, pipeline_id, chapter_number, failed_stage_type, failed_step_order, error_message, attempt_count, created_at)
+         VALUES ('fail-2', 'novel-1', 'pipe-2', 2, 'TTS', 2, 'OOM', 3, 1002)`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO chapter_failures (id, novel_id, pipeline_id, chapter_number, failed_stage_type, failed_step_order, error_message, attempt_count, created_at)
+         VALUES ('fail-3', 'novel-2', 'pipe-1', 1, 'AI', 1, 'Rate limit', 3, 1003)`,
+      ),
+    ]);
+
+    // Unfiltered, paginated (no CF_QUEUE_* env overrides passed)
+    const page1Res = await app.fetch(
+      new Request("https://example.com/work/failures?page=1&limit=2", {
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "CF-Connecting-IP": "198.51.100.117",
+        },
+      }),
+      env,
+    );
+    expect(page1Res.status).toBe(200);
+    const page1 = (await page1Res.json()) as {
+      failures: Array<{
+        id: string;
+        novel_title: string;
+        pipeline_name: string;
+        chapter_title: string | null;
+      }>;
+      pagination: { total: number; total_pages: number; has_next: boolean; has_prev: boolean };
+    };
+    expect(page1.failures.map((f) => f.id)).toEqual(["fail-3", "fail-2"]);
+    expect(page1.failures[0]).toMatchObject({
+      novel_title: "Second Novel",
+      pipeline_name: "Regex Pipe",
+      chapter_title: "Intro",
+    });
+    expect(page1.pagination).toEqual({
+      page: 1,
+      limit: 2,
+      total: 3,
+      total_pages: 2,
+      has_next: true,
+      has_prev: false,
+    });
+
+    // Filtered by novel_id and pipeline_id
+    const filteredRes = await app.fetch(
+      new Request("https://example.com/work/failures?novel_id=novel-1&pipeline_id=pipe-1", {
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "CF-Connecting-IP": "198.51.100.117",
+        },
+      }),
+      env,
+    );
+    expect(filteredRes.status).toBe(200);
+    const filtered = (await filteredRes.json()) as { failures: Array<{ id: string }> };
+    expect(filtered.failures.map((f) => f.id)).toEqual(["fail-1"]);
+  });
+
+  it("clears failures via DELETE /work/failures and DELETE /work/failures/:id, cascading receipts and supporting trigger", async () => {
+    await seedNovelAndPipeline();
+    const nowSec = Math.floor(Date.now() / 1000);
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO chapter_failures (id, novel_id, pipeline_id, chapter_number, failed_stage_type, failed_step_order, error_message, attempt_count, created_at)
+         VALUES ('fail-1', 'novel-1', 'pipe-1', 1, 'REGEX', 1, 'Err 1', 3, 1001)`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO chapter_failures (id, novel_id, pipeline_id, chapter_number, failed_stage_type, failed_step_order, error_message, attempt_count, created_at)
+         VALUES ('fail-2', 'novel-1', 'pipe-1', 2, 'REGEX', 1, 'Err 2', 3, 1002)`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO chapter_receipts (novel_id, pipeline_id, chapter_number, audio_id, failure_id, completed_at)
+         VALUES ('novel-1', 'pipe-1', 1, NULL, 'fail-1', 1001)`,
+      ),
+      env.DB.prepare(
+        `INSERT INTO chapter_receipts (novel_id, pipeline_id, chapter_number, audio_id, failure_id, completed_at)
+         VALUES ('novel-1', 'pipe-1', 2, NULL, 'fail-2', 1002)`,
+      ),
+      // Active dispatch for chapter 3 has NO failure -> must NOT be deleted
+      env.DB.prepare(
+        "INSERT INTO chapter_dispatches (novel_id, pipeline_id, chapter_number, dispatched_at) VALUES ('novel-1', 'pipe-1', 3, ?)",
+      ).bind(nowSec),
+      // Stale dispatch for failed chapter 1 -> SHOULD be deleted
+      env.DB.prepare(
+        "INSERT INTO chapter_dispatches (novel_id, pipeline_id, chapter_number, dispatched_at) VALUES ('novel-1', 'pipe-1', 1, ?)",
+      ).bind(nowSec),
+      env.DB.prepare(
+        `INSERT INTO novel_cursors (id, novel_id, pipeline_id, status, priority, seek_chapter, loop_to_start, auto_advance, window_size, created_at, updated_at)
+         VALUES ('cur-1', 'novel-1', 'pipe-1', 'ACTIVE', 0, 1, 0, 1, 2, ?, ?)`,
+      ).bind(nowSec, nowSec),
+    ]);
+
+    // WORKER blocked
+    expect(
+      (
+        await app.fetch(
+          new Request("https://example.com/work/failures?novel_id=novel-1", {
+            method: "DELETE",
+            headers: {
+              Authorization: `Bearer ${workerToken}`,
+              "CF-Connecting-IP": "198.51.100.118",
+            },
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(403);
+
+    expect(
+      (
+        await app.fetch(
+          new Request("https://example.com/work/failures/fail-1", {
+            method: "DELETE",
+            headers: {
+              Authorization: `Bearer ${workerToken}`,
+              "CF-Connecting-IP": "198.51.100.118",
+            },
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(403);
+
+    // Filter required on bulk DELETE
+    expect(
+      (
+        await app.fetch(
+          new Request("https://example.com/work/failures", {
+            method: "DELETE",
+            headers: {
+              Authorization: `Bearer ${adminToken}`,
+              "CF-Connecting-IP": "198.51.100.118",
+            },
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(400);
+
+    // Missing ID -> 404
+    expect(
+      (
+        await app.fetch(
+          new Request("https://example.com/work/failures/no-such-id", {
+            method: "DELETE",
+            headers: {
+              Authorization: `Bearer ${adminToken}`,
+              "CF-Connecting-IP": "198.51.100.118",
+            },
+          }),
+          env,
+        )
+      ).status,
+    ).toBe(404);
+
+    // Delete single failure with trigger=true -> cascades receipt, clears ch 1 dispatch, re-dispatches ch 1
+    const singleDelRes = await app.fetch(
+      new Request("https://example.com/work/failures/fail-1?trigger=true", {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "CF-Connecting-IP": "198.51.100.118",
+        },
+      }),
+      env,
+    );
+    expect(singleDelRes.status).toBe(200);
+    const singleDelBody = (await singleDelRes.json()) as {
+      deleted: boolean;
+      id: string;
+      chapter_number: number;
+      feed: { dispatched: Array<{ chapter_number: number }> };
+    };
+    expect(singleDelBody.deleted).toBe(true);
+    expect(singleDelBody.id).toBe("fail-1");
+    expect(singleDelBody.chapter_number).toBe(1);
+    expect(singleDelBody.feed.dispatched.map((m) => m.chapter_number)).toEqual([1]);
+
+    // Verify receipt for ch 1 cascaded, ch 2 still present, ch 3 dispatch untouched
+    const receiptsAfterSingle = await env.DB.prepare(
+      "SELECT chapter_number FROM chapter_receipts ORDER BY chapter_number ASC",
+    ).all<{ chapter_number: number }>();
+    expect(receiptsAfterSingle.results.map((r) => r.chapter_number)).toEqual([2]);
+
+    const ch3Dispatch = await env.DB.prepare(
+      "SELECT chapter_number FROM chapter_dispatches WHERE chapter_number = 3",
+    ).first<{ chapter_number: number }>();
+    expect(ch3Dispatch?.chapter_number).toBe(3);
+
+    // Bulk DELETE remaining failure by novel_id + pipeline_id
+    const bulkDelRes = await app.fetch(
+      new Request("https://example.com/work/failures?novel_id=novel-1&pipeline_id=pipe-1", {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "CF-Connecting-IP": "198.51.100.118",
+        },
+      }),
+      env,
+    );
+    expect(bulkDelRes.status).toBe(200);
+    expect(await bulkDelRes.json()).toEqual({
+      deleted: 1,
+      novel_id: "novel-1",
+      pipeline_id: "pipe-1",
+      chapter_number: null,
+      feed: null,
+    });
+
+    const [failuresLeft, receiptsLeft, ch3AfterBulk] = await env.DB.batch([
+      env.DB.prepare("SELECT id FROM chapter_failures"),
+      env.DB.prepare("SELECT chapter_number FROM chapter_receipts"),
+      env.DB.prepare("SELECT chapter_number FROM chapter_dispatches WHERE chapter_number = 3"),
+    ]);
+    expect(failuresLeft.results).toHaveLength(0);
+    expect(receiptsLeft.results).toHaveLength(0);
+    expect(ch3AfterBulk.results).toHaveLength(1);
+  });
 });

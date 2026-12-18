@@ -1,13 +1,19 @@
 import { Hono } from "hono";
+import { defineMiddleware } from "hono/handler";
 import { z } from "zod";
-import { requireAnyRole, type AppEnv } from "../auth/middleware";
+import { requireAdmin, requireAnyRole, type AppEnv } from "../auth/middleware";
 import { assertEntitiesExist, type EntityCheck } from "../db";
+import { paginateQuery, paginationQueryFields, toPaginationParams } from "../pagination";
 import { logError, logEvent, unixNow } from "../utils";
 import {
+  booleanQuerySchema,
+  idParam,
   nonEmptyTrimmedString,
   nullishDefault,
   optionalNullableTrimmedString,
+  positiveIntStringSchema,
   validateJson,
+  validateQuery,
 } from "../validation";
 import { runWindowFeeder, type FeedResult } from "../../../shared/window-feeder";
 
@@ -89,6 +95,73 @@ const failWorkSchema = workLeaseBaseSchema.extend({
     z.int().min(0).max(MAX_RETRY_DELAY_SECONDS),
     DEFAULT_RETRY_DELAY_SECONDS,
   ),
+});
+
+interface FailureRow {
+  id: string;
+  novel_id: string;
+  novel_title: string;
+  pipeline_id: string;
+  pipeline_name: string;
+  chapter_number: number;
+  chapter_title: string | null;
+  failed_stage_type: string | null;
+  failed_step_order: number | null;
+  error_message: string;
+  attempt_count: number;
+  created_at: number;
+}
+
+const listFailuresQuerySchema = z
+  .object({
+    ...paginationQueryFields,
+    novel_id: nonEmptyTrimmedString().optional(),
+    pipeline_id: nonEmptyTrimmedString().optional(),
+  })
+  .transform(({ page, limit, novel_id, pipeline_id }) => ({
+    pagination: toPaginationParams({ page, limit }),
+    novelId: novel_id ?? null,
+    pipelineId: pipeline_id ?? null,
+  }));
+
+const deleteFailuresQuerySchema = z
+  .object({
+    novel_id: nonEmptyTrimmedString().optional(),
+    pipeline_id: nonEmptyTrimmedString().optional(),
+    chapter_number: positiveIntStringSchema.optional(),
+    trigger: booleanQuerySchema,
+  })
+  .refine(
+    (q) => q.novel_id !== undefined || q.pipeline_id !== undefined,
+    "At least one of 'novel_id' or 'pipeline_id' is required",
+  );
+
+const triggerQuerySchema = z.object({
+  trigger: booleanQuerySchema,
+});
+
+function formatFailure(row: FailureRow) {
+  return {
+    id: row.id,
+    novel_id: row.novel_id,
+    novel_title: row.novel_title,
+    pipeline_id: row.pipeline_id,
+    pipeline_name: row.pipeline_name,
+    chapter_number: Number(row.chapter_number),
+    chapter_title: row.chapter_title,
+    failed_stage_type: row.failed_stage_type,
+    failed_step_order: row.failed_step_order === null ? null : Number(row.failed_step_order),
+    error_message: row.error_message,
+    attempt_count: Number(row.attempt_count),
+    created_at: Number(row.created_at),
+  };
+}
+
+const requireQueueProxyConfig = defineMiddleware<AppEnv>(async (c, next) => {
+  if (!getQueueConfig(c.env)) {
+    return c.json({ error: QUEUE_NOT_CONFIGURED_ERROR }, 503);
+  }
+  await next();
 });
 
 async function callCloudflareQueueApi<T>(
@@ -231,12 +304,10 @@ async function finalizeReceiptAndAck(
 
 export const workRoutes = new Hono<AppEnv>();
 
-workRoutes.use("*", requireAnyRole, async (c, next) => {
-  if (!getQueueConfig(c.env)) {
-    return c.json({ error: QUEUE_NOT_CONFIGURED_ERROR }, 503);
-  }
-  await next();
-});
+workRoutes.use("*", requireAnyRole);
+workRoutes.use("/pull", requireQueueProxyConfig);
+workRoutes.use("/complete", requireQueueProxyConfig);
+workRoutes.use("/fail", requireQueueProxyConfig);
 
 workRoutes.post("/pull", validateJson(pullWorkSchema, { allowEmpty: true }), async (c) => {
   const { batch_size, visibility_timeout_ms } = c.req.valid("json");
@@ -462,3 +533,181 @@ workRoutes.post("/fail", validateJson(failWorkSchema), async (c) => {
     feed: finalized.feed,
   });
 });
+
+workRoutes.get("/failures", validateQuery(listFailuresQuerySchema), async (c) => {
+  const { pagination, novelId, pipelineId } = c.req.valid("query");
+
+  const conditions: string[] = [];
+  const params: string[] = [];
+  if (novelId !== null) {
+    conditions.push("f.novel_id = ?");
+    params.push(novelId);
+  }
+  if (pipelineId !== null) {
+    conditions.push("f.pipeline_id = ?");
+    params.push(pipelineId);
+  }
+  const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+  const { items: failures, pagination: meta } = await paginateQuery<
+    FailureRow,
+    ReturnType<typeof formatFailure>
+  >(c.env.DB, {
+    countStmt: c.env.DB.prepare(
+      `SELECT COUNT(*) AS total FROM chapter_failures f ${whereClause}`,
+    ).bind(...params),
+    itemsStmt: c.env.DB.prepare(
+      `SELECT
+         f.id,
+         f.novel_id,
+         n.title AS novel_title,
+         f.pipeline_id,
+         p.name AS pipeline_name,
+         f.chapter_number,
+         ch.chapter_title,
+         f.failed_stage_type,
+         f.failed_step_order,
+         f.error_message,
+         f.attempt_count,
+         f.created_at
+       FROM chapter_failures f
+       JOIN novels n ON n.id = f.novel_id
+       JOIN pipelines p ON p.id = f.pipeline_id
+       LEFT JOIN chapters ch
+         ON ch.novel_id = f.novel_id AND ch.chapter_number = f.chapter_number
+       ${whereClause}
+       ORDER BY f.created_at DESC, f.id ASC
+       LIMIT ? OFFSET ?`,
+    ).bind(...params, pagination.limit, pagination.offset),
+    pagination,
+    map: formatFailure,
+  });
+
+  return c.json({
+    failures,
+    pagination: meta,
+  });
+});
+
+workRoutes.delete(
+  "/failures",
+  requireAdmin,
+  validateQuery(deleteFailuresQuerySchema),
+  async (c) => {
+    const {
+      novel_id: novelId,
+      pipeline_id: pipelineId,
+      chapter_number: chapterNumber,
+      trigger,
+    } = c.req.valid("query");
+
+    const conditions: string[] = [];
+    const params: Array<string | number> = [];
+    if (novelId !== undefined) {
+      conditions.push("novel_id = ?");
+      params.push(novelId);
+    }
+    if (pipelineId !== undefined) {
+      conditions.push("pipeline_id = ?");
+      params.push(pipelineId);
+    }
+    if (chapterNumber !== undefined) {
+      conditions.push("chapter_number = ?");
+      params.push(chapterNumber);
+    }
+    const whereClause = conditions.join(" AND ");
+    const existsConditions = conditions.map((cond) => `cf.${cond}`).join(" AND ");
+
+    const [, deleteFailuresRes] = await c.env.DB.batch([
+      c.env.DB.prepare(
+        `DELETE FROM chapter_dispatches
+         WHERE EXISTS (
+           SELECT 1 FROM chapter_failures cf
+           WHERE cf.novel_id = chapter_dispatches.novel_id
+             AND cf.pipeline_id = chapter_dispatches.pipeline_id
+             AND cf.chapter_number = chapter_dispatches.chapter_number
+             AND ${existsConditions}
+         )`,
+      ).bind(...params),
+      c.env.DB.prepare(`DELETE FROM chapter_failures WHERE ${whereClause} RETURNING id`).bind(
+        ...params,
+      ),
+    ]);
+
+    const deletedCount = deleteFailuresRes.results.length;
+    const feed = trigger
+      ? await triggerFeederBestEffort(c.env.DB, c.env.WORK_QUEUE, unixNow())
+      : null;
+
+    logEvent("work_failures_cleared", {
+      novelId: novelId ?? null,
+      pipelineId: pipelineId ?? null,
+      chapterNumber: chapterNumber ?? null,
+      deletedCount,
+      dispatchedCount: feed?.dispatched.length ?? 0,
+      actor: c.get("auth").name,
+    });
+
+    return c.json({
+      deleted: deletedCount,
+      novel_id: novelId ?? null,
+      pipeline_id: pipelineId ?? null,
+      chapter_number: chapterNumber ?? null,
+      feed,
+    });
+  },
+);
+
+workRoutes.delete(
+  "/failures/:id",
+  requireAdmin,
+  idParam("Failure not found"),
+  validateQuery(triggerQuerySchema),
+  async (c) => {
+    const failureId = c.get("resourceId");
+    const { trigger } = c.req.valid("query");
+
+    const existing = await c.env.DB.prepare(
+      `SELECT id, novel_id, pipeline_id, chapter_number
+       FROM chapter_failures
+       WHERE id = ?
+       LIMIT 1`,
+    )
+      .bind(failureId)
+      .first<{ id: string; novel_id: string; pipeline_id: string; chapter_number: number }>();
+
+    if (!existing) {
+      return c.json({ error: "Failure not found" }, 404);
+    }
+
+    await c.env.DB.batch([
+      c.env.DB.prepare(
+        `DELETE FROM chapter_dispatches
+         WHERE novel_id = ? AND pipeline_id = ? AND chapter_number = ?`,
+      ).bind(existing.novel_id, existing.pipeline_id, existing.chapter_number),
+      c.env.DB.prepare("DELETE FROM chapter_failures WHERE id = ?").bind(failureId),
+    ]);
+
+    const feed = trigger
+      ? await triggerFeederBestEffort(c.env.DB, c.env.WORK_QUEUE, unixNow())
+      : null;
+
+    logEvent("work_failure_cleared", {
+      failureId,
+      novelId: existing.novel_id,
+      pipelineId: existing.pipeline_id,
+      chapterNumber: Number(existing.chapter_number),
+      dispatchedCount: feed?.dispatched.length ?? 0,
+      actor: c.get("auth").name,
+    });
+
+    return c.json({
+      deleted: true,
+      id: failureId,
+      novel_id: existing.novel_id,
+      pipeline_id: existing.pipeline_id,
+      chapter_number: Number(existing.chapter_number),
+      feed,
+    });
+  },
+);

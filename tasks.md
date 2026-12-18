@@ -50,7 +50,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - Verify: `check` + all existing Edge tests stay green with ~600+ fewer LOC.
 - [x] **T2.2 `feat(edge): add incremental chapter upload (POST /novels/:id/chapters) and DELETE /novels/:id`**
   - Enable uploading chapters in batches (avoiding 128 MB OOM on long novels) and deleting novels with prior R2 audio object cleanup.
-- [ ] **T2.3 `feat(edge): add failure inspection and retry endpoints (GET/DELETE /work/failures)`**
+- [x] **T2.3 `feat(edge): add failure inspection and retry endpoints (GET/DELETE /work/failures)`**
   - List `chapter_failures` (filterable by novel/pipeline) and clear/retry failed receipts so cursors can re-dispatch them.
 - [ ] **T2.4 `feat(edge): purge expired chapter_audio (R2 + D1) and expired pairing_codes in cron-feeder`**
   - Enforce `chapter_audio.expires_at` on `GET` and run periodic cleanup in `apps/edge/workers/cron-feeder.ts`.
