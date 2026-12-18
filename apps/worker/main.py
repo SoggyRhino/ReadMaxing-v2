@@ -10,8 +10,18 @@ from client import WorkerClient, WorkerConfigError
 from simple_runner import SimpleRunner
 from stages import ModelManager
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-ENV_LOCAL_PATH = REPO_ROOT / ".env.local"
+def _find_env_local() -> Path | None:
+    seen: set[Path] = set()
+    for base in (Path.cwd(), Path(__file__).resolve().parent):
+        resolved_base = base.resolve()
+        for candidate in (resolved_base, *resolved_base.parents):
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            env_path = candidate / ".env.local"
+            if env_path.is_file():
+                return env_path
+    return None
 
 
 def _read_dotenv_value(path: Path, key: str) -> str:
@@ -33,7 +43,8 @@ def _resolve_setting(cli_value: str | None, env_key: str) -> str:
     env_val = os.environ.get(env_key, "").strip()
     if env_val:
         return env_val
-    return _read_dotenv_value(ENV_LOCAL_PATH, env_key)
+    env_path = _find_env_local()
+    return _read_dotenv_value(env_path, env_key) if env_path is not None else ""
 
 
 def _build_parser() -> argparse.ArgumentParser:

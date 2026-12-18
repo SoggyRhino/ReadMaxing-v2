@@ -124,5 +124,4 @@ worker-bench *args:
 
 # Initialize Python worker virtual environment in apps/worker/.venv
 worker-install:
-    uv venv apps/worker/.venv --allow-existing
-    uv pip install -r apps/worker/requirements.txt --python apps/worker/.venv
+    uv --directory apps/worker sync

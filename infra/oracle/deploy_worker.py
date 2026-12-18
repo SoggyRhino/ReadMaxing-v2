@@ -240,7 +240,6 @@ UV_BIN="$(command -v uv)"
 echo "[3/5] Setting up Python 3.12 venv and installing dependencies..."
 mkdir -p {quoted_dir}/models
 "$UV_BIN" venv --python 3.12 {quoted_dir}/.venv --allow-existing
-"$UV_BIN" pip install --python {quoted_dir}/.venv -r {quoted_dir}/requirements.txt
 {install_pkgs_line}
 
 echo "[4/5] Verifying worker unit tests..."

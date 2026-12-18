@@ -61,7 +61,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 
 ## Track 3 — Python Worker Reliability & De-Bloat (`apps/worker`)
 
-- [ ] **T3.1 `chore(worker): add pyproject.toml with engine extras and remove fragile REPO_ROOT parent depth`**
+- [x] **T3.1 `chore(worker): add pyproject.toml with engine extras and remove fragile REPO_ROOT parent depth`**
   - Replace comment-only `apps/worker/requirements.txt` with `apps/worker/pyproject.toml` (`[kokoro]`, `[phonon]`, `[zonos3]`, `[dev]`); remove `parents[2]`/`parents[4]` assumptions in `apps/worker/main.py` and `apps/worker/stages/models/model.py`.
 - [ ] **T3.2 `fix(worker): add failure backoff, non-retryable 4xx handling, and HTTP/signal hardening`**
   - Return `RunOutcome (IDLE | COMPLETED | FAILED)` from `run_once()` so failures back off; treat `400/404/413` as permanent and `401/403` as fatal; catch `TimeoutError`/`HTTPException`/`JSONDecodeError` in `apps/worker/client.py`; validate `--visibility-timeout`; fix reentrant logging in signal handler + force-exit on second `SIGINT` in `apps/worker/main.py`.

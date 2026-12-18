@@ -19,8 +19,6 @@ AUDIO_CONTENT_TYPES: dict[str, str] = {
     "aac": "audio/aac",
 }
 
-REPO_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_MODELS_DIR = REPO_ROOT / "models"
 DEFAULT_MAX_CHUNK_CHARS = 450
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
@@ -30,13 +28,34 @@ def content_type_for_format(audio_format: str) -> str:
     return AUDIO_CONTENT_TYPES.get(audio_format.strip().lower(), "application/octet-stream")
 
 
+def _discover_models_dir() -> Path:
+    seen: set[Path] = set()
+    repo_marker_root: Path | None = None
+    for base in (Path.cwd(), Path(__file__).resolve().parent):
+        resolved_base = base.resolve()
+        for candidate in (resolved_base, *resolved_base.parents):
+            if candidate in seen:
+                continue
+            seen.add(candidate)
+            models_dir = candidate / "models"
+            if models_dir.is_dir():
+                return models_dir
+            if repo_marker_root is None and (
+                (candidate / ".git").exists() or (candidate / ".justfile").is_file()
+            ):
+                repo_marker_root = candidate
+    if repo_marker_root is not None:
+        return repo_marker_root / "models"
+    return Path.cwd().resolve() / "models"
+
+
 def resolve_models_dir(explicit: Path | None = None) -> Path:
     if explicit is not None:
         return explicit.expanduser().resolve()
     env_dir = os.environ.get("READMAXING_MODELS_DIR", "").strip()
     if env_dir:
         return Path(env_dir).expanduser().resolve()
-    return DEFAULT_MODELS_DIR
+    return _discover_models_dir()
 
 
 def chunk_text(text: str, *, max_chars: int = DEFAULT_MAX_CHUNK_CHARS) -> list[str]:
