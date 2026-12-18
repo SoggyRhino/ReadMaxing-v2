@@ -52,7 +52,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - Enable uploading chapters in batches (avoiding 128 MB OOM on long novels) and deleting novels with prior R2 audio object cleanup.
 - [x] **T2.3 `feat(edge): add failure inspection and retry endpoints (GET/DELETE /work/failures)`**
   - List `chapter_failures` (filterable by novel/pipeline) and clear/retry failed receipts so cursors can re-dispatch them.
-- [ ] **T2.4 `feat(edge): purge expired chapter_audio (R2 + D1) and expired pairing_codes in cron-feeder`**
+- [x] **T2.4 `feat(edge): purge expired chapter_audio (R2 + D1) and expired pairing_codes in cron-feeder`**
   - Enforce `chapter_audio.expires_at` on `GET` and run periodic cleanup in `apps/edge/workers/cron-feeder.ts`.
 - [ ] **T2.5 `feat(edge): add DELETE/PATCH for pipelines, stages, and TTS engines + paginate /auth/tokens`**
   - Clean up orphaned R2 audio on pipeline deletion; prevent deleting stages referenced by active pipelines with clear `409` errors.

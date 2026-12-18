@@ -25,6 +25,12 @@
       "database_id": "cdf09c41-a885-45b9-be4f-18e5fe121973"
     }
   ],
+  "r2_buckets": [
+    {
+      "binding": "BUCKET",
+      "bucket_name": "readmaxing-data"
+    }
+  ],
   "queues": {
     "producers": [
       {

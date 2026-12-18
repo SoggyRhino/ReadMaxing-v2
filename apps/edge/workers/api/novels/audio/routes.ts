@@ -198,11 +198,12 @@ novelAudioRoutes.get("/", requireAnyRole, validateQuery(listAudioQuerySchema), a
   const novelId = c.get("resourceId");
 
   const { page, limit, offset, pipelineId } = c.req.valid("query");
+  const nowSec = unixNow();
 
   const whereClause = pipelineId
-    ? "ca.novel_id = ? AND ca.pipeline_id = ?"
-    : "ca.novel_id = ?";
-  const filterParams = pipelineId ? [novelId, pipelineId] : [novelId];
+    ? "ca.novel_id = ? AND ca.pipeline_id = ? AND ca.expires_at > ?"
+    : "ca.novel_id = ? AND ca.expires_at > ?";
+  const filterParams = pipelineId ? [novelId, pipelineId, nowSec] : [novelId, nowSec];
 
   const [novelRes, countRes, audioRes] = await c.env.DB.batch([
     c.env.DB.prepare("SELECT id FROM novels WHERE id = ? LIMIT 1").bind(novelId),
@@ -590,10 +591,10 @@ chapterAudioRoutes.get(
          ts.audio_format, ts.sample_rate_hz, ts.bitrate_kbps
        FROM chapter_audio ca
        JOIN tts_stages ts ON ts.id = ca.tts_stage_id
-       WHERE ca.novel_id = ? AND ca.pipeline_id = ? AND ca.chapter_number = ?
+       WHERE ca.novel_id = ? AND ca.pipeline_id = ? AND ca.chapter_number = ? AND ca.expires_at > ?
        LIMIT 1`,
     )
-      .bind(novelId, pipelineId, chapterNumber)
+      .bind(novelId, pipelineId, chapterNumber, unixNow())
       .first<ChapterAudioRow>();
 
     if (!row) {

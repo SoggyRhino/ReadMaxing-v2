@@ -401,4 +401,78 @@ describe("chapter audio R2 upload, streaming, listing, deletion, and receipt lin
     );
     expect(badHashRes.status).toBe(400);
   });
+
+  it("hides expired chapter_audio from GET list and returns 404 on GET stream", async () => {
+    await seedAudioFixtures();
+
+    const activeBytes = new TextEncoder().encode("active-audio-bytes");
+    const expiredBytes = new TextEncoder().encode("expired-audio-bytes");
+
+    const upload = (chapter: number, bytes: Uint8Array) =>
+      exports.default.fetch(
+        `https://example.com/novels/novel-audio/chapters/${chapter}/audio?pipeline_id=pipe-tts`,
+        {
+          method: "PUT",
+          headers: {
+            Authorization: `Bearer ${workerToken}`,
+            "Content-Type": "audio/ogg; codecs=opus",
+            "Content-Length": String(bytes.byteLength),
+            "CF-Connecting-IP": "198.51.100.125",
+          },
+          body: bytes,
+        },
+      );
+
+    expect((await upload(1, expiredBytes)).status).toBe(201);
+    expect((await upload(2, activeBytes)).status).toBe(201);
+
+    // Expire chapter 1 audio in D1
+    await env.DB.prepare(
+      "UPDATE chapter_audio SET expires_at = ? WHERE novel_id = 'novel-audio' AND chapter_number = 1",
+    )
+      .bind(Math.floor(Date.now() / 1000) - 10)
+      .run();
+
+    // GET stream for expired chapter 1 returns 404
+    const expiredGet = await exports.default.fetch(
+      "https://example.com/novels/novel-audio/chapters/1/audio?pipeline_id=pipe-tts",
+      {
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "CF-Connecting-IP": "198.51.100.125",
+        },
+      },
+    );
+    expect(expiredGet.status).toBe(404);
+
+    // GET stream for non-expired chapter 2 still succeeds
+    const activeGet = await exports.default.fetch(
+      "https://example.com/novels/novel-audio/chapters/2/audio?pipeline_id=pipe-tts",
+      {
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "CF-Connecting-IP": "198.51.100.125",
+        },
+      },
+    );
+    expect(activeGet.status).toBe(200);
+
+    // GET list excludes expired chapter 1
+    const listRes = await exports.default.fetch(
+      "https://example.com/novels/novel-audio/audio",
+      {
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "CF-Connecting-IP": "198.51.100.125",
+        },
+      },
+    );
+    expect(listRes.status).toBe(200);
+    const listBody = (await listRes.json()) as {
+      audio: Array<{ chapter_number: number }>;
+      pagination: { total: number };
+    };
+    expect(listBody.pagination.total).toBe(1);
+    expect(listBody.audio.map((a) => a.chapter_number)).toEqual([2]);
+  });
 });
