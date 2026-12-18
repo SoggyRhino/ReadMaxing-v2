@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireAdmin, requireAnyRole, type AppEnv } from "../../auth/middleware";
 import { paginateQuery, validatePagination } from "../../pagination";
 import { logEvent, unixNow } from "../../utils";
-import { nonEmptyTrimmedString, nullishDefault, validateJson } from "../../validation";
+import { idParam, nonEmptyTrimmedString, nullishDefault, validateJson } from "../../validation";
 import { formatRegexStage, type RegexRule, type RegexStageRow } from "../formatters";
 
 export type { RegexRule };
@@ -61,6 +61,16 @@ const createRegexStageSchema = z.object({
   rules: z.array(regexRuleSchema).min(1),
 });
 
+const patchRegexStageSchema = z
+  .object({
+    name: nonEmptyTrimmedString(MAX_NAME_LENGTH).optional(),
+    rules: z.array(regexRuleSchema).min(1).optional(),
+  })
+  .refine(
+    (data) => data.name !== undefined || data.rules !== undefined,
+    "At least one field ('name', 'rules') is required",
+  );
+
 export const regexStageRoutes = new Hono<AppEnv>();
 
 regexStageRoutes.post("/", requireAdmin, validateJson(createRegexStageSchema), async (c) => {
@@ -114,4 +124,83 @@ regexStageRoutes.get("/", requireAnyRole, validatePagination, async (c) => {
     stages,
     pagination: meta,
   });
+});
+
+regexStageRoutes.patch(
+  "/:id",
+  requireAdmin,
+  idParam("Regex stage not found"),
+  validateJson(patchRegexStageSchema),
+  async (c) => {
+    const stageId = c.get("resourceId");
+    const patch = c.req.valid("json");
+
+    const existing = await c.env.DB.prepare(
+      `SELECT id, name, rules_json, created_at
+       FROM regex_stages
+       WHERE id = ?
+       LIMIT 1`,
+    )
+      .bind(stageId)
+      .first<RegexStageRow>();
+
+    if (!existing) {
+      return c.json({ error: "Regex stage not found" }, 404);
+    }
+
+    const nextName = patch.name ?? existing.name;
+    const nextRulesJson =
+      patch.rules !== undefined ? JSON.stringify(patch.rules) : existing.rules_json;
+
+    await c.env.DB.prepare("UPDATE regex_stages SET name = ?, rules_json = ? WHERE id = ?")
+      .bind(nextName, nextRulesJson, stageId)
+      .run();
+
+    logEvent("regex_stage_updated", {
+      stageId,
+      name: nextName,
+      actor: c.get("auth").name,
+    });
+
+    return c.json(
+      formatRegexStage({
+        id: existing.id,
+        name: nextName,
+        rules_json: nextRulesJson,
+        created_at: existing.created_at,
+      }),
+    );
+  },
+);
+
+regexStageRoutes.delete("/:id", requireAdmin, idParam("Regex stage not found"), async (c) => {
+  const stageId = c.get("resourceId");
+
+  const [stageRes, refRes] = await c.env.DB.batch([
+    c.env.DB.prepare("SELECT id FROM regex_stages WHERE id = ? LIMIT 1").bind(stageId),
+    c.env.DB.prepare(
+      "SELECT COUNT(*) AS total FROM pipeline_steps WHERE regex_stage_id = ?",
+    ).bind(stageId),
+  ]);
+
+  if (stageRes.results.length === 0) {
+    return c.json({ error: "Regex stage not found" }, 404);
+  }
+
+  const refCount = Number(((refRes.results[0] as { total: number } | undefined)?.total) ?? 0);
+  if (refCount > 0) {
+    return c.json(
+      { error: `Regex stage is referenced by ${refCount} pipeline step(s); delete those pipelines first` },
+      409,
+    );
+  }
+
+  await c.env.DB.prepare("DELETE FROM regex_stages WHERE id = ?").bind(stageId).run();
+
+  logEvent("regex_stage_deleted", {
+    stageId,
+    actor: c.get("auth").name,
+  });
+
+  return c.json({ deleted: true, id: stageId });
 });

@@ -54,7 +54,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - List `chapter_failures` (filterable by novel/pipeline) and clear/retry failed receipts so cursors can re-dispatch them.
 - [x] **T2.4 `feat(edge): purge expired chapter_audio (R2 + D1) and expired pairing_codes in cron-feeder`**
   - Enforce `chapter_audio.expires_at` on `GET` and run periodic cleanup in `apps/edge/workers/cron-feeder.ts`.
-- [ ] **T2.5 `feat(edge): add DELETE/PATCH for pipelines, stages, and TTS engines + paginate /auth/tokens`**
+- [x] **T2.5 `feat(edge): add DELETE/PATCH for pipelines, stages, and TTS engines + paginate /auth/tokens`**
   - Clean up orphaned R2 audio on pipeline deletion; prevent deleting stages referenced by active pipelines with clear `409` errors.
 
 ---

@@ -514,4 +514,52 @@ describe("auth pairing, token lifecycle, and role separation", () => {
       .first<{ last_used_at: number | null }>();
     expect(afterStale?.last_used_at).toBeGreaterThan(staleTs);
   });
+
+  it("paginates GET /auth/tokens", async () => {
+    const pairRes = await jsonRequest("/auth/pair", {
+      method: "POST",
+      token: BOOTSTRAP_SECRET,
+      body: { role: "ADMIN", label: "tok-admin" },
+    });
+    const { code } = (await pairRes.json()) as { code: string };
+    const redeemRes = await jsonRequest("/auth/redeem", {
+      method: "POST",
+      body: { code, device_name: "tok-admin" },
+    });
+    const { token: adminToken } = (await redeemRes.json()) as { token: string };
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO auth_tokens (id, name, role, token_hash, created_at) VALUES ('t-1', 'one', 'WORKER', 'h1', 1001)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO auth_tokens (id, name, role, token_hash, created_at) VALUES ('t-2', 'two', 'WORKER', 'h2', 1002)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO auth_tokens (id, name, role, token_hash, created_at) VALUES ('t-3', 'three', 'WORKER', 'h3', 1003)",
+      ),
+    ]);
+
+    const res = await jsonRequest("/auth/tokens?page=1&limit=2", { token: adminToken });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      tokens: Array<{ id: string }>;
+      pagination: {
+        page: number;
+        limit: number;
+        total: number;
+        total_pages: number;
+        has_next: boolean;
+        has_prev: boolean;
+      };
+    };
+    expect(body.tokens).toHaveLength(2);
+    expect(body.pagination).toEqual({
+      page: 1,
+      limit: 2,
+      total: 4,
+      total_pages: 2,
+      has_next: true,
+      has_prev: false,
+    });
+  });
 });

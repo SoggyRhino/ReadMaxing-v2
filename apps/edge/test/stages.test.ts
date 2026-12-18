@@ -5,12 +5,24 @@ import { BOOTSTRAP_SECRET, issueToken, resetDatabase } from "./helpers";
 describe("pipeline stages API", () => {
   let adminToken: string;
   let workerToken: string;
+  let testIpSeq = 1;
 
   beforeEach(async () => {
     await resetDatabase();
 
-    adminToken = await issueToken("ADMIN", "stages-admin", BOOTSTRAP_SECRET, "198.51.100.70");
-    workerToken = await issueToken("WORKER", "stages-worker", adminToken, "198.51.100.71");
+    const ipOffset = testIpSeq++;
+    adminToken = await issueToken(
+      "ADMIN",
+      "stages-admin",
+      BOOTSTRAP_SECRET,
+      `198.51.101.${ipOffset}`,
+    );
+    workerToken = await issueToken(
+      "WORKER",
+      "stages-worker",
+      adminToken,
+      `198.51.102.${ipOffset}`,
+    );
   });
 
   it("creates and lists regex stages with multiple pattern/replacement rules", async () => {
@@ -622,5 +634,110 @@ describe("pipeline stages API", () => {
       }),
     });
     expect(badFmtRes.status).toBe(400);
+  });
+
+  it("supports PATCH and DELETE with 409 reference protection for regex, AI, TTS stages, and TTS engines", async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO novels (id, title, author, metadata_json, created_at) VALUES ('n-st', 'Novel', NULL, NULL, 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO chapters (id, novel_id, chapter_number, chapter_title, raw_content, created_at) VALUES ('ch-st-1', 'n-st', 1, 'One', 'Body', 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO regex_stages (id, name, rules_json, created_at) VALUES ('rx-1', 'Rx', '[{\"pattern\":\"a\",\"replacement\":\"b\",\"flags\":\"m\"}]', 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO ai_stages (id, name, provider, model_name, system_prompt, user_prompt_template, temperature, created_at) VALUES ('ai-1', 'Ai', 'gemini', 'g', 'Keep sys', '{{text}}', 0.2, 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO tts_engines (id, name, description, param_schema_json, created_at) VALUES ('eng-1', 'Eng', 'Keep desc', '{}', 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO tts_stages (id, name, engine_id, model_name, sample_rate_hz, bitrate_kbps, audio_format, config_json, created_at) VALUES ('tts-1', 'Tts', 'eng-1', 'm', 24000, 32, 'opus', '{}', 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO pipelines (id, name, description, created_at) VALUES ('p-ref', 'Ref Pipe', NULL, 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO pipeline_steps (pipeline_id, step_order, stage_type, ai_stage_id, regex_stage_id, tts_stage_id) VALUES ('p-ref', 1, 'REGEX', NULL, 'rx-1', NULL)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO pipeline_steps (pipeline_id, step_order, stage_type, ai_stage_id, regex_stage_id, tts_stage_id) VALUES ('p-ref', 2, 'AI', 'ai-1', NULL, NULL)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO pipeline_steps (pipeline_id, step_order, stage_type, ai_stage_id, regex_stage_id, tts_stage_id) VALUES ('p-ref', 3, 'TTS', NULL, NULL, 'tts-1')",
+      ),
+      env.DB.prepare(
+        "INSERT INTO chapter_audio (id, novel_id, chapter_number, pipeline_id, tts_stage_id, r2_key, sha256_hash, size_bytes, expires_at, created_at) VALUES ('aud-ref', 'n-st', 1, 'p-ref', 'tts-1', 'audio/ref.opus', 'h', 1, 9999999999, 1000)",
+      ),
+    ]);
+
+    const req = (path: string, method: "PATCH" | "DELETE", body?: unknown, token = adminToken) =>
+      exports.default.fetch(`http://example.com${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.77",
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
+
+    // WORKER blocked
+    expect((await req("/stages/regex/rx-1", "PATCH", { name: "x" }, workerToken)).status).toBe(403);
+    expect((await req("/stages/ai/ai-1", "DELETE", undefined, workerToken)).status).toBe(403);
+    expect((await req("/stages/tts/engines/eng-1", "DELETE", undefined, workerToken)).status).toBe(403);
+
+    // PATCH preserves omitted nullable fields
+    const patchAi = await req("/stages/ai/ai-1", "PATCH", { name: "Ai Renamed" });
+    expect(patchAi.status).toBe(200);
+    expect(await patchAi.json()).toMatchObject({
+      id: "ai-1",
+      name: "Ai Renamed",
+      system_prompt: "Keep sys",
+    });
+
+    const patchEng = await req("/stages/tts/engines/eng-1", "PATCH", { name: "Eng Renamed" });
+    expect(patchEng.status).toBe(200);
+    expect(await patchEng.json()).toMatchObject({
+      id: "eng-1",
+      name: "Eng Renamed",
+      description: "Keep desc",
+    });
+
+    const patchRx = await req("/stages/regex/rx-1", "PATCH", { name: "Rx Renamed" });
+    expect(patchRx.status).toBe(200);
+    expect(await patchRx.json()).toMatchObject({ id: "rx-1", name: "Rx Renamed" });
+
+    const patchTts = await req("/stages/tts/tts-1", "PATCH", { audio_format: "mp3" });
+    expect(patchTts.status).toBe(200);
+    expect(await patchTts.json()).toMatchObject({ id: "tts-1", audio_format: "mp3" });
+
+    // Unknown engine on TTS PATCH -> 400
+    expect((await req("/stages/tts/tts-1", "PATCH", { engine_id: "nope" })).status).toBe(400);
+
+    // All deletes blocked with 409 while referenced
+    expect((await req("/stages/regex/rx-1", "DELETE")).status).toBe(409);
+    expect((await req("/stages/ai/ai-1", "DELETE")).status).toBe(409);
+    expect((await req("/stages/tts/tts-1", "DELETE")).status).toBe(409);
+    expect((await req("/stages/tts/engines/eng-1", "DELETE")).status).toBe(409);
+
+    // Remove pipeline steps & pipeline -> audio cascades, stages become deletable
+    await env.DB.prepare("DELETE FROM pipelines WHERE id = 'p-ref'").run();
+
+    // Engine still blocked until TTS stage is deleted
+    expect((await req("/stages/tts/engines/eng-1", "DELETE")).status).toBe(409);
+
+    expect((await req("/stages/regex/rx-1", "DELETE")).status).toBe(200);
+    expect((await req("/stages/ai/ai-1", "DELETE")).status).toBe(200);
+    expect((await req("/stages/tts/tts-1", "DELETE")).status).toBe(200);
+    expect((await req("/stages/tts/engines/eng-1", "DELETE")).status).toBe(200);
+
+    // Deleting again -> 404
+    expect((await req("/stages/regex/rx-1", "DELETE")).status).toBe(404);
+    expect((await req("/stages/ai/ai-1", "DELETE")).status).toBe(404);
+    expect((await req("/stages/tts/tts-1", "DELETE")).status).toBe(404);
+    expect((await req("/stages/tts/engines/eng-1", "DELETE")).status).toBe(404);
   });
 });

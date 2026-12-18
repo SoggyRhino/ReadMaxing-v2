@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { paginateQuery, validatePagination } from "../pagination";
 import { isUniqueConstraintError, logEvent, unixNow } from "../utils";
 import {
   nonEmptyTrimmedString,
@@ -227,15 +228,22 @@ authRoutes.post("/revoke", requireAdminOrBootstrap, validateJson(revokeSchema), 
   });
 });
 
-authRoutes.get("/tokens", requireAdminOrBootstrap, async (c) => {
-  const result = await c.env.DB.prepare(
-    `SELECT id, name, role, created_at, last_used_at, revoked_at
-     FROM auth_tokens
-     ORDER BY created_at DESC`,
-  ).all<ListedTokenRow>();
+authRoutes.get("/tokens", requireAdminOrBootstrap, validatePagination, async (c) => {
+  const pagination = c.req.valid("query");
+  const { items: tokens, pagination: meta } = await paginateQuery<ListedTokenRow>(c.env.DB, {
+    countStmt: c.env.DB.prepare("SELECT COUNT(*) AS total FROM auth_tokens"),
+    itemsStmt: c.env.DB.prepare(
+      `SELECT id, name, role, created_at, last_used_at, revoked_at
+       FROM auth_tokens
+       ORDER BY created_at DESC, id ASC
+       LIMIT ? OFFSET ?`,
+    ).bind(pagination.limit, pagination.offset),
+    pagination,
+  });
 
   return c.json({
-    tokens: result.results,
+    tokens,
+    pagination: meta,
   });
 });
 

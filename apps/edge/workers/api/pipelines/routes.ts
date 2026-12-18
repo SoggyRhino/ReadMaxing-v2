@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAnyRole, type AppEnv } from "../auth/middleware";
 import { chunkedInQuery } from "../db";
+import { deleteR2Objects } from "../novels/routes";
 import { paginateQuery, validatePagination } from "../pagination";
 import { formatPipelineStep, type PipelineStepRow } from "../stages/formatters";
 import { logEvent, unixNow } from "../utils";
@@ -84,6 +85,22 @@ const createPipelineSchema = z
       stage_id: step.stage_id,
     })),
   }));
+
+const patchPipelineSchema = z
+  .object({
+    name: nonEmptyTrimmedString(MAX_NAME_LENGTH).optional(),
+    description: z
+      .string()
+      .trim()
+      .max(MAX_DESCRIPTION_LENGTH)
+      .nullable()
+      .transform((v) => (v && v.length > 0 ? v : null))
+      .optional(),
+  })
+  .refine(
+    (data) => data.name !== undefined || data.description !== undefined,
+    "At least one field ('name', 'description') is required",
+  );
 
 function formatPipelineSummary(row: PipelineSummaryRow) {
   return {
@@ -250,5 +267,86 @@ pipelineRoutes.get("/:id", requireAnyRole, idParam("Pipeline not found"), async 
     description: pipeline.description,
     steps,
     created_at: pipeline.created_at,
+  });
+});
+
+pipelineRoutes.patch(
+  "/:id",
+  requireAdmin,
+  idParam("Pipeline not found"),
+  validateJson(patchPipelineSchema),
+  async (c) => {
+    const pipelineId = c.get("resourceId");
+    const patch = c.req.valid("json");
+
+    const existing = await c.env.DB.prepare(
+      `SELECT p.id, p.name, p.description, p.created_at,
+              COUNT(ps.step_order) AS step_count
+       FROM pipelines p
+       LEFT JOIN pipeline_steps ps ON ps.pipeline_id = p.id
+       WHERE p.id = ?
+       GROUP BY p.id
+       LIMIT 1`,
+    )
+      .bind(pipelineId)
+      .first<PipelineSummaryRow>();
+
+    if (!existing) {
+      return c.json({ error: "Pipeline not found" }, 404);
+    }
+
+    const nextName = patch.name ?? existing.name;
+    const nextDescription =
+      patch.description !== undefined ? patch.description : existing.description;
+
+    await c.env.DB.prepare("UPDATE pipelines SET name = ?, description = ? WHERE id = ?")
+      .bind(nextName, nextDescription, pipelineId)
+      .run();
+
+    logEvent("pipeline_updated", {
+      pipelineId,
+      name: nextName,
+      actor: c.get("auth").name,
+    });
+
+    return c.json({
+      id: existing.id,
+      name: nextName,
+      description: nextDescription,
+      step_count: Number(existing.step_count),
+      created_at: existing.created_at,
+    });
+  },
+);
+
+pipelineRoutes.delete("/:id", requireAdmin, idParam("Pipeline not found"), async (c) => {
+  const pipelineId = c.get("resourceId");
+
+  const [pipelineRes, audioRes] = await c.env.DB.batch([
+    c.env.DB.prepare("SELECT id FROM pipelines WHERE id = ? LIMIT 1").bind(pipelineId),
+    c.env.DB.prepare("SELECT r2_key FROM chapter_audio WHERE pipeline_id = ?").bind(pipelineId),
+  ]);
+
+  if (pipelineRes.results.length === 0) {
+    return c.json({ error: "Pipeline not found" }, 404);
+  }
+
+  const r2Keys = (audioRes.results as Array<{ r2_key: string }>).map((row) => row.r2_key);
+  if (r2Keys.length > 0) {
+    await deleteR2Objects(c.env.BUCKET, r2Keys);
+  }
+
+  await c.env.DB.prepare("DELETE FROM pipelines WHERE id = ?").bind(pipelineId).run();
+
+  logEvent("pipeline_deleted", {
+    pipelineId,
+    deletedAudioObjects: r2Keys.length,
+    actor: c.get("auth").name,
+  });
+
+  return c.json({
+    deleted: true,
+    id: pipelineId,
+    deleted_audio_objects: r2Keys.length,
   });
 });

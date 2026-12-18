@@ -251,4 +251,131 @@ describe("pipelines API", () => {
       ).status,
     ).toBe(400);
   });
+
+  it("patches pipeline metadata (preserving omitted description) and deletes pipelines with R2 cleanup", async () => {
+    await env.DB.batch([
+      env.DB.prepare(
+        "INSERT INTO novels (id, title, author, metadata_json, created_at) VALUES ('n-pipe', 'Novel', NULL, NULL, 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO chapters (id, novel_id, chapter_number, chapter_title, raw_content, created_at) VALUES ('ch-pipe-1', 'n-pipe', 1, 'One', 'Body', 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO tts_engines (id, name, description, param_schema_json, created_at) VALUES ('eng-pipe', 'Eng', NULL, '{}', 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO tts_stages (id, name, engine_id, model_name, sample_rate_hz, bitrate_kbps, audio_format, config_json, created_at) VALUES ('tts-pipe', 'TTS', 'eng-pipe', 'm', 24000, 32, 'opus', '{}', 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO pipelines (id, name, description, created_at) VALUES ('pipe-del', 'Original', 'Keep me', 1000)",
+      ),
+      env.DB.prepare(
+        "INSERT INTO pipeline_steps (pipeline_id, step_order, stage_type, ai_stage_id, regex_stage_id, tts_stage_id) VALUES ('pipe-del', 1, 'TTS', NULL, NULL, 'tts-pipe')",
+      ),
+      env.DB.prepare(
+        "INSERT INTO chapter_audio (id, novel_id, chapter_number, pipeline_id, tts_stage_id, r2_key, sha256_hash, size_bytes, expires_at, created_at) VALUES ('aud-pipe', 'n-pipe', 1, 'pipe-del', 'tts-pipe', 'audio/n-pipe/pipe-del/1.opus', 'h', 4, 9999999999, 1000)",
+      ),
+    ]);
+    await env.BUCKET.put("audio/n-pipe/pipe-del/1.opus", new Uint8Array([1, 2, 3, 4]));
+
+    // WORKER blocked
+    expect(
+      (
+        await exports.default.fetch("http://example.com/pipelines/pipe-del", {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${workerToken}`,
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.89",
+          },
+          body: JSON.stringify({ name: "Nope" }),
+        })
+      ).status,
+    ).toBe(403);
+
+    // Empty PATCH -> 400
+    expect(
+      (
+        await exports.default.fetch("http://example.com/pipelines/pipe-del", {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${adminToken}`,
+            "Content-Type": "application/json",
+            "CF-Connecting-IP": "198.51.100.89",
+          },
+          body: JSON.stringify({}),
+        })
+      ).status,
+    ).toBe(400);
+
+    // PATCH name preserves description
+    const patchRes = await exports.default.fetch("http://example.com/pipelines/pipe-del", {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.89",
+      },
+      body: JSON.stringify({ name: "Renamed" }),
+    });
+    expect(patchRes.status).toBe(200);
+    expect(await patchRes.json()).toEqual({
+      id: "pipe-del",
+      name: "Renamed",
+      description: "Keep me",
+      step_count: 1,
+      created_at: 1000,
+    });
+
+    // Missing DELETE -> 404
+    expect(
+      (
+        await exports.default.fetch("http://example.com/pipelines/missing", {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${adminToken}`,
+            "CF-Connecting-IP": "198.51.100.89",
+          },
+        })
+      ).status,
+    ).toBe(404);
+
+    // WORKER blocked on DELETE
+    expect(
+      (
+        await exports.default.fetch("http://example.com/pipelines/pipe-del", {
+          method: "DELETE",
+          headers: {
+            Authorization: `Bearer ${workerToken}`,
+            "CF-Connecting-IP": "198.51.100.89",
+          },
+        })
+      ).status,
+    ).toBe(403);
+
+    // DELETE cleans up R2 object and cascades D1 rows
+    const delRes = await exports.default.fetch("http://example.com/pipelines/pipe-del", {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "CF-Connecting-IP": "198.51.100.89",
+      },
+    });
+    expect(delRes.status).toBe(200);
+    expect(await delRes.json()).toEqual({
+      deleted: true,
+      id: "pipe-del",
+      deleted_audio_objects: 1,
+    });
+    expect(await env.BUCKET.get("audio/n-pipe/pipe-del/1.opus")).toBeNull();
+
+    const [pipeLeft, stepsLeft, audioLeft] = await env.DB.batch([
+      env.DB.prepare("SELECT id FROM pipelines WHERE id = 'pipe-del'"),
+      env.DB.prepare("SELECT pipeline_id FROM pipeline_steps WHERE pipeline_id = 'pipe-del'"),
+      env.DB.prepare("SELECT id FROM chapter_audio WHERE pipeline_id = 'pipe-del'"),
+    ]);
+    expect(pipeLeft.results).toHaveLength(0);
+    expect(stepsLeft.results).toHaveLength(0);
+    expect(audioLeft.results).toHaveLength(0);
+  });
 });
