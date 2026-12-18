@@ -505,4 +505,128 @@ describe("cursors API and sliding-window feeder", () => {
     expect(r3.dispatched).toEqual([]);
     expect(r3.in_flight).toBe(0);
   });
+
+  it("prunes stale chapter_dispatches past TTL and re-dispatches them", async () => {
+    await seedNovel("ttl-novel", "TTL Book", 3);
+    await seedPipeline("ttl-pipe", "TTL Pipe");
+
+    await env.DB.prepare(
+      `INSERT INTO novel_cursors (id, novel_id, pipeline_id, status, priority, seek_chapter, loop_to_start, auto_advance, window_size, created_at, updated_at)
+       VALUES ('c-ttl', 'ttl-novel', 'ttl-pipe', 'ACTIVE', 0, 1, 0, 1, 2, 1000, 1000)`,
+    ).run();
+
+    const { queue } = createSpyQueue();
+
+    const r1 = await runWindowFeeder(env.DB, queue, {
+      dispatchTtlSec: 600,
+      nowSec: 1000,
+    });
+    expect(r1.dispatched.map((m) => m.chapter_number)).toEqual([1, 2]);
+    expect(r1.in_flight).toBe(2);
+
+    const r2 = await runWindowFeeder(env.DB, queue, {
+      dispatchTtlSec: 600,
+      nowSec: 1599,
+    });
+    expect(r2.dispatched).toEqual([]);
+    expect(r2.in_flight).toBe(2);
+
+    const r3 = await runWindowFeeder(env.DB, queue, {
+      dispatchTtlSec: 600,
+      nowSec: 1600,
+    });
+    expect(r3.dispatched.map((m) => m.chapter_number)).toEqual([1, 2]);
+    expect(r3.in_flight).toBe(2);
+  });
+
+  it("caps batchLimit at MAX_QUEUE_BATCH_SIZE (100) even when window_size is null and dispatchBatchSize > 100", async () => {
+    await seedNovel("big-novel", "Big Book", 120);
+    await seedPipeline("big-pipe", "Big Pipe");
+
+    await env.DB.prepare(
+      `INSERT INTO novel_cursors (id, novel_id, pipeline_id, status, priority, seek_chapter, loop_to_start, auto_advance, window_size, created_at, updated_at)
+       VALUES ('c-big', 'big-novel', 'big-pipe', 'ACTIVE', 0, 1, 0, 1, NULL, 1000, 1000)`,
+    ).run();
+
+    const { queue, sent } = createSpyQueue();
+    const res = await runWindowFeeder(env.DB, queue, {
+      maxInFlight: 200,
+      dispatchBatchSize: 150,
+    });
+
+    expect(res.dispatched.length).toBe(100);
+    expect(sent.length).toBe(100);
+    expect(res.in_flight).toBe(100);
+  });
+
+  it("rolls back claimed dispatches if workQueue.sendBatch fails", async () => {
+    await seedNovel("err-novel", "Err Book", 3);
+    await seedPipeline("err-pipe", "Err Pipe");
+
+    await env.DB.prepare(
+      `INSERT INTO novel_cursors (id, novel_id, pipeline_id, status, priority, seek_chapter, loop_to_start, auto_advance, window_size, created_at, updated_at)
+       VALUES ('c-err', 'err-novel', 'err-pipe', 'ACTIVE', 0, 1, 0, 1, 3, 1000, 1000)`,
+    ).run();
+
+    const failingQueue = {
+      async sendBatch() {
+        throw new Error("queue unavailable");
+      },
+    } as unknown as Queue<WorkQueueMessage>;
+
+    await expect(
+      runWindowFeeder(env.DB, failingQueue, { nowSec: 2000 }),
+    ).rejects.toThrow("queue unavailable");
+
+    const countRow = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM chapter_dispatches",
+    ).first<{ count: number }>();
+    expect(Number(countRow?.count ?? 0)).toBe(0);
+  });
+
+  it("clears cursor dispatches when DELETE /cursors/:id is called", async () => {
+    await seedNovel("del-novel", "Delete Book", 5);
+    await seedPipeline("del-pipe", "Delete Pipe");
+
+    const createRes = await exports.default.fetch("http://example.com/cursors", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        novel_id: "del-novel",
+        pipeline_id: "del-pipe",
+        status: "ACTIVE",
+        window_size: 3,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json()) as {
+      cursor: { id: string };
+      feed: { dispatched: WorkQueueMessage[] };
+    };
+    expect(created.feed.dispatched.length).toBe(3);
+
+    const beforeDelete = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM chapter_dispatches WHERE novel_id = 'del-novel' AND pipeline_id = 'del-pipe'",
+    ).first<{ count: number }>();
+    expect(Number(beforeDelete?.count ?? 0)).toBe(3);
+
+    const delRes = await exports.default.fetch(
+      `http://example.com/cursors/${created.cursor.id}`,
+      {
+        method: "DELETE",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+        },
+      },
+    );
+    expect(delRes.status).toBe(200);
+
+    const afterDelete = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM chapter_dispatches WHERE novel_id = 'del-novel' AND pipeline_id = 'del-pipe'",
+    ).first<{ count: number }>();
+    expect(Number(afterDelete?.count ?? 0)).toBe(0);
+  });
 });

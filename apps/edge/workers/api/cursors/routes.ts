@@ -490,13 +490,22 @@ cursorRoutes.delete("/:id", requireAdmin, async (c) => {
     return c.json({ error: "Cursor not found" }, 404);
   }
 
-  const res = await c.env.DB.prepare("DELETE FROM novel_cursors WHERE id = ?")
+  const existing = await c.env.DB.prepare(
+    "SELECT novel_id, pipeline_id FROM novel_cursors WHERE id = ? LIMIT 1",
+  )
     .bind(cursorId)
-    .run();
+    .first<{ novel_id: string; pipeline_id: string }>();
 
-  if ((res.meta?.changes ?? 0) === 0) {
+  if (!existing) {
     return c.json({ error: "Cursor not found" }, 404);
   }
+
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM novel_cursors WHERE id = ?").bind(cursorId),
+    c.env.DB.prepare(
+      "DELETE FROM chapter_dispatches WHERE novel_id = ? AND pipeline_id = ?",
+    ).bind(existing.novel_id, existing.pipeline_id),
+  ]);
 
   logEvent("cursor_deleted", {
     cursorId,

@@ -19,7 +19,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 
 ## Track 1 — Edge Correctness & Workers Best Practices (`apps/edge`)
 
-- [ ] **T1.1 `fix(edge): prevent dispatch slot leaks and concurrent double-enqueue in window feeder`**
+- [x] **T1.1 `fix(edge): prevent dispatch slot leaks and concurrent double-enqueue in window feeder`**
   - In `apps/edge/shared/window-feeder.ts`: prune stale `chapter_dispatches` past a TTL, claim slots via `INSERT OR IGNORE ... RETURNING` *before* `workQueue.sendBatch()`, cap `batchLimit` at `MAX_QUEUE_BATCH_SIZE` (`100`), and batch cursor completion + promotion atomically.
   - Clear cursor dispatches in `DELETE /cursors/:id` (`apps/edge/workers/api/cursors/routes.ts`).
   - Verify: `npm --prefix apps/edge test` (add tests for stale dispatch expiry, cap at 100, and delete cleanup).

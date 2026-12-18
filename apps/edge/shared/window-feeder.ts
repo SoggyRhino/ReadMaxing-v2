@@ -5,6 +5,7 @@ export const MAX_WINDOW_SIZE = 500;
 export const MAX_QUEUE_BATCH_SIZE = 100;
 export const DEFAULT_MAX_IN_FLIGHT = 25;
 export const DEFAULT_DISPATCH_BATCH_SIZE = 10;
+export const DEFAULT_DISPATCH_TTL_SEC = 3600;
 
 const DISPATCHES_PER_INSERT = 20;
 
@@ -13,6 +14,7 @@ export type CursorStatus = "ACTIVE" | "PENDING" | "STOPPED" | "COMPLETED";
 export interface WindowFeederOptions {
   maxInFlight?: number;
   dispatchBatchSize?: number;
+  dispatchTtlSec?: number;
   nowSec?: number;
 }
 
@@ -64,11 +66,12 @@ async function countInFlight(db: D1Database): Promise<number> {
   return Number(row?.count ?? 0);
 }
 
-function buildDispatchInsertStatements(
+async function claimDispatches(
   db: D1Database,
   messages: readonly WorkQueueMessage[],
   dispatchedAt: number,
-): D1PreparedStatement[] {
+): Promise<WorkQueueMessage[]> {
+  if (messages.length === 0) return [];
   const statements: D1PreparedStatement[] = [];
   for (let i = 0; i < messages.length; i += DISPATCHES_PER_INSERT) {
     const chunk = messages.slice(i, i + DISPATCHES_PER_INSERT);
@@ -80,13 +83,48 @@ function buildDispatchInsertStatements(
     statements.push(
       db
         .prepare(
-          `INSERT OR REPLACE INTO chapter_dispatches (novel_id, pipeline_id, chapter_number, dispatched_at)
-           VALUES ${placeholders}`,
+          `INSERT OR IGNORE INTO chapter_dispatches (novel_id, pipeline_id, chapter_number, dispatched_at)
+           VALUES ${placeholders}
+           RETURNING novel_id, pipeline_id, chapter_number`,
         )
         .bind(...params),
     );
   }
-  return statements;
+
+  const results = await db.batch<WorkQueueMessage>(statements);
+  const claimed: WorkQueueMessage[] = [];
+  for (const res of results) {
+    for (const row of res.results ?? []) {
+      claimed.push({
+        novel_id: String(row.novel_id),
+        pipeline_id: String(row.pipeline_id),
+        chapter_number: Number(row.chapter_number),
+      });
+    }
+  }
+  return claimed;
+}
+
+async function releaseDispatches(
+  db: D1Database,
+  messages: readonly WorkQueueMessage[],
+): Promise<void> {
+  if (messages.length === 0) return;
+  const statements: D1PreparedStatement[] = [];
+  for (let i = 0; i < messages.length; i += DISPATCHES_PER_INSERT) {
+    const chunk = messages.slice(i, i + DISPATCHES_PER_INSERT);
+    const clauses = chunk
+      .map(() => "(novel_id = ? AND pipeline_id = ? AND chapter_number = ?)")
+      .join(" OR ");
+    const params: Array<string | number> = [];
+    for (const msg of chunk) {
+      params.push(msg.novel_id, msg.pipeline_id, msg.chapter_number);
+    }
+    statements.push(
+      db.prepare(`DELETE FROM chapter_dispatches WHERE ${clauses}`).bind(...params),
+    );
+  }
+  await db.batch(statements);
 }
 
 export async function runWindowFeeder(
@@ -99,18 +137,22 @@ export async function runWindowFeeder(
     options.dispatchBatchSize,
     DEFAULT_DISPATCH_BATCH_SIZE,
   );
+  const dispatchTtlSec = parsePositiveConfig(options.dispatchTtlSec, DEFAULT_DISPATCH_TTL_SEC);
   const nowSec = options.nowSec ?? Math.floor(Date.now() / 1000);
+  const staleCutoff = nowSec - dispatchTtlSec;
 
   await db
     .prepare(
       `DELETE FROM chapter_dispatches
-       WHERE EXISTS (
-         SELECT 1 FROM chapter_receipts r
-         WHERE r.novel_id = chapter_dispatches.novel_id
-           AND r.pipeline_id = chapter_dispatches.pipeline_id
-           AND r.chapter_number = chapter_dispatches.chapter_number
-       )`,
+       WHERE dispatched_at <= ?
+          OR EXISTS (
+            SELECT 1 FROM chapter_receipts r
+            WHERE r.novel_id = chapter_dispatches.novel_id
+              AND r.pipeline_id = chapter_dispatches.pipeline_id
+              AND r.chapter_number = chapter_dispatches.chapter_number
+          )`,
     )
+    .bind(staleCutoff)
     .run();
 
   let activeCursor: ActiveCursorRow | null = null;
@@ -204,30 +246,36 @@ export async function runWindowFeeder(
       }
     }
 
-    await db
-      .prepare("UPDATE novel_cursors SET status = 'COMPLETED', updated_at = ? WHERE id = ?")
-      .bind(nowSec, current.id)
-      .run();
+    const nextPending =
+      current.auto_advance === 1
+        ? await db
+            .prepare(
+              `SELECT id
+               FROM novel_cursors
+               WHERE status = 'PENDING'
+               ORDER BY priority DESC, created_at ASC
+               LIMIT 1`,
+            )
+            .first<{ id: string }>()
+        : null;
 
-    if (current.auto_advance === 1) {
-      const nextPending = await db
-        .prepare(
-          `SELECT id
-           FROM novel_cursors
-           WHERE status = 'PENDING'
-           ORDER BY priority DESC, created_at ASC
-           LIMIT 1`,
-        )
-        .first<{ id: string }>();
-
-      if (nextPending) {
-        await db
+    const transitionStmts: D1PreparedStatement[] = [
+      db
+        .prepare("UPDATE novel_cursors SET status = 'COMPLETED', updated_at = ? WHERE id = ?")
+        .bind(nowSec, current.id),
+    ];
+    if (nextPending) {
+      transitionStmts.push(
+        db
           .prepare("UPDATE novel_cursors SET status = 'ACTIVE', updated_at = ? WHERE id = ?")
-          .bind(nowSec, nextPending.id)
-          .run();
-        promotedCursorId = nextPending.id;
-        continue;
-      }
+          .bind(nowSec, nextPending.id),
+      );
+    }
+    await db.batch(transitionStmts);
+
+    if (nextPending) {
+      promotedCursorId = nextPending.id;
+      continue;
     }
 
     const inFlight = await countInFlight(db);
@@ -271,10 +319,11 @@ export async function runWindowFeeder(
     };
   }
 
-  const batchLimit =
-    activeCursor.window_size !== null
-      ? Math.min(availableSlots, MAX_QUEUE_BATCH_SIZE)
-      : Math.min(availableSlots, defaultDispatchBatchSize);
+  const batchLimit = Math.min(
+    availableSlots,
+    MAX_QUEUE_BATCH_SIZE,
+    activeCursor.window_size !== null ? MAX_QUEUE_BATCH_SIZE : defaultDispatchBatchSize,
+  );
 
   const forwardCandidates = await db
     .prepare(
@@ -347,13 +396,21 @@ export async function runWindowFeeder(
     chapter_number,
   }));
 
+  let dispatched: WorkQueueMessage[] = [];
   if (messages.length > 0) {
-    await workQueue.sendBatch(messages.map((body) => ({ body })));
-    const insertStmts = buildDispatchInsertStatements(db, messages, nowSec);
-    if (insertStmts.length > 0) {
-      await db.batch(insertStmts);
+    const claimed = await claimDispatches(db, messages, nowSec);
+    if (claimed.length > 0) {
+      try {
+        await workQueue.sendBatch(claimed.map((body) => ({ body })));
+      } catch (err) {
+        try {
+          await releaseDispatches(db, claimed);
+        } catch {}
+        throw err;
+      }
+      dispatched = claimed;
+      inFlight += claimed.length;
     }
-    inFlight += messages.length;
   }
 
   return {
@@ -361,7 +418,7 @@ export async function runWindowFeeder(
     active_cursor_status: "ACTIVE",
     seek_chapter: activeCursor.seek_chapter,
     promoted_cursor_id: promotedCursorId,
-    dispatched: messages,
+    dispatched,
     in_flight: inFlight,
     window_size: effectiveWindow,
   };
