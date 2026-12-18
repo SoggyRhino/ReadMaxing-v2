@@ -8,6 +8,7 @@ import {
   nonEmptyTrimmedString,
   nullishDefault,
   optionalNullableTrimmedString,
+  trimmedEnum,
   validateJson,
 } from "../../validation";
 
@@ -16,7 +17,16 @@ const ENGINE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
 const MAX_NAME_LENGTH = 200;
 const MAX_DESCRIPTION_LENGTH = 500;
 const MAX_MODEL_LENGTH = 200;
-const MAX_AUDIO_FORMAT_LENGTH = 50;
+
+export const SUPPORTED_AUDIO_FORMATS = [
+  "opus",
+  "ogg",
+  "mp3",
+  "wav",
+  "flac",
+  "m4a",
+  "aac",
+] as const;
 
 const DEFAULT_SAMPLE_RATE_HZ = 24000;
 const MIN_SAMPLE_RATE_HZ = 8000;
@@ -77,7 +87,7 @@ const createTtsStageSchema = z.object({
     DEFAULT_BITRATE_KBPS,
   ),
   audio_format: nullishDefault(
-    z.string().trim().toLowerCase().min(1).max(MAX_AUDIO_FORMAT_LENGTH),
+    trimmedEnum(SUPPORTED_AUDIO_FORMATS, "lower"),
     DEFAULT_AUDIO_FORMAT,
   ),
   config: nullishDefault(jsonObjectSchema, {}),

@@ -628,4 +628,36 @@ describe("pipeline stages API", () => {
     });
     expect(badFlagRes.status).toBe(400);
   });
+
+  it("rejects disallowed audio_format values on POST /stages/tts", async () => {
+    const engineRes = await exports.default.fetch("http://example.com/stages/tts/engines", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.76",
+      },
+      body: JSON.stringify({
+        id: "kokoro-fmt-test",
+        name: "Kokoro",
+      }),
+    });
+    expect(engineRes.status).toBe(201);
+
+    const badFmtRes = await exports.default.fetch("http://example.com/stages/tts", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.76",
+      },
+      body: JSON.stringify({
+        name: "Bad format stage",
+        engine_id: "kokoro-fmt-test",
+        model_name: "kokoro-v1.0",
+        audio_format: "../exe",
+      }),
+    });
+    expect(badFmtRes.status).toBe(400);
+  });
 });

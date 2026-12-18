@@ -5,14 +5,18 @@ const TOKEN_BYTE_LENGTH = 32;
 
 const textEncoder = new TextEncoder();
 
-export async function sha256BytesHex(data: ArrayBuffer | Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", data);
-  const bytes = new Uint8Array(digest);
+export function bytesToHex(data: ArrayBuffer | Uint8Array): string {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   let hex = "";
   for (const byte of bytes) {
     hex += byte.toString(16).padStart(2, "0");
   }
   return hex;
+}
+
+export async function sha256BytesHex(data: ArrayBuffer | Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return bytesToHex(digest);
 }
 
 export async function sha256Hex(value: string): Promise<string> {

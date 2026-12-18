@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { sha256BytesHex } from "../../auth/crypto";
+import { bytesToHex } from "../../auth/crypto";
 import { requireAdmin, requireAnyRole, type AppEnv } from "../../auth/middleware";
 import {
   buildPaginationMeta,
@@ -119,6 +119,41 @@ interface ParsedByteRange {
   length: number;
   start: number;
   end: number;
+}
+
+class PayloadTooLargeError extends Error {
+  constructor() {
+    super(`Audio payload exceeds maximum size of ${MAX_AUDIO_BYTES} bytes`);
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+function createByteCapStream(maxBytes: number): {
+  stream: TransformStream<Uint8Array, Uint8Array>;
+  getTotalBytes: () => number;
+} {
+  let totalBytes = 0;
+  const stream = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      totalBytes += chunk.byteLength;
+      if (totalBytes > maxBytes) {
+        controller.error(new PayloadTooLargeError());
+        return;
+      }
+      controller.enqueue(chunk);
+    },
+  });
+  return { stream, getTotalBytes: () => totalBytes };
+}
+
+function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array {
+  const combined = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
 }
 
 function parseRangeHeader(
@@ -270,10 +305,27 @@ chapterAudioRoutes.put(
       );
     }
 
-    const contentLengthHeader = c.req.header("content-length");
+    const expectedHashRaw = c.req.header("x-audio-sha256")?.trim().toLowerCase();
+    const expectedHash =
+      expectedHashRaw && expectedHashRaw.length > 0 ? expectedHashRaw : undefined;
+    if (expectedHash && !/^[0-9a-f]{64}$/.test(expectedHash)) {
+      return c.json({ error: "Invalid X-Audio-Sha256 header" }, 400);
+    }
+
+    const contentLengthHeader = c.req.header("content-length")?.trim();
+    let declaredLen: number | null = null;
     if (contentLengthHeader) {
-      const declaredLen = Number(contentLengthHeader);
-      if (Number.isFinite(declaredLen) && declaredLen > MAX_AUDIO_BYTES) {
+      if (!/^\d+$/.test(contentLengthHeader)) {
+        return c.json({ error: "Invalid Content-Length header" }, 400);
+      }
+      declaredLen = Number(contentLengthHeader);
+      if (!Number.isSafeInteger(declaredLen)) {
+        return c.json({ error: "Invalid Content-Length header" }, 400);
+      }
+      if (declaredLen === 0) {
+        return c.json({ error: "Audio body must not be empty" }, 400);
+      }
+      if (declaredLen > MAX_AUDIO_BYTES) {
         return c.json(
           { error: `Audio payload exceeds maximum size of ${MAX_AUDIO_BYTES} bytes` },
           413,
@@ -281,25 +333,9 @@ chapterAudioRoutes.put(
       }
     }
 
-    const audioBuffer = await c.req.arrayBuffer();
-    const sizeBytes = audioBuffer.byteLength;
-    if (sizeBytes === 0) {
+    const rawBody = c.req.raw.body;
+    if (!rawBody) {
       return c.json({ error: "Audio body must not be empty" }, 400);
-    }
-    if (sizeBytes > MAX_AUDIO_BYTES) {
-      return c.json(
-        { error: `Audio payload exceeds maximum size of ${MAX_AUDIO_BYTES} bytes` },
-        413,
-      );
-    }
-
-    const sha256Hash = await sha256BytesHex(audioBuffer);
-    const expectedHash = c.req.header("x-audio-sha256")?.trim().toLowerCase();
-    if (expectedHash && expectedHash !== sha256Hash) {
-      return c.json(
-        { error: "Uploaded audio SHA-256 does not match X-Audio-Sha256 header" },
-        400,
-      );
     }
 
     const audioFormat = ttsStage.audio_format;
@@ -308,55 +344,201 @@ chapterAudioRoutes.put(
     const nowSec = unixNow();
     const expiresAt = nowSec + (ttlSeconds ?? DEFAULT_AUDIO_TTL_SECONDS);
 
-    await c.env.BUCKET.put(r2Key, audioBuffer, {
-      httpMetadata: {
-        contentType,
-      },
-      customMetadata: {
-        novel_id: novelId,
-        pipeline_id: pipelineId,
-        chapter_number: String(chapterNumber),
-        tts_stage_id: ttsStage.id,
-        sha256: sha256Hash,
-      },
-    });
+    let sizeBytes: number;
+    let sha256Hash: string;
 
-    const existing = existingRes.results[0] as { id: string; r2_key: string } | undefined;
-    const audioId = existing?.id ?? crypto.randomUUID();
+    if (declaredLen !== null) {
+      const [hashBranch, uploadBranch] = rawBody.tee();
+      const digestStream = new crypto.DigestStream("SHA-256");
+      const { stream: capStream } = createByteCapStream(MAX_AUDIO_BYTES);
+      const fixedStream = new FixedLengthStream(declaredLen);
 
-    if (existing) {
-      await c.env.DB.prepare(
-        `UPDATE chapter_audio
-         SET tts_stage_id = ?, r2_key = ?, sha256_hash = ?, size_bytes = ?,
-             expires_at = ?, created_at = ?
-         WHERE id = ?`,
-      )
-        .bind(ttsStage.id, r2Key, sha256Hash, sizeBytes, expiresAt, nowSec, audioId)
-        .run();
+      const hashPromise = hashBranch
+        .pipeTo(digestStream)
+        .then(() => digestStream.digest)
+        .then((buf) => bytesToHex(buf));
 
-      if (existing.r2_key !== r2Key) {
-        await c.env.BUCKET.delete(existing.r2_key).catch(() => {});
+      const pipePromise = uploadBranch.pipeThrough(capStream).pipeTo(fixedStream.writable);
+      const putPromise = c.env.BUCKET.put(r2Key, fixedStream.readable, {
+        ...(expectedHash ? { sha256: expectedHash } : {}),
+        httpMetadata: {
+          contentType,
+        },
+        customMetadata: {
+          novel_id: novelId,
+          pipeline_id: pipelineId,
+          chapter_number: String(chapterNumber),
+          tts_stage_id: ttsStage.id,
+          ...(expectedHash ? { sha256: expectedHash } : {}),
+        },
+      });
+
+      const [hashRes, pipeRes, putRes] = await Promise.allSettled([
+        hashPromise,
+        pipePromise,
+        putPromise,
+      ]);
+
+      if (
+        (pipeRes.status === "rejected" && pipeRes.reason instanceof PayloadTooLargeError) ||
+        (putRes.status === "rejected" && putRes.reason instanceof PayloadTooLargeError)
+      ) {
+        return c.json(
+          { error: `Audio payload exceeds maximum size of ${MAX_AUDIO_BYTES} bytes` },
+          413,
+        );
+      }
+
+      if (putRes.status === "rejected") {
+        if (expectedHash) {
+          const actualHash = hashRes.status === "fulfilled" ? hashRes.value : null;
+          if (actualHash && actualHash !== expectedHash) {
+            return c.json(
+              { error: "Uploaded audio SHA-256 does not match X-Audio-Sha256 header" },
+              400,
+            );
+          }
+          const msg =
+            putRes.reason instanceof Error ? putRes.reason.message : String(putRes.reason);
+          if (/sha-?256|checksum|digest/i.test(msg)) {
+            return c.json(
+              { error: "Uploaded audio SHA-256 does not match X-Audio-Sha256 header" },
+              400,
+            );
+          }
+        }
+        if (pipeRes.status === "rejected" && pipeRes.reason instanceof TypeError) {
+          return c.json({ error: "Audio body length did not match Content-Length header" }, 400);
+        }
+        throw putRes.reason;
+      }
+
+      if (pipeRes.status === "rejected") {
+        await c.env.BUCKET.delete(r2Key).catch(() => {});
+        if (pipeRes.reason instanceof TypeError) {
+          return c.json({ error: "Audio body length did not match Content-Length header" }, 400);
+        }
+        throw pipeRes.reason;
+      }
+
+      if (hashRes.status === "rejected") {
+        await c.env.BUCKET.delete(r2Key).catch(() => {});
+        throw hashRes.reason;
+      }
+
+      sha256Hash = hashRes.value;
+      sizeBytes = declaredLen;
+
+      if (expectedHash && expectedHash !== sha256Hash) {
+        await c.env.BUCKET.delete(r2Key).catch(() => {});
+        return c.json(
+          { error: "Uploaded audio SHA-256 does not match X-Audio-Sha256 header" },
+          400,
+        );
       }
     } else {
-      await c.env.DB.prepare(
-        `INSERT INTO chapter_audio (
-           id, novel_id, chapter_number, pipeline_id, tts_stage_id,
-           r2_key, sha256_hash, size_bytes, expires_at, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      const { stream: capStream, getTotalBytes } = createByteCapStream(MAX_AUDIO_BYTES);
+      const [hashBranch, bufferBranch] = rawBody.pipeThrough(capStream).tee();
+      const digestStream = new crypto.DigestStream("SHA-256");
+
+      const hashPromise = hashBranch
+        .pipeTo(digestStream)
+        .then(() => digestStream.digest)
+        .then((buf) => bytesToHex(buf));
+
+      const chunksPromise = (async () => {
+        const reader = bufferBranch.getReader();
+        const chunks: Uint8Array[] = [];
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) chunks.push(value);
+          }
+        } finally {
+          reader.releaseLock();
+        }
+        return chunks;
+      })();
+
+      const [hashRes, chunksRes] = await Promise.allSettled([hashPromise, chunksPromise]);
+
+      if (
+        (hashRes.status === "rejected" && hashRes.reason instanceof PayloadTooLargeError) ||
+        (chunksRes.status === "rejected" && chunksRes.reason instanceof PayloadTooLargeError)
+      ) {
+        return c.json(
+          { error: `Audio payload exceeds maximum size of ${MAX_AUDIO_BYTES} bytes` },
+          413,
+        );
+      }
+      if (hashRes.status === "rejected") throw hashRes.reason;
+      if (chunksRes.status === "rejected") throw chunksRes.reason;
+
+      sizeBytes = getTotalBytes();
+      if (sizeBytes === 0) {
+        return c.json({ error: "Audio body must not be empty" }, 400);
+      }
+
+      sha256Hash = hashRes.value;
+      if (expectedHash && expectedHash !== sha256Hash) {
+        return c.json(
+          { error: "Uploaded audio SHA-256 does not match X-Audio-Sha256 header" },
+          400,
+        );
+      }
+
+      const audioBytes = concatChunks(chunksRes.value, sizeBytes);
+      await c.env.BUCKET.put(r2Key, audioBytes, {
+        sha256: sha256Hash,
+        httpMetadata: {
+          contentType,
+        },
+        customMetadata: {
+          novel_id: novelId,
+          pipeline_id: pipelineId,
+          chapter_number: String(chapterNumber),
+          tts_stage_id: ttsStage.id,
+          sha256: sha256Hash,
+        },
+      });
+    }
+
+    const existing = existingRes.results[0] as { id: string; r2_key: string } | undefined;
+    const candidateId = crypto.randomUUID();
+
+    const upserted = await c.env.DB.prepare(
+      `INSERT INTO chapter_audio (
+         id, novel_id, chapter_number, pipeline_id, tts_stage_id,
+         r2_key, sha256_hash, size_bytes, expires_at, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(novel_id, pipeline_id, chapter_number) DO UPDATE SET
+         tts_stage_id = excluded.tts_stage_id,
+         r2_key = excluded.r2_key,
+         sha256_hash = excluded.sha256_hash,
+         size_bytes = excluded.size_bytes,
+         expires_at = excluded.expires_at,
+         created_at = excluded.created_at
+       RETURNING id`,
+    )
+      .bind(
+        candidateId,
+        novelId,
+        chapterNumber,
+        pipelineId,
+        ttsStage.id,
+        r2Key,
+        sha256Hash,
+        sizeBytes,
+        expiresAt,
+        nowSec,
       )
-        .bind(
-          audioId,
-          novelId,
-          chapterNumber,
-          pipelineId,
-          ttsStage.id,
-          r2Key,
-          sha256Hash,
-          sizeBytes,
-          expiresAt,
-          nowSec,
-        )
-        .run();
+      .first<{ id: string }>();
+
+    const audioId = upserted?.id ?? candidateId;
+
+    if (existing && existing.r2_key !== r2Key) {
+      await c.env.BUCKET.delete(existing.r2_key).catch(() => {});
     }
 
     logEvent("chapter_audio_uploaded", {
@@ -428,7 +610,7 @@ chapterAudioRoutes.get(
 
     if (rangeHeader) {
       const rangeResult = parseRangeHeader(rangeHeader, totalSize);
-      if (rangeResult === "invalid" || rangeResult === "unsatisfiable") {
+      if (rangeResult === "unsatisfiable") {
         return new Response(null, {
           status: 416,
           headers: {
@@ -436,7 +618,9 @@ chapterAudioRoutes.get(
           },
         });
       }
-      parsedRange = rangeResult;
+      if (rangeResult !== "invalid") {
+        parsedRange = rangeResult;
+      }
     }
 
     const object = parsedRange

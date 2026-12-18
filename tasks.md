@@ -29,7 +29,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 - [x] **T1.3 `fix(edge): validate regex rules on create, fix $0 replacement, fix AI template injection`**
   - Share regex syntax/flag validation (`i`, `m`, `s`) between `apps/edge/workers/api/stages/regex/routes.ts` and `apps/edge/workers/api/novels/download/routes.ts`; fix `$0` handling; make `renderPromptTemplate()` in `apps/edge/workers/api/ai/run/routes.ts` single-pass so `{{text}}` inside `chapter_title` isn't expanded.
   - Verify: `apps/edge/test/stages.test.ts`, `apps/edge/test/novel-download.test.ts`, `apps/edge/test/ai.test.ts`.
-- [ ] **T1.4 `fix(edge): stream audio uploads to R2 and fix upload race & format validation`**
+- [x] **T1.4 `fix(edge): stream audio uploads to R2 and fix upload race & format validation`**
   - In `apps/edge/workers/api/novels/audio/routes.ts`: replace `c.req.arrayBuffer()` with streaming upload (`FixedLengthStream` + byte-cap `TransformStream` + `crypto.DigestStream("SHA-256")` / `R2PutOptions.sha256`), use atomic `INSERT ... ON CONFLICT DO UPDATE`, return `200` on malformed `Range` headers per RFC 9110, and restrict `audio_format` to an allowlist in `apps/edge/workers/api/stages/tts/routes.ts`.
   - Verify: `apps/edge/test/audio.test.ts`.
 - [ ] **T1.5 `fix(edge): use env.AI.gateway() binding in Gemini provider with try/catch & timeout`**

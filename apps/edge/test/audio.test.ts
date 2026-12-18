@@ -367,4 +367,81 @@ describe("chapter audio R2 upload, streaming, listing, deletion, and receipt lin
     );
     expect(missingAudioRes.status).toBe(404);
   });
+
+  it("streams uploads with Content-Length, upserts atomically preserving id, and returns 200 on malformed Range", async () => {
+    await seedAudioFixtures();
+
+    const firstBytes = new TextEncoder().encode("OggS-first-stream-payload");
+    const firstHash = await sha256BytesHex(firstBytes);
+
+    const firstRes = await exports.default.fetch(
+      "https://example.com/novels/novel-audio/chapters/1/audio?pipeline_id=pipe-tts",
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "Content-Type": "audio/ogg; codecs=opus",
+          "Content-Length": String(firstBytes.byteLength),
+          "X-Audio-Sha256": firstHash,
+          "CF-Connecting-IP": "198.51.100.124",
+        },
+        body: firstBytes,
+      },
+    );
+    expect(firstRes.status).toBe(201);
+    const firstBody = (await firstRes.json()) as { id: string; sha256_hash: string; size_bytes: number };
+    expect(firstBody.sha256_hash).toBe(firstHash);
+    expect(firstBody.size_bytes).toBe(firstBytes.byteLength);
+
+    const secondBytes = new TextEncoder().encode("OggS-second-updated-stream-payload-123");
+    const secondHash = await sha256BytesHex(secondBytes);
+
+    const secondRes = await exports.default.fetch(
+      "https://example.com/novels/novel-audio/chapters/1/audio?pipeline_id=pipe-tts",
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "Content-Type": "audio/ogg; codecs=opus",
+          "Content-Length": String(secondBytes.byteLength),
+          "X-Audio-Sha256": secondHash,
+          "CF-Connecting-IP": "198.51.100.124",
+        },
+        body: secondBytes,
+      },
+    );
+    expect(secondRes.status).toBe(201);
+    const secondBody = (await secondRes.json()) as { id: string; sha256_hash: string; size_bytes: number };
+    expect(secondBody.id).toBe(firstBody.id);
+    expect(secondBody.sha256_hash).toBe(secondHash);
+    expect(secondBody.size_bytes).toBe(secondBytes.byteLength);
+
+    const malformedRangeRes = await exports.default.fetch(
+      "https://example.com/novels/novel-audio/chapters/1/audio?pipeline_id=pipe-tts",
+      {
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          Range: "items=0-5",
+          "CF-Connecting-IP": "198.51.100.124",
+        },
+      },
+    );
+    expect(malformedRangeRes.status).toBe(200);
+    expect(await malformedRangeRes.text()).toBe("OggS-second-updated-stream-payload-123");
+
+    const badHashRes = await exports.default.fetch(
+      "https://example.com/novels/novel-audio/chapters/1/audio?pipeline_id=pipe-tts",
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "Content-Length": String(secondBytes.byteLength),
+          "X-Audio-Sha256": "0".repeat(64),
+          "CF-Connecting-IP": "198.51.100.124",
+        },
+        body: secondBytes,
+      },
+    );
+    expect(badHashRes.status).toBe(400);
+  });
 });
