@@ -373,4 +373,79 @@ describe("work pull/complete/fail proxy API", () => {
     ).first<{ failure_id: string | null }>();
     expect(receiptRow?.failure_id).toBe(permBody.failure_id);
   });
+
+  it("overwrites a prior failure receipt on text-only /work/complete and accepts unknown failed_stage_type on /work/fail", async () => {
+    await seedNovelAndPipeline();
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ success: true, result: { ackCount: 1, retryCount: 0 } }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+    );
+
+    const failRes = await app.fetch(
+      new Request("https://example.com/work/fail", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.116",
+        },
+        body: JSON.stringify({
+          lease_id: "lease-unknown-stage",
+          novel_id: "novel-1",
+          pipeline_id: "pipe-1",
+          chapter_number: 1,
+          error_message: "Unsupported stage type",
+          failed_stage_type: "custom_stage",
+          failed_step_order: 1,
+          permanent: true,
+        }),
+      }),
+      { ...env, ...QUEUE_ENV_OVERRIDES },
+    );
+    expect(failRes.status).toBe(200);
+    const failBody = (await failRes.json()) as { failure_id: string };
+
+    const failureRow = await env.DB.prepare(
+      "SELECT failed_stage_type FROM chapter_failures WHERE id = ?",
+    )
+      .bind(failBody.failure_id)
+      .first<{ failed_stage_type: string | null }>();
+    expect(failureRow?.failed_stage_type).toBe("CUSTOM_STAGE");
+
+    const beforeReceipt = await env.DB.prepare(
+      "SELECT audio_id, failure_id FROM chapter_receipts WHERE novel_id = 'novel-1' AND pipeline_id = 'pipe-1' AND chapter_number = 1",
+    ).first<{ audio_id: string | null; failure_id: string | null }>();
+    expect(beforeReceipt?.failure_id).toBe(failBody.failure_id);
+    expect(beforeReceipt?.audio_id).toBeNull();
+
+    const completeRes = await app.fetch(
+      new Request("https://example.com/work/complete", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.116",
+        },
+        body: JSON.stringify({
+          lease_id: "lease-text-complete",
+          novel_id: "novel-1",
+          pipeline_id: "pipe-1",
+          chapter_number: 1,
+          audio_id: null,
+        }),
+      }),
+      { ...env, ...QUEUE_ENV_OVERRIDES },
+    );
+    expect(completeRes.status).toBe(200);
+
+    const afterReceipt = await env.DB.prepare(
+      "SELECT audio_id, failure_id FROM chapter_receipts WHERE novel_id = 'novel-1' AND pipeline_id = 'pipe-1' AND chapter_number = 1",
+    ).first<{ audio_id: string | null; failure_id: string | null }>();
+    expect(afterReceipt?.audio_id).toBeNull();
+    expect(afterReceipt?.failure_id).toBeNull();
+  });
 });

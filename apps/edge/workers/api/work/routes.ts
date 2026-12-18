@@ -7,7 +7,7 @@ import { logError, logEvent, unixNow } from "../utils";
 import {
   nonEmptyTrimmedString,
   nullishDefault,
-  stageTypeSchema,
+  optionalNullableTrimmedString,
   validateJson,
 } from "../validation";
 import { runWindowFeeder, type FeedResult } from "../../../shared/window-feeder";
@@ -21,6 +21,8 @@ const MAX_ATTEMPTS = 3;
 const DEFAULT_RETRY_DELAY_SECONDS = 30;
 const MAX_RETRY_DELAY_SECONDS = 43_200;
 const MAX_ERROR_MESSAGE_LENGTH = 2000;
+const MAX_STAGE_TYPE_LENGTH = 64;
+const QUEUE_API_TIMEOUT_MS = 15_000;
 
 interface QueueProxyConfig {
   accountId: string;
@@ -81,7 +83,9 @@ const completeWorkSchema = workLeaseBaseSchema.extend({
 
 const failWorkSchema = workLeaseBaseSchema.extend({
   error_message: nonEmptyTrimmedString().transform((msg) => msg.slice(0, MAX_ERROR_MESSAGE_LENGTH)),
-  failed_stage_type: nullishDefault(stageTypeSchema, null),
+  failed_stage_type: optionalNullableTrimmedString(MAX_STAGE_TYPE_LENGTH).transform((v) =>
+    v ? v.toUpperCase() : null,
+  ),
   failed_step_order: nullishDefault(z.int().min(1), null),
   attempts: nullishDefault(z.int().min(1), 1),
   permanent: nullishDefault(z.boolean(), false),
@@ -129,6 +133,7 @@ async function callCloudflareQueueApi<T>(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(QUEUE_API_TIMEOUT_MS),
     });
   } catch (err) {
     return {
@@ -210,7 +215,7 @@ async function finalizeReceiptAndAck(
   } = params;
 
   const receiptStmt =
-    audioId !== null
+    failureId === null
       ? c.env.DB.prepare(
           `INSERT INTO chapter_receipts (novel_id, pipeline_id, chapter_number, audio_id, failure_id, completed_at)
            VALUES (?, ?, ?, ?, NULL, ?)

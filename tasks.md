@@ -23,7 +23,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - In `apps/edge/shared/window-feeder.ts`: prune stale `chapter_dispatches` past a TTL, claim slots via `INSERT OR IGNORE ... RETURNING` *before* `workQueue.sendBatch()`, cap `batchLimit` at `MAX_QUEUE_BATCH_SIZE` (`100`), and batch cursor completion + promotion atomically.
   - Clear cursor dispatches in `DELETE /cursors/:id` (`apps/edge/workers/api/cursors/routes.ts`).
   - Verify: `npm --prefix apps/edge test` (add tests for stale dispatch expiry, cap at 100, and delete cleanup).
-- [ ] **T1.2 `fix(edge): fix text-only completion receipts and /work/fail edge cases`**
+- [x] **T1.2 `fix(edge): fix text-only completion receipts and /work/fail edge cases`**
   - In `apps/edge/workers/api/work/routes.ts`: branch `finalizeReceiptAndAck` on `failureId === null` (not `audioId !== null`); accept unknown/nullable `failed_stage_type` (fixes worker 400 on `UnsupportedStageError`); add `AbortSignal.timeout` on queue API `fetch()`.
   - Verify: `apps/edge/test/work.test.ts` covering text-only completion overwriting a prior failure receipt.
 - [ ] **T1.3 `fix(edge): validate regex rules on create, fix $0 replacement, fix AI template injection`**
