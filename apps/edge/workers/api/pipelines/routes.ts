@@ -1,22 +1,18 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAnyRole, type AppEnv } from "../auth/middleware";
+import { chunkedInQuery } from "../db";
 import { paginateQuery, validatePagination } from "../pagination";
+import { formatPipelineStep, type PipelineStepRow } from "../stages/formatters";
+import { logEvent, unixNow } from "../utils";
 import {
-  logEvent,
-  parseJsonArray,
-  parseJsonRecord,
-  trimmedParam,
-  unixNow,
-} from "../utils";
-import {
+  idParam,
   nonEmptyTrimmedString,
   optionalNullableTrimmedString,
   stageTypeSchema,
   validateJson,
   type StageType,
 } from "../validation";
-import type { RegexRule } from "../stages/regex/routes";
 
 const MAX_NAME_LENGTH = 200;
 const MAX_DESCRIPTION_LENGTH = 500;
@@ -41,25 +37,6 @@ interface PipelineRow {
   name: string;
   description: string | null;
   created_at: number;
-}
-
-interface PipelineStepRow {
-  step_order: number;
-  stage_type: StageType;
-  stage_id: string;
-  stage_name: string | null;
-  regex_rules_json: string | null;
-  ai_provider: string | null;
-  ai_model_name: string | null;
-  ai_system_prompt: string | null;
-  ai_user_prompt_template: string | null;
-  ai_temperature: number | null;
-  tts_engine_id: string | null;
-  tts_model_name: string | null;
-  tts_sample_rate_hz: number | null;
-  tts_bitrate_kbps: number | null;
-  tts_audio_format: string | null;
-  tts_config_json: string | null;
 }
 
 const STAGE_TABLES: Record<StageType, string> = {
@@ -124,41 +101,26 @@ pipelineRoutes.post("/", requireAdmin, validateJson(createPipelineSchema), async
   const { name, description, steps: validatedSteps } = c.req.valid("json");
 
   // Verify every referenced stage exists in its table before inserting.
-  const idsByType: Record<StageType, Set<string>> = {
-    REGEX: new Set(),
-    AI: new Set(),
-    TTS: new Set(),
-  };
-  for (const step of validatedSteps) {
-    idsByType[step.stage_type].add(step.stage_id);
-  }
-
-  const checkTypes: StageType[] = [];
-  const checkStmts: D1PreparedStatement[] = [];
-  for (const stageType of ["REGEX", "AI", "TTS"] as const) {
-    const ids = [...idsByType[stageType]];
-    if (ids.length === 0) continue;
-    const placeholders = ids.map(() => "?").join(", ");
-    checkTypes.push(stageType);
-    checkStmts.push(
-      c.env.DB.prepare(
-        `SELECT id FROM ${STAGE_TABLES[stageType]} WHERE id IN (${placeholders})`,
-      ).bind(...ids),
-    );
-  }
-
-  const checkResults = await c.env.DB.batch(checkStmts);
   const existingByType: Record<StageType, Set<string>> = {
     REGEX: new Set(),
     AI: new Set(),
     TTS: new Set(),
   };
-  for (let i = 0; i < checkTypes.length; i++) {
-    const rows = checkResults[i].results as Array<{ id: string }>;
-    for (const row of rows) {
-      existingByType[checkTypes[i]].add(row.id);
-    }
-  }
+  await Promise.all(
+    (["REGEX", "AI", "TTS"] as const).map(async (stageType) => {
+      const ids = validatedSteps
+        .filter((step) => step.stage_type === stageType)
+        .map((step) => step.stage_id);
+      const rows = await chunkedInQuery<{ id: string }>(c.env.DB, {
+        buildSql: (placeholders) =>
+          `SELECT id FROM ${STAGE_TABLES[stageType]} WHERE id IN (${placeholders})`,
+        values: ids,
+      });
+      for (const row of rows) {
+        existingByType[stageType].add(row.id);
+      }
+    }),
+  );
 
   for (const step of validatedSteps) {
     if (!existingByType[step.stage_type].has(step.stage_id)) {
@@ -238,11 +200,8 @@ pipelineRoutes.get("/", requireAnyRole, validatePagination, async (c) => {
   });
 });
 
-pipelineRoutes.get("/:id", requireAnyRole, async (c) => {
-  const pipelineId = trimmedParam(c, "id");
-  if (!pipelineId) {
-    return c.json({ error: "Pipeline not found" }, 404);
-  }
+pipelineRoutes.get("/:id", requireAnyRole, idParam("Pipeline not found"), async (c) => {
+  const pipelineId = c.get("resourceId");
 
   const [pipelineRes, stepsRes] = await c.env.DB.batch([
     c.env.DB.prepare(
@@ -283,40 +242,7 @@ pipelineRoutes.get("/:id", requireAnyRole, async (c) => {
     return c.json({ error: "Pipeline not found" }, 404);
   }
 
-  const steps = (stepsRes.results as PipelineStepRow[]).map((row) => {
-    let config: Record<string, unknown>;
-    if (row.stage_type === "REGEX") {
-      config = {
-        rules: parseJsonArray<RegexRule>(row.regex_rules_json),
-      };
-    } else if (row.stage_type === "AI") {
-      config = {
-        provider: row.ai_provider,
-        model_name: row.ai_model_name,
-        system_prompt: row.ai_system_prompt,
-        user_prompt_template: row.ai_user_prompt_template,
-        temperature: row.ai_temperature,
-      };
-    } else {
-      config = {
-        engine_id: row.tts_engine_id,
-        model_name: row.tts_model_name,
-        sample_rate_hz:
-          row.tts_sample_rate_hz === null ? null : Number(row.tts_sample_rate_hz),
-        bitrate_kbps: row.tts_bitrate_kbps === null ? null : Number(row.tts_bitrate_kbps),
-        audio_format: row.tts_audio_format,
-        config: parseJsonRecord(row.tts_config_json),
-      };
-    }
-
-    return {
-      step_order: Number(row.step_order),
-      stage_type: row.stage_type,
-      stage_id: row.stage_id,
-      stage_name: row.stage_name,
-      config,
-    };
-  });
+  const steps = (stepsRes.results as PipelineStepRow[]).map(formatPipelineStep);
 
   return c.json({
     id: pipeline.id,

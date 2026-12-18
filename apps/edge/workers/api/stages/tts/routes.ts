@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAnyRole, type AppEnv } from "../../auth/middleware";
 import { paginateQuery, validatePagination } from "../../pagination";
-import { isUniqueConstraintError, logEvent, parseJsonRecord, unixNow } from "../../utils";
+import { isUniqueConstraintError, logEvent, unixNow } from "../../utils";
 import {
   jsonObjectSchema,
   nonEmptyTrimmedString,
@@ -11,6 +11,12 @@ import {
   trimmedEnum,
   validateJson,
 } from "../../validation";
+import {
+  formatTtsEngine,
+  formatTtsStage,
+  type TtsEngineRow,
+  type TtsStageRow,
+} from "../formatters";
 
 const MAX_ENGINE_ID_LENGTH = 100;
 const ENGINE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/;
@@ -37,26 +43,6 @@ const MIN_BITRATE_KBPS = 8;
 const MAX_BITRATE_KBPS = 512;
 
 const DEFAULT_AUDIO_FORMAT = "opus";
-
-interface TtsEngineRow {
-  id: string;
-  name: string;
-  description: string | null;
-  param_schema_json: string;
-  created_at: number;
-}
-
-interface TtsStageRow {
-  id: string;
-  name: string;
-  engine_id: string;
-  model_name: string;
-  sample_rate_hz: number;
-  bitrate_kbps: number;
-  audio_format: string;
-  config_json: string;
-  created_at: number;
-}
 
 const createTtsEngineSchema = z.object({
   id: z
@@ -92,30 +78,6 @@ const createTtsStageSchema = z.object({
   ),
   config: nullishDefault(jsonObjectSchema, {}),
 });
-
-function formatTtsEngine(row: TtsEngineRow) {
-  return {
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    param_schema: parseJsonRecord(row.param_schema_json),
-    created_at: row.created_at,
-  };
-}
-
-function formatTtsStage(row: TtsStageRow) {
-  return {
-    id: row.id,
-    name: row.name,
-    engine_id: row.engine_id,
-    model_name: row.model_name,
-    sample_rate_hz: Number(row.sample_rate_hz),
-    bitrate_kbps: Number(row.bitrate_kbps),
-    audio_format: row.audio_format,
-    config: parseJsonRecord(row.config_json),
-    created_at: row.created_at,
-  };
-}
 
 export const ttsStageRoutes = new Hono<AppEnv>();
 

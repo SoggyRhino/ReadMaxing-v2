@@ -7,8 +7,9 @@ import {
   paginationQueryFields,
   toPaginationParams,
 } from "../../pagination";
-import { logEvent, trimmedParam, unixNow } from "../../utils";
+import { logEvent, unixNow } from "../../utils";
 import {
+  idParam,
   nonEmptyTrimmedString,
   positiveIntStringSchema,
   validateParam,
@@ -191,11 +192,10 @@ function parseRangeHeader(
 
 export const novelAudioRoutes = new Hono<AppEnv>();
 
+novelAudioRoutes.use("*", idParam("Novel not found"));
+
 novelAudioRoutes.get("/", requireAnyRole, validateQuery(listAudioQuerySchema), async (c) => {
-  const novelId = trimmedParam(c, "id");
-  if (!novelId) {
-    return c.json({ error: "Novel not found" }, 404);
-  }
+  const novelId = c.get("resourceId");
 
   const { page, limit, offset, pipelineId } = c.req.valid("query");
 
@@ -238,16 +238,15 @@ novelAudioRoutes.get("/", requireAnyRole, validateQuery(listAudioQuerySchema), a
 
 export const chapterAudioRoutes = new Hono<AppEnv>();
 
+chapterAudioRoutes.use("*", idParam("Novel not found"));
+
 chapterAudioRoutes.put(
   "/",
   requireAnyRole,
   validateParam(chapterNumberParamSchema),
   validateQuery(uploadAudioQuerySchema),
   async (c) => {
-    const novelId = trimmedParam(c, "id");
-    if (!novelId) {
-      return c.json({ error: "Novel not found" }, 404);
-    }
+    const novelId = c.get("resourceId");
 
     const { chapterNumber } = c.req.valid("param");
     const {
@@ -579,10 +578,7 @@ chapterAudioRoutes.get(
   validateParam(chapterNumberParamSchema),
   validateQuery(pipelineQuerySchema),
   async (c) => {
-    const novelId = trimmedParam(c, "id");
-    if (!novelId) {
-      return c.json({ error: "Novel not found" }, 404);
-    }
+    const novelId = c.get("resourceId");
 
     const { chapterNumber } = c.req.valid("param");
     const { pipeline_id: pipelineId } = c.req.valid("query");
@@ -660,10 +656,7 @@ chapterAudioRoutes.delete(
   validateParam(chapterNumberParamSchema),
   validateQuery(pipelineQuerySchema),
   async (c) => {
-    const novelId = trimmedParam(c, "id");
-    if (!novelId) {
-      return c.json({ error: "Novel not found" }, 404);
-    }
+    const novelId = c.get("resourceId");
 
     const { chapterNumber } = c.req.valid("param");
     const { pipeline_id: pipelineId } = c.req.valid("query");

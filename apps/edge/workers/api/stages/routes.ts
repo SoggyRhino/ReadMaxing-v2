@@ -1,68 +1,10 @@
 import { Hono } from "hono";
 import { requireAnyRole, type AppEnv } from "../auth/middleware";
 import { paginateQuery, validatePagination } from "../pagination";
-import { parseJsonArray, parseJsonRecord } from "../utils";
-import type { StageType } from "../validation";
 import { aiStageRoutes } from "./ai/routes";
-import { regexStageRoutes, type RegexRule } from "./regex/routes";
+import { formatUnifiedStage, type UnifiedStageRow } from "./formatters";
+import { regexStageRoutes } from "./regex/routes";
 import { ttsStageRoutes } from "./tts/routes";
-
-interface UnifiedStageRow {
-  id: string;
-  type: StageType;
-  name: string;
-  rules_json: string | null;
-  provider: string | null;
-  engine_id: string | null;
-  model_name: string | null;
-  system_prompt: string | null;
-  user_prompt_template: string | null;
-  temperature: number | null;
-  sample_rate_hz: number | null;
-  bitrate_kbps: number | null;
-  audio_format: string | null;
-  config_json: string | null;
-  created_at: number;
-}
-
-function formatUnifiedStage(row: UnifiedStageRow) {
-  if (row.type === "REGEX") {
-    return {
-      id: row.id,
-      type: "REGEX" as const,
-      name: row.name,
-      rules: parseJsonArray<RegexRule>(row.rules_json),
-      created_at: row.created_at,
-    };
-  }
-
-  if (row.type === "AI") {
-    return {
-      id: row.id,
-      type: "AI" as const,
-      name: row.name,
-      provider: row.provider,
-      model_name: row.model_name,
-      system_prompt: row.system_prompt,
-      user_prompt_template: row.user_prompt_template,
-      temperature: row.temperature,
-      created_at: row.created_at,
-    };
-  }
-
-  return {
-    id: row.id,
-    type: "TTS" as const,
-    name: row.name,
-    engine_id: row.engine_id,
-    model_name: row.model_name,
-    sample_rate_hz: row.sample_rate_hz === null ? null : Number(row.sample_rate_hz),
-    bitrate_kbps: row.bitrate_kbps === null ? null : Number(row.bitrate_kbps),
-    audio_format: row.audio_format,
-    config: parseJsonRecord(row.config_json),
-    created_at: row.created_at,
-  };
-}
 
 export const stageRoutes = new Hono<AppEnv>();
 

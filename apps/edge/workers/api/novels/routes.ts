@@ -1,9 +1,11 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAnyRole, type AppEnv } from "../auth/middleware";
+import { chunkedInsert } from "../db";
 import { paginateQuery, validatePagination } from "../pagination";
-import { logEvent, safeJsonParse, trimmedParam, unixNow } from "../utils";
+import { logEvent, safeJsonParse, unixNow } from "../utils";
 import {
+  idParam,
   jsonObjectSchema,
   nonEmptyTrimmedString,
   nullishDefault,
@@ -18,12 +20,7 @@ const MAX_TITLE_LENGTH = 500;
 const MAX_AUTHOR_LENGTH = 300;
 const MAX_CHAPTER_TITLE_LENGTH = 500;
 
-// D1 allows up to 100 bound parameters per SQL statement.
-// Each chapter row binds 6 values: (id, novel_id, chapter_number, chapter_title, raw_content, created_at).
-const CHAPTERS_PER_INSERT = 15;
-const MAX_STATEMENTS_PER_BATCH = 100;
-
-interface NovelRow {
+export interface NovelRow {
   id: string;
   title: string;
   author: string | null;
@@ -74,7 +71,7 @@ const createNovelSchema = z
     })),
   }));
 
-function formatNovel(row: NovelRow) {
+export function formatNovel(row: NovelRow) {
   return {
     id: row.id,
     title: row.title,
@@ -83,43 +80,6 @@ function formatNovel(row: NovelRow) {
     chapter_count: Number(row.chapter_count),
     created_at: row.created_at,
   };
-}
-
-function buildChapterInsertStatements(
-  db: D1Database,
-  novelId: string,
-  chapters: readonly ValidatedChapterInput[],
-  createdAt: number,
-): D1PreparedStatement[] {
-  const statements: D1PreparedStatement[] = [];
-
-  for (let i = 0; i < chapters.length; i += CHAPTERS_PER_INSERT) {
-    const chunk = chapters.slice(i, i + CHAPTERS_PER_INSERT);
-    const placeholders = chunk.map(() => "(?, ?, ?, ?, ?, ?)").join(", ");
-    const params: Array<string | number | null> = [];
-
-    for (const ch of chunk) {
-      params.push(
-        crypto.randomUUID(),
-        novelId,
-        ch.chapter_number,
-        ch.chapter_title,
-        ch.raw_content,
-        createdAt,
-      );
-    }
-
-    statements.push(
-      db
-        .prepare(
-          `INSERT INTO chapters (id, novel_id, chapter_number, chapter_title, raw_content, created_at)
-           VALUES ${placeholders}`,
-        )
-        .bind(...params),
-    );
-  }
-
-  return statements;
 }
 
 export const novelRoutes = new Hono<AppEnv>();
@@ -135,27 +95,22 @@ novelRoutes.post("/", requireAdmin, validateJson(createNovelSchema), async (c) =
      VALUES (?, ?, ?, ?, ?)`,
   ).bind(novelId, title, author, metadataJson, nowSec);
 
-  const chapterStmts = buildChapterInsertStatements(c.env.DB, novelId, validatedChapters, nowSec);
-  const allStmts = [insertNovelStmt, ...chapterStmts];
-
-  if (allStmts.length <= MAX_STATEMENTS_PER_BATCH) {
-    await c.env.DB.batch(allStmts);
-  } else {
-    // Execute in chunks with compensating cleanup if a later chunk fails.
-    try {
-      for (let i = 0; i < allStmts.length; i += MAX_STATEMENTS_PER_BATCH) {
-        await c.env.DB.batch(allStmts.slice(i, i + MAX_STATEMENTS_PER_BATCH));
-      }
-    } catch (err) {
-      await c.env.DB.prepare("DELETE FROM novels WHERE id = ?")
-        .bind(novelId)
-        .run()
-        .catch(() => {
-          // Best-effort cleanup; original error is rethrown below.
-        });
-      throw err;
-    }
-  }
+  await chunkedInsert(c.env.DB, {
+    table: "chapters",
+    columns: ["id", "novel_id", "chapter_number", "chapter_title", "raw_content", "created_at"],
+    rows: validatedChapters.map((ch) => [
+      crypto.randomUUID(),
+      novelId,
+      ch.chapter_number,
+      ch.chapter_title,
+      ch.raw_content,
+      nowSec,
+    ]),
+    prefixStatements: [insertNovelStmt],
+    onBatchError: async () => {
+      await c.env.DB.prepare("DELETE FROM novels WHERE id = ?").bind(novelId).run();
+    },
+  });
 
   logEvent("novel_created", {
     novelId,
@@ -203,11 +158,8 @@ novelRoutes.get("/", requireAnyRole, validatePagination, async (c) => {
   });
 });
 
-novelRoutes.get("/:id", requireAnyRole, async (c) => {
-  const novelId = trimmedParam(c, "id");
-  if (!novelId) {
-    return c.json({ error: "Novel not found" }, 404);
-  }
+novelRoutes.get("/:id", requireAnyRole, idParam("Novel not found"), async (c) => {
+  const novelId = c.get("resourceId");
 
   const row = await c.env.DB.prepare(
     `SELECT n.id, n.title, n.author, n.metadata_json, n.created_at,

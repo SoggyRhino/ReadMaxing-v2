@@ -1,8 +1,9 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAnyRole, type AppEnv } from "../auth/middleware";
-import { logEvent, trimmedParam, unixNow } from "../utils";
+import { logEvent, unixNow } from "../utils";
 import {
+  idParam,
   nonEmptyTrimmedString,
   nullishDefault,
   trimmedEnum,
@@ -121,22 +122,37 @@ const ENRICHED_CURSOR_SELECT = `
     n.title AS novel_title,
     n.author AS novel_author,
     p.name AS pipeline_name,
-    (SELECT COUNT(*) FROM chapters ch WHERE ch.novel_id = c.novel_id) AS total_chapters,
-    (SELECT MIN(ch.chapter_number) FROM chapters ch WHERE ch.novel_id = c.novel_id) AS min_chapter,
-    (SELECT MAX(ch.chapter_number) FROM chapters ch WHERE ch.novel_id = c.novel_id) AS max_chapter,
-    (SELECT COUNT(*) FROM chapter_receipts r
-      WHERE r.novel_id = c.novel_id AND r.pipeline_id = c.pipeline_id) AS completed_chapters,
-    (SELECT COUNT(*) FROM chapter_dispatches d
-      WHERE d.novel_id = c.novel_id AND d.pipeline_id = c.pipeline_id
-        AND NOT EXISTS (
-          SELECT 1 FROM chapter_receipts r
-          WHERE r.novel_id = d.novel_id
-            AND r.pipeline_id = d.pipeline_id
-            AND r.chapter_number = d.chapter_number
-        )) AS in_flight_chapters
+    COALESCE(ch.total_chapters, 0) AS total_chapters,
+    ch.min_chapter AS min_chapter,
+    ch.max_chapter AS max_chapter,
+    COALESCE(r.completed_chapters, 0) AS completed_chapters,
+    COALESCE(inf.in_flight_chapters, 0) AS in_flight_chapters
   FROM novel_cursors c
   JOIN novels n ON n.id = c.novel_id
   JOIN pipelines p ON p.id = c.pipeline_id
+  LEFT JOIN (
+    SELECT novel_id,
+           COUNT(*) AS total_chapters,
+           MIN(chapter_number) AS min_chapter,
+           MAX(chapter_number) AS max_chapter
+    FROM chapters
+    GROUP BY novel_id
+  ) ch ON ch.novel_id = c.novel_id
+  LEFT JOIN (
+    SELECT novel_id, pipeline_id, COUNT(*) AS completed_chapters
+    FROM chapter_receipts
+    GROUP BY novel_id, pipeline_id
+  ) r ON r.novel_id = c.novel_id AND r.pipeline_id = c.pipeline_id
+  LEFT JOIN (
+    SELECT d.novel_id, d.pipeline_id, COUNT(*) AS in_flight_chapters
+    FROM chapter_dispatches d
+    LEFT JOIN chapter_receipts cr
+      ON cr.novel_id = d.novel_id
+     AND cr.pipeline_id = d.pipeline_id
+     AND cr.chapter_number = d.chapter_number
+    WHERE cr.novel_id IS NULL
+    GROUP BY d.novel_id, d.pipeline_id
+  ) inf ON inf.novel_id = c.novel_id AND inf.pipeline_id = c.pipeline_id
 `;
 
 const CURSOR_ORDER_BY = `
@@ -228,11 +244,8 @@ cursorRoutes.get("/", requireAnyRole, async (c) => {
   });
 });
 
-cursorRoutes.get("/:id", requireAnyRole, async (c) => {
-  const cursorId = trimmedParam(c, "id");
-  if (!cursorId) {
-    return c.json({ error: "Cursor not found" }, 404);
-  }
+cursorRoutes.get("/:id", requireAnyRole, idParam("Cursor not found"), async (c) => {
+  const cursorId = c.get("resourceId");
 
   const cursor = await fetchCursorById(c.env.DB, cursorId);
   if (!cursor) {
@@ -375,11 +388,13 @@ cursorRoutes.post("/", requireAdmin, validateJson(createCursorSchema), async (c)
   return c.json({ cursor: created, feed }, 201);
 });
 
-cursorRoutes.patch("/:id", requireAdmin, validateJson(patchCursorSchema), async (c) => {
-  const cursorId = trimmedParam(c, "id");
-  if (!cursorId) {
-    return c.json({ error: "Cursor not found" }, 404);
-  }
+cursorRoutes.patch(
+  "/:id",
+  requireAdmin,
+  idParam("Cursor not found"),
+  validateJson(patchCursorSchema),
+  async (c) => {
+    const cursorId = c.get("resourceId");
 
   const patch = c.req.valid("json");
 
@@ -484,11 +499,8 @@ cursorRoutes.patch("/:id", requireAdmin, validateJson(patchCursorSchema), async 
   return c.json({ cursor: updated, feed });
 });
 
-cursorRoutes.delete("/:id", requireAdmin, async (c) => {
-  const cursorId = trimmedParam(c, "id");
-  if (!cursorId) {
-    return c.json({ error: "Cursor not found" }, 404);
-  }
+cursorRoutes.delete("/:id", requireAdmin, idParam("Cursor not found"), async (c) => {
+  const cursorId = c.get("resourceId");
 
   const existing = await c.env.DB.prepare(
     "SELECT novel_id, pipeline_id FROM novel_cursors WHERE id = ? LIMIT 1",

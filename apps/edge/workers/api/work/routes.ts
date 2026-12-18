@@ -1,8 +1,7 @@
 import { Hono } from "hono";
-import type { Context } from "hono";
-import { defineMiddleware } from "hono/handler";
 import { z } from "zod";
 import { requireAnyRole, type AppEnv } from "../auth/middleware";
+import { assertEntitiesExist, type EntityCheck } from "../db";
 import { logError, logEvent, unixNow } from "../utils";
 import {
   nonEmptyTrimmedString,
@@ -30,12 +29,15 @@ interface QueueProxyConfig {
   apiToken: string;
 }
 
-type WorkEnv = {
-  Bindings: ApiEnv;
-  Variables: AppEnv["Variables"] & {
-    queueConfig: QueueProxyConfig;
-  };
-};
+const QUEUE_NOT_CONFIGURED_ERROR =
+  "Queue pull proxy is not configured (set CF_ACCOUNT_ID, CF_QUEUE_ID, and CF_QUEUE_API_TOKEN)";
+
+function getQueueConfig(env: ApiEnv): QueueProxyConfig | null {
+  const accountId = env.CF_ACCOUNT_ID?.trim();
+  const queueId = env.CF_QUEUE_ID?.trim();
+  const apiToken = env.CF_QUEUE_API_TOKEN?.trim();
+  return accountId && queueId && apiToken ? { accountId, queueId, apiToken } : null;
+}
 
 interface CfQueueMessage {
   id: string;
@@ -55,12 +57,6 @@ interface CfApiEnvelope<T> {
   result?: T;
   errors?: Array<{ code?: number; message?: string }>;
 }
-
-const queueConfigSchema = z.object({
-  CF_ACCOUNT_ID: nonEmptyTrimmedString(),
-  CF_QUEUE_ID: nonEmptyTrimmedString(),
-  CF_QUEUE_API_TOKEN: nonEmptyTrimmedString(),
-});
 
 const pullWorkSchema = z.object({
   batch_size: nullishDefault(z.int().min(1).max(MAX_BATCH_SIZE), DEFAULT_BATCH_SIZE),
@@ -95,33 +91,16 @@ const failWorkSchema = workLeaseBaseSchema.extend({
   ),
 });
 
-function requireQueueConfig() {
-  return defineMiddleware<WorkEnv>(async (c, next) => {
-    const parsed = queueConfigSchema.safeParse(c.env);
-    if (!parsed.success) {
-      return c.json(
-        {
-          error:
-            "Queue pull proxy is not configured (set CF_ACCOUNT_ID, CF_QUEUE_ID, and CF_QUEUE_API_TOKEN)",
-        },
-        503,
-      );
-    }
-
-    c.set("queueConfig", {
-      accountId: parsed.data.CF_ACCOUNT_ID,
-      queueId: parsed.data.CF_QUEUE_ID,
-      apiToken: parsed.data.CF_QUEUE_API_TOKEN,
-    });
-    await next();
-  });
-}
-
 async function callCloudflareQueueApi<T>(
-  config: QueueProxyConfig,
+  env: ApiEnv,
   action: "pull" | "ack",
   payload: Record<string, unknown>,
-): Promise<{ ok: true; result: T } | { ok: false; status: 502; error: string }> {
+): Promise<{ ok: true; result: T } | { ok: false; status: 502 | 503; error: string }> {
+  const config = getQueueConfig(env);
+  if (!config) {
+    return { ok: false, status: 503, error: QUEUE_NOT_CONFIGURED_ERROR };
+  }
+
   const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(config.accountId)}/queues/${encodeURIComponent(config.queueId)}/messages/${action}`;
 
   let resp: Response;
@@ -191,7 +170,7 @@ async function triggerFeederBestEffort(
 }
 
 async function finalizeReceiptAndAck(
-  c: Context<WorkEnv>,
+  env: ApiEnv,
   params: {
     novelId: string;
     pipelineId: string;
@@ -202,7 +181,7 @@ async function finalizeReceiptAndAck(
     nowSec: number;
     preStatements?: D1PreparedStatement[];
   },
-): Promise<{ ok: true; feed: FeedResult | null } | { ok: false; status: 502; error: string }> {
+): Promise<{ ok: true; feed: FeedResult | null } | { ok: false; status: 502 | 503; error: string }> {
   const {
     novelId,
     pipelineId,
@@ -216,7 +195,7 @@ async function finalizeReceiptAndAck(
 
   const receiptStmt =
     failureId === null
-      ? c.env.DB.prepare(
+      ? env.DB.prepare(
           `INSERT INTO chapter_receipts (novel_id, pipeline_id, chapter_number, audio_id, failure_id, completed_at)
            VALUES (?, ?, ?, ?, NULL, ?)
            ON CONFLICT(novel_id, pipeline_id, chapter_number) DO UPDATE SET
@@ -224,40 +203,45 @@ async function finalizeReceiptAndAck(
              failure_id = NULL,
              completed_at = excluded.completed_at`,
         ).bind(novelId, pipelineId, chapterNumber, audioId, nowSec)
-      : c.env.DB.prepare(
+      : env.DB.prepare(
           `INSERT INTO chapter_receipts (novel_id, pipeline_id, chapter_number, audio_id, failure_id, completed_at)
            VALUES (?, ?, ?, NULL, ?, ?)
            ON CONFLICT(novel_id, pipeline_id, chapter_number) DO NOTHING`,
         ).bind(novelId, pipelineId, chapterNumber, failureId, nowSec);
 
-  await c.env.DB.batch([
+  await env.DB.batch([
     ...preStatements,
     receiptStmt,
-    c.env.DB.prepare(
+    env.DB.prepare(
       `DELETE FROM chapter_dispatches
        WHERE novel_id = ? AND pipeline_id = ? AND chapter_number = ?`,
     ).bind(novelId, pipelineId, chapterNumber),
   ]);
 
-  const ackOutcome = await callCloudflareQueueApi(c.get("queueConfig"), "ack", {
+  const ackOutcome = await callCloudflareQueueApi(env, "ack", {
     acks: [{ lease_id: leaseId }],
   });
   if (!ackOutcome.ok) {
     return ackOutcome;
   }
 
-  const feed = await triggerFeederBestEffort(c.env.DB, c.env.WORK_QUEUE, nowSec);
+  const feed = await triggerFeederBestEffort(env.DB, env.WORK_QUEUE, nowSec);
   return { ok: true, feed };
 }
 
-export const workRoutes = new Hono<WorkEnv>();
+export const workRoutes = new Hono<AppEnv>();
 
-workRoutes.use("*", requireAnyRole, requireQueueConfig());
+workRoutes.use("*", requireAnyRole, async (c, next) => {
+  if (!getQueueConfig(c.env)) {
+    return c.json({ error: QUEUE_NOT_CONFIGURED_ERROR }, 503);
+  }
+  await next();
+});
 
 workRoutes.post("/pull", validateJson(pullWorkSchema, { allowEmpty: true }), async (c) => {
   const { batch_size, visibility_timeout_ms } = c.req.valid("json");
 
-  const outcome = await callCloudflareQueueApi<CfPullResult>(c.get("queueConfig"), "pull", {
+  const outcome = await callCloudflareQueueApi<CfPullResult>(c.env, "pull", {
     batch_size,
     visibility_timeout_ms,
   });
@@ -290,37 +274,36 @@ workRoutes.post("/complete", validateJson(completeWorkSchema), async (c) => {
     audio_id: audioId,
   } = c.req.valid("json");
 
-  const checkStmts: D1PreparedStatement[] = [
-    c.env.DB.prepare(
-      "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ? LIMIT 1",
-    ).bind(novelId, chapterNumber),
-    c.env.DB.prepare("SELECT id FROM pipelines WHERE id = ? LIMIT 1").bind(pipelineId),
+  const checks: EntityCheck[] = [
+    {
+      statement: c.env.DB.prepare(
+        "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ? LIMIT 1",
+      ).bind(novelId, chapterNumber),
+      error: "Chapter not found",
+    },
+    {
+      statement: c.env.DB.prepare("SELECT id FROM pipelines WHERE id = ? LIMIT 1").bind(pipelineId),
+      error: "Pipeline not found",
+    },
   ];
   if (audioId !== null) {
-    checkStmts.push(
-      c.env.DB.prepare(
+    checks.push({
+      statement: c.env.DB.prepare(
         `SELECT id FROM chapter_audio
          WHERE id = ? AND novel_id = ? AND pipeline_id = ? AND chapter_number = ?
          LIMIT 1`,
       ).bind(audioId, novelId, pipelineId, chapterNumber),
-    );
+      error: "Chapter audio not found",
+    });
   }
 
-  const checkResults = await c.env.DB.batch(checkStmts);
-  const [chapterRes, pipelineRes, audioRes] = checkResults;
-
-  if (chapterRes.results.length === 0) {
-    return c.json({ error: "Chapter not found" }, 404);
-  }
-  if (pipelineRes.results.length === 0) {
-    return c.json({ error: "Pipeline not found" }, 404);
-  }
-  if (audioId !== null && audioRes.results.length === 0) {
-    return c.json({ error: "Chapter audio not found" }, 404);
+  const existence = await assertEntitiesExist(c.env.DB, checks);
+  if (!existence.ok) {
+    return c.json({ error: existence.error }, existence.status);
   }
 
   const nowSec = unixNow();
-  const finalized = await finalizeReceiptAndAck(c, {
+  const finalized = await finalizeReceiptAndAck(c.env, {
     novelId,
     pipelineId,
     chapterNumber,
@@ -373,7 +356,7 @@ workRoutes.post("/fail", validateJson(failWorkSchema), async (c) => {
   const auth = c.get("auth");
 
   if (!isPermanent) {
-    const retryOutcome = await callCloudflareQueueApi(c.get("queueConfig"), "ack", {
+    const retryOutcome = await callCloudflareQueueApi(c.env, "ack", {
       retries: [{ lease_id: leaseId, delay_seconds: retryDelaySeconds }],
     });
     if (!retryOutcome.ok) {
@@ -398,25 +381,28 @@ workRoutes.post("/fail", validateJson(failWorkSchema), async (c) => {
     });
   }
 
-  const [chapterRes, pipelineRes, existingFailureRes] = await c.env.DB.batch([
-    c.env.DB.prepare(
-      "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ? LIMIT 1",
-    ).bind(novelId, chapterNumber),
-    c.env.DB.prepare("SELECT id FROM pipelines WHERE id = ? LIMIT 1").bind(pipelineId),
-    c.env.DB.prepare(
-      "SELECT id FROM chapter_failures WHERE novel_id = ? AND pipeline_id = ? AND chapter_number = ? LIMIT 1",
-    ).bind(novelId, pipelineId, chapterNumber),
+  const existence = await assertEntitiesExist(c.env.DB, [
+    {
+      statement: c.env.DB.prepare(
+        "SELECT id FROM chapters WHERE novel_id = ? AND chapter_number = ? LIMIT 1",
+      ).bind(novelId, chapterNumber),
+      error: "Chapter not found",
+    },
+    {
+      statement: c.env.DB.prepare("SELECT id FROM pipelines WHERE id = ? LIMIT 1").bind(pipelineId),
+      error: "Pipeline not found",
+    },
   ]);
-
-  if (chapterRes.results.length === 0) {
-    return c.json({ error: "Chapter not found" }, 404);
-  }
-  if (pipelineRes.results.length === 0) {
-    return c.json({ error: "Pipeline not found" }, 404);
+  if (!existence.ok) {
+    return c.json({ error: existence.error }, existence.status);
   }
 
   const nowSec = unixNow();
-  const existingFailure = existingFailureRes.results[0] as { id: string } | undefined;
+  const existingFailure = await c.env.DB.prepare(
+    "SELECT id FROM chapter_failures WHERE novel_id = ? AND pipeline_id = ? AND chapter_number = ? LIMIT 1",
+  )
+    .bind(novelId, pipelineId, chapterNumber)
+    .first<{ id: string }>();
   const failureId = existingFailure?.id ?? crypto.randomUUID();
 
   const failureStmt = existingFailure
@@ -443,7 +429,7 @@ workRoutes.post("/fail", validateJson(failWorkSchema), async (c) => {
         nowSec,
       );
 
-  const finalized = await finalizeReceiptAndAck(c, {
+  const finalized = await finalizeReceiptAndAck(c.env, {
     novelId,
     pipelineId,
     chapterNumber,

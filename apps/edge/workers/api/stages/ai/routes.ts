@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { aiProviderSchema, temperatureSchema, type AiProvider } from "../../ai/providers/types";
+import { aiProviderSchema, temperatureSchema } from "../../ai/providers";
 import { requireAdmin, requireAnyRole, type AppEnv } from "../../auth/middleware";
 import { paginateQuery, validatePagination } from "../../pagination";
 import { logEvent, unixNow } from "../../utils";
@@ -10,21 +10,11 @@ import {
   optionalNullablePreservedString,
   validateJson,
 } from "../../validation";
+import type { AiStageRow } from "../formatters";
 
 const MAX_NAME_LENGTH = 200;
 const MAX_MODEL_LENGTH = 200;
 const DEFAULT_TEMPERATURE = 0.2;
-
-interface AiStageRow {
-  id: string;
-  name: string;
-  provider: AiProvider;
-  model_name: string;
-  system_prompt: string | null;
-  user_prompt_template: string;
-  temperature: number | null;
-  created_at: number;
-}
 
 const createAiStageSchema = z.object({
   name: nonEmptyTrimmedString(MAX_NAME_LENGTH),

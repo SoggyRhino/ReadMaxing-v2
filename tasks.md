@@ -45,7 +45,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 
 ## Track 2 — Edge De-Bloat & Missing Endpoints (`apps/edge`)
 
-- [ ] **T2.1 `refactor(edge): add shared db/param/stage-formatter helpers and flatten ai/ & work/ boilerplate`**
+- [x] **T2.1 `refactor(edge): add shared db/param/stage-formatter helpers and flatten ai/ & work/ boilerplate`**
   - Add `apps/edge/workers/api/db.ts` (`chunkedInsert`, `chunkedInQuery`, `assertEntitiesExist`), shared `waitUntilSafe` in `apps/edge/workers/api/utils.ts`, `idParam` middleware (replacing 13 `trimmedParam` blocks), single `apps/edge/workers/api/stages/formatters.ts`, single-query cursor stats join in `apps/edge/workers/api/cursors/routes.ts`, simplified `getQueueConfig()` in `apps/edge/workers/api/work/routes.ts`, and collapse `apps/edge/workers/api/ai/` micro-files.
   - Verify: `check` + all existing Edge tests stay green with ~600+ fewer LOC.
 - [ ] **T2.2 `feat(edge): add incremental chapter upload (POST /novels/:id/chapters) and DELETE /novels/:id`**

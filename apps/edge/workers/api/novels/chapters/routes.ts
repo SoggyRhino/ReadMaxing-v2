@@ -6,9 +6,9 @@ import {
   paginationQueryFields,
   toPaginationParams,
 } from "../../pagination";
-import { trimmedParam } from "../../utils";
 import {
   booleanQuerySchema,
+  idParam,
   positiveIntStringSchema,
   validateParam,
   validateQuery,
@@ -47,13 +47,10 @@ const chapterNumberParamSchema = z.object({
 
 export const chapterRoutes = new Hono<AppEnv>();
 
-chapterRoutes.use("*", requireAnyRole);
+chapterRoutes.use("*", requireAnyRole, idParam("Novel not found"));
 
 chapterRoutes.get("/", validateQuery(listChaptersQuerySchema), async (c) => {
-  const novelId = trimmedParam(c, "id");
-  if (!novelId) {
-    return c.json({ error: "Novel not found" }, 404);
-  }
+  const novelId = c.get("resourceId");
 
   const { page, limit, offset, includeContent } = c.req.valid("query");
   const selectColumns = includeContent
@@ -89,10 +86,7 @@ chapterRoutes.get("/", validateQuery(listChaptersQuerySchema), async (c) => {
 });
 
 chapterRoutes.get("/:chapterNumber", validateParam(chapterNumberParamSchema), async (c) => {
-  const novelId = trimmedParam(c, "id");
-  if (!novelId) {
-    return c.json({ error: "Novel not found" }, 404);
-  }
+  const novelId = c.get("resourceId");
 
   const { chapterNumber } = c.req.valid("param");
 

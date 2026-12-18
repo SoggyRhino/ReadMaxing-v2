@@ -2,19 +2,16 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAnyRole, type AppEnv } from "../../auth/middleware";
 import { paginateQuery, validatePagination } from "../../pagination";
-import { logEvent, parseJsonArray, unixNow } from "../../utils";
+import { logEvent, unixNow } from "../../utils";
 import { nonEmptyTrimmedString, nullishDefault, validateJson } from "../../validation";
+import { formatRegexStage, type RegexRule, type RegexStageRow } from "../formatters";
+
+export type { RegexRule };
 
 const MAX_NAME_LENGTH = 200;
 const MAX_FLAGS_LENGTH = 20;
 const DEFAULT_FLAGS = "m";
 const SUPPORTED_REGEX_FLAGS = new Set(["i", "m", "s"]);
-
-export interface RegexRule {
-  pattern: string;
-  replacement: string;
-  flags: string;
-}
 
 export function buildJsRegexFlags(rawFlags: string): string {
   const flags = new Set<string>(["g"]);
@@ -27,13 +24,6 @@ export function buildJsRegexFlags(rawFlags: string): string {
     flags.add(lower);
   }
   return [...flags].join("");
-}
-
-interface RegexStageRow {
-  id: string;
-  name: string;
-  rules_json: string;
-  created_at: number;
 }
 
 const regexRuleSchema = z
@@ -70,15 +60,6 @@ const createRegexStageSchema = z.object({
   name: nonEmptyTrimmedString(MAX_NAME_LENGTH),
   rules: z.array(regexRuleSchema).min(1),
 });
-
-function formatRegexStage(row: RegexStageRow) {
-  return {
-    id: row.id,
-    name: row.name,
-    rules: parseJsonArray<RegexRule>(row.rules_json),
-    created_at: row.created_at,
-  };
-}
 
 export const regexStageRoutes = new Hono<AppEnv>();
 

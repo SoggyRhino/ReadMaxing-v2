@@ -1,6 +1,8 @@
 import type { Env, MiddlewareHandler } from "hono";
+import { defineMiddleware } from "hono/handler";
 import { validator } from "hono/validator";
 import { z } from "zod";
+import type { AppEnv } from "./auth/middleware";
 import { isPlainObject } from "./utils";
 
 function formatIssuePath(path: readonly PropertyKey[]): string {
@@ -81,6 +83,17 @@ export function validateParam<T extends z.ZodType>(schema: T) {
       return c.json({ error: formatZodError(result.error) }, 400);
     }
     return result.data as z.output<T>;
+  });
+}
+
+export function idParam(notFoundMessage: string, paramName = "id") {
+  return defineMiddleware<AppEnv>(async (c, next) => {
+    const value = (c.req.param(paramName) ?? "").trim();
+    if (value.length === 0) {
+      return c.json({ error: notFoundMessage }, 404);
+    }
+    c.set("resourceId", value);
+    await next();
   });
 }
 

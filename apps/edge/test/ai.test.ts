@@ -1,6 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { renderPromptTemplate } from "../workers/api/ai/run/routes";
+import { renderPromptTemplate } from "../workers/api/ai/routes";
 import { app } from "../workers/api/api";
 import { BOOTSTRAP_SECRET, issueToken, resetDatabase } from "./helpers";
 

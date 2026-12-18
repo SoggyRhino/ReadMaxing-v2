@@ -1,8 +1,9 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { renderPromptTemplate } from "../../ai/run/routes";
+import { renderPromptTemplate } from "../../ai/routes";
 import { sha256Hex } from "../../auth/crypto";
 import { requireAnyRole, type AppEnv } from "../../auth/middleware";
+import { chunkedInQuery } from "../../db";
 import {
   buildPaginationMeta,
   DEFAULT_PAGE,
@@ -10,26 +11,17 @@ import {
   paginationQueryFields,
 } from "../../pagination";
 import { buildJsRegexFlags, type RegexRule } from "../../stages/regex/routes";
-import { logEvent, parseJsonArray, safeJsonParse, trimmedParam } from "../../utils";
+import { logEvent, parseJsonArray } from "../../utils";
 import {
+  idParam,
   nonEmptyTrimmedString,
   positiveIntStringSchema,
   validateParam,
   validateQuery,
 } from "../../validation";
+import { formatNovel, type NovelRow } from "../routes";
 
 const DEFAULT_DOWNLOAD_LIMIT = 50;
-// D1 allows at most 100 bound parameters per query (1 for ai_stage_id + up to 90 hashes).
-const CACHE_LOOKUP_CHUNK_SIZE = 90;
-
-interface NovelRow {
-  id: string;
-  title: string;
-  author: string | null;
-  metadata_json: string | null;
-  created_at: number;
-  chapter_count: number;
-}
 
 interface ChapterRow {
   id: string;
@@ -121,17 +113,6 @@ const downloadChapterQuerySchema = z.object({
   pipeline_id: nonEmptyTrimmedString().optional(),
 });
 
-function formatNovel(row: NovelRow) {
-  return {
-    id: row.id,
-    title: row.title,
-    author: row.author,
-    metadata: safeJsonParse<unknown>(row.metadata_json, null),
-    chapter_count: Number(row.chapter_count),
-    created_at: row.created_at,
-  };
-}
-
 function applyJsStyleReplacement(template: string, args: unknown[]): string {
   // Callback args from String.prototype.replace: [match, p1, p2, ..., offset, wholeString, groups?]
   let groupCount = 0;
@@ -200,32 +181,15 @@ async function lookupCachedAiOutputs(
   aiStageId: string,
   hashes: readonly string[],
 ): Promise<Map<string, string>> {
-  const uniqueHashes = [...new Set(hashes)];
-  const hits = new Map<string, string>();
-  if (uniqueHashes.length === 0) return hits;
-
-  const stmts: D1PreparedStatement[] = [];
-  for (let i = 0; i < uniqueHashes.length; i += CACHE_LOOKUP_CHUNK_SIZE) {
-    const chunk = uniqueHashes.slice(i, i + CACHE_LOOKUP_CHUNK_SIZE);
-    const placeholders = chunk.map(() => "?").join(", ");
-    stmts.push(
-      db
-        .prepare(
-          `SELECT input_hash, output_content
-           FROM ai_artifact_cache
-           WHERE ai_stage_id = ? AND input_hash IN (${placeholders})`,
-        )
-        .bind(aiStageId, ...chunk),
-    );
-  }
-
-  const results = await db.batch(stmts);
-  for (const res of results) {
-    for (const row of res.results as CacheHitRow[]) {
-      hits.set(row.input_hash, row.output_content);
-    }
-  }
-  return hits;
+  const rows = await chunkedInQuery<CacheHitRow>(db, {
+    buildSql: (placeholders) =>
+      `SELECT input_hash, output_content
+       FROM ai_artifact_cache
+       WHERE ai_stage_id = ? AND input_hash IN (${placeholders})`,
+    fixedParams: [aiStageId],
+    values: hashes,
+  });
+  return new Map(rows.map((row) => [row.input_hash, row.output_content]));
 }
 
 async function applyPipelineTextSteps(
@@ -314,13 +278,10 @@ function buildPipelineTextStepsQuery(db: D1Database, pipelineId: string): D1Prep
 
 export const novelDownloadRoutes = new Hono<AppEnv>();
 
-novelDownloadRoutes.use("*", requireAnyRole);
+novelDownloadRoutes.use("*", requireAnyRole, idParam("Novel not found"));
 
 novelDownloadRoutes.get("/", validateQuery(downloadNovelQuerySchema), async (c) => {
-  const novelId = trimmedParam(c, "id");
-  if (!novelId) {
-    return c.json({ error: "Novel not found" }, 404);
-  }
+  const novelId = c.get("resourceId");
 
   const { page, limit, offset, pipelineId, fromChapter, toChapter } = c.req.valid("query");
 
@@ -431,10 +392,7 @@ novelDownloadRoutes.get(
   validateParam(downloadChapterParamSchema),
   validateQuery(downloadChapterQuerySchema),
   async (c) => {
-    const novelId = trimmedParam(c, "id");
-    if (!novelId) {
-      return c.json({ error: "Novel not found" }, 404);
-    }
+    const novelId = c.get("resourceId");
 
     const { chapterNumber } = c.req.valid("param");
     const { pipeline_id: pipelineId = null } = c.req.valid("query");

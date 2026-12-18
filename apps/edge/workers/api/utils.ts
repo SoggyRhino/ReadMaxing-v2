@@ -52,7 +52,10 @@ export function parseJsonArray<T>(raw: string | null): T[] {
   return safeJsonParse(raw, [], (value): value is T[] => Array.isArray(value));
 }
 
-export function trimmedParam(c: Context<any>, name: string): string | null {
-  const value = (c.req.param(name) ?? "").trim();
-  return value.length > 0 ? value : null;
+export async function waitUntilSafe(c: Context<any>, work: Promise<unknown>): Promise<void> {
+  try {
+    c.executionCtx.waitUntil(work);
+  } catch {
+    await work;
+  }
 }

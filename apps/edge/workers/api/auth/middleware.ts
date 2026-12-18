@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { defineMiddleware } from "hono/handler";
-import { logError, logWarn, unixNow } from "../utils";
+import { logError, logWarn, unixNow, waitUntilSafe } from "../utils";
 import { sha256Hex, timingSafeEqualString } from "./crypto";
 
 export const MIN_BOOTSTRAP_SECRET_LENGTH = 32;
@@ -20,6 +20,7 @@ export type AppEnv = {
   Bindings: ApiEnv;
   Variables: {
     auth: AuthPrincipal;
+    resourceId: string;
   };
 };
 
@@ -57,15 +58,6 @@ function getRouteKey(c: Context<AppEnv>): string {
 
 function getClientIp(c: Context<AppEnv>): string {
   return c.req.header("cf-connecting-ip")?.trim() || "unknown";
-}
-
-async function scheduleBackgroundWork(c: Context<AppEnv>, work: Promise<unknown>): Promise<void> {
-  try {
-    c.executionCtx.waitUntil(work);
-  } catch {
-    // Non-Worker execution context fallback (e.g. direct app.request tests)
-    await work;
-  }
 }
 
 async function hasActiveAdminToken(db: D1Database): Promise<boolean> {
@@ -141,7 +133,7 @@ async function authenticateRequest(
           error: err instanceof Error ? err.message : String(err),
         });
       });
-    await scheduleBackgroundWork(c, touchPromise);
+    await waitUntilSafe(c, touchPromise);
   }
 
   return {
