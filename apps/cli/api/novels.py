@@ -1,3 +1,4 @@
+from pathlib import Path
 from typing import Any, Callable
 
 from api.client import EdgeClient, ValidationError, quote_segment
@@ -146,3 +147,59 @@ def download_chapter(
         params=params,
         timeout=timeout,
     )
+
+
+def list_chapters(
+    client: EdgeClient,
+    novel_id: str,
+    *,
+    page: int = 1,
+    limit: int = 20,
+    include_content: bool = False,
+) -> dict[str, Any]:
+    params: dict[str, Any] = {"page": page, "limit": limit}
+    if include_content:
+        params["include_content"] = "true"
+    return client.get(f"/novels/{quote_segment(novel_id)}/chapters", params=params)
+
+
+def list_audio(
+    client: EdgeClient,
+    novel_id: str,
+    *,
+    pipeline_id: str | None = None,
+    page: int = 1,
+    limit: int = 20,
+) -> dict[str, Any]:
+    params: dict[str, Any] = {"page": page, "limit": limit}
+    if pipeline_id:
+        params["pipeline_id"] = pipeline_id
+    return client.get(f"/novels/{quote_segment(novel_id)}/audio", params=params)
+
+
+def download_chapter_audio(
+    client: EdgeClient,
+    novel_id: str,
+    chapter_number: int,
+    *,
+    pipeline_id: str,
+    output_path: Path,
+    timeout: float = 120.0,
+) -> int:
+    destination = output_path.expanduser().resolve()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    written = 0
+    with client.stream_download(
+        f"/novels/{quote_segment(novel_id)}/chapters/{chapter_number}/audio",
+        params={"pipeline_id": pipeline_id},
+        timeout=timeout,
+    ) as resp:
+        with destination.open("wb") as fh:
+            for chunk in resp.iter_bytes():
+                fh.write(chunk)
+                written += len(chunk)
+    return written
+
+
+def delete_novel(client: EdgeClient, novel_id: str) -> dict[str, Any]:
+    return client.delete(f"/novels/{quote_segment(novel_id)}")

@@ -90,14 +90,21 @@ def _select_or_create_engine(state: AppContext, client: EdgeClient) -> dict[str,
 @app.command("list")
 def list_cmd(
     ctx: typer.Context,
+    stage_type: Annotated[
+        str | None,
+        typer.Option("--type", "-t", help="Filter by stage type (regex | ai | tts)."),
+    ] = None,
     page: Annotated[int, typer.Option(min=1, help="Page number.")] = 1,
     limit: Annotated[int, typer.Option(min=1, max=100, help="Items per page.")] = 20,
 ) -> None:
     """List stages in the database."""
     state = get_context(ctx)
+    if stage_type is not None and stage_type.strip().lower() not in ("regex", "ai", "tts"):
+        raise ValidationError("--type must be one of: regex, ai, tts.")
+
     with state.client() as client:
         if state.as_json or not state.interactive:
-            data = list_stages(client, page=page, limit=limit)
+            data = list_stages(client, stage_type_filter=stage_type, page=page, limit=limit)
             if state.as_json:
                 state.print_json(data)
                 return
@@ -110,7 +117,7 @@ def list_cmd(
 
         selected = browse_paginated(
             title="Stages",
-            fetch_page=lambda p, lim: list_stages(client, page=p, limit=lim),
+            fetch_page=lambda p, lim: list_stages(client, stage_type_filter=stage_type, page=p, limit=lim),
             items_key="stages",
             format_label=format_stage_label,
             empty_message="No stages in the database.",

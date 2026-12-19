@@ -84,7 +84,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - Replace `apps/cli/commands/base.py` + 28 command files + dead `__init__.py` barrels with 6 Typer modules (`auth`, `novels`, `stages`, `pipelines`, `cursors`, `ai`), global `--url`/`--token`/`--json`/`--yes`/`--no-input`, and `uv run --project apps/cli` in `.justfile` (preserving caller CWD).
 - [x] **T4.4 `refactor(cli): isolate epub-cli bridge and streamline interactive prompts/formatters`**
   - Move `epub-cli` orchestration out of `apps/cli/api/novels.py` into `integrations/epub_cli.py` with source-mtime rebuild check; replace hand-rolled QR renderer with `segno.terminal(compact=True)`; use `questionary` `validate=` callbacks + `Rich` tables.
-- [ ] **T4.5 `feat(cli): expose missing Edge endpoints (auth, ai, chapters, audio, failures) & drop AI stub`**
+- [x] **T4.5 `feat(cli): expose missing Edge endpoints (auth, ai, chapters, audio, failures) & drop AI stub`**
   - Add `auth tokens/revoke/me`, `ai generate/run/cache-clear`, `novel chapters/audio/delete`, `stage list --type`, and `work failures`.
 - [ ] **T4.6 `test(cli): add Typer CliRunner unit test suite and just cli-test recipe`**
   - Test non-TTY flags (`--help`, `--yes`, `--json`), pagination across pages, `epub-cli` fixtures, and error paths.

@@ -43,10 +43,17 @@ def stage_type(stage: dict[str, Any]) -> str:
 def list_stages(
     client: EdgeClient,
     *,
+    stage_type_filter: str | None = None,
     page: int = 1,
     limit: int = 20,
 ) -> dict[str, Any]:
-    return client.get("/stages", params={"page": page, "limit": limit})
+    path = "/stages"
+    if stage_type_filter:
+        kind = stage_type_filter.strip().lower()
+        if kind not in ("regex", "ai", "tts"):
+            raise ValueError("Stage type must be one of: regex, ai, tts")
+        path = f"/stages/{kind}"
+    return client.get(path, params={"page": page, "limit": limit})
 
 
 def list_all_stages(client: EdgeClient) -> list[dict[str, Any]]:

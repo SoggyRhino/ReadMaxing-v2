@@ -11,7 +11,7 @@ if _CLI_DIR not in sys.path:
     sys.path.insert(0, _CLI_DIR)
 
 from api.client import ApiError, ConfigError, ValidationError
-from commands import ai, auth, cursors, novels, pipelines, stages
+from commands import ai, auth, cursors, novels, pipelines, stages, work
 from context import AppContext
 from ui.prompts import UserCancelled
 
@@ -48,6 +48,7 @@ app.add_typer(stages.app, name="stage")
 app.add_typer(pipelines.app, name="pipeline")
 app.add_typer(cursors.app, name="cursor")
 app.add_typer(ai.app, name="ai")
+app.add_typer(work.app, name="work")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

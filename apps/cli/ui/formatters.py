@@ -144,6 +144,111 @@ def print_cursors_table(
     target.print(table)
 
 
+def print_tokens_table(
+    tokens: Sequence[dict[str, Any]],
+    *,
+    console: Console | None = None,
+) -> None:
+    target = console or _DEFAULT_CONSOLE
+    table = Table(title="Auth Tokens")
+    table.add_column("ID", style="dim", no_wrap=True)
+    table.add_column("Name", style="bold")
+    table.add_column("Role", style="cyan", no_wrap=True)
+    table.add_column("Created")
+    table.add_column("Last Used")
+    table.add_column("Status")
+    for tok in tokens:
+        created = tok.get("created_at")
+        last_used = tok.get("last_used_at")
+        revoked = tok.get("revoked_at")
+        status = f"revoked ({format_utc_timestamp(revoked)})" if isinstance(revoked, (int, float)) else "active"
+        table.add_row(
+            str(tok.get("id") or ""),
+            str(tok.get("name") or ""),
+            str(tok.get("role") or ""),
+            format_utc_timestamp(created) if isinstance(created, (int, float)) else "",
+            format_utc_timestamp(last_used) if isinstance(last_used, (int, float)) else "(never)",
+            status,
+        )
+    target.print(table)
+
+
+def print_chapters_table(
+    chapters: Sequence[dict[str, Any]],
+    *,
+    console: Console | None = None,
+) -> None:
+    target = console or _DEFAULT_CONSOLE
+    table = Table(title="Chapters")
+    table.add_column("#", justify="right", style="cyan", no_wrap=True)
+    table.add_column("Title", style="bold")
+    table.add_column("Created")
+    for ch in chapters:
+        created = ch.get("created_at")
+        table.add_row(
+            str(ch.get("chapter_number", "")),
+            str(ch.get("chapter_title") or "(untitled)"),
+            format_utc_timestamp(created) if isinstance(created, (int, float)) else "",
+        )
+    target.print(table)
+
+
+def print_audio_table(
+    items: Sequence[dict[str, Any]],
+    *,
+    console: Console | None = None,
+) -> None:
+    target = console or _DEFAULT_CONSOLE
+    table = Table(title="Chapter Audio")
+    table.add_column("Ch #", justify="right", style="cyan", no_wrap=True)
+    table.add_column("Pipeline", style="dim")
+    table.add_column("Format")
+    table.add_column("Size", justify="right")
+    table.add_column("Expires")
+    for item in items:
+        expires = item.get("expires_at")
+        size = int(item.get("size_bytes") or 0)
+        fmt = f"{item.get('audio_format', '')} ({item.get('sample_rate_hz', '')}Hz/{item.get('bitrate_kbps', '')}kbps)"
+        table.add_row(
+            str(item.get("chapter_number", "")),
+            str(item.get("pipeline_id") or ""),
+            fmt,
+            format_size(size),
+            format_utc_timestamp(expires) if isinstance(expires, (int, float)) else "",
+        )
+    target.print(table)
+
+
+def print_failures_table(
+    failures: Sequence[dict[str, Any]],
+    *,
+    console: Console | None = None,
+) -> None:
+    target = console or _DEFAULT_CONSOLE
+    table = Table(title="Work Failures")
+    table.add_column("ID", style="dim", no_wrap=True)
+    table.add_column("Novel", style="bold")
+    table.add_column("Pipeline")
+    table.add_column("Ch #", justify="right", style="cyan")
+    table.add_column("Stage")
+    table.add_column("Attempts", justify="right")
+    table.add_column("Error")
+    for failure in failures:
+        stage_label = str(failure.get("failed_stage_type") or "")
+        if failure.get("failed_step_order") is not None:
+            stage_label = f"{stage_label}#{failure['failed_step_order']}"
+        table.add_row(
+            str(failure.get("id") or ""),
+            truncate(str(failure.get("novel_title") or failure.get("novel_id") or ""), 24),
+            truncate(str(failure.get("pipeline_name") or failure.get("pipeline_id") or ""), 20),
+            str(failure.get("chapter_number", "")),
+            stage_label,
+            str(failure.get("attempt_count", "")),
+            truncate(str(failure.get("error_message") or ""), 45),
+        )
+    target.print(table)
+
+
 def format_regex_rule(rule: dict[str, Any]) -> str:
     pattern = str(rule.get("pattern") or "")
     flags = str(rule.get("flags") or "")

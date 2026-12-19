@@ -6,10 +6,17 @@ import questionary
 import segno
 import typer
 
-from api.auth import check_health, mint_pairing_code, redeem_pairing_code
+from api.auth import (
+    check_health,
+    get_me,
+    list_tokens,
+    mint_pairing_code,
+    redeem_pairing_code,
+    revoke_token,
+)
 from api.client import ValidationError
 from context import get_context
-from ui.formatters import format_utc_timestamp
+from ui.formatters import format_utc_timestamp, print_summary, print_tokens_table
 from ui.prompts import prompt_optional_text, prompt_select, prompt_text
 
 app = typer.Typer(help="Edge worker health and device pairing/authentication.", no_args_is_help=True)
@@ -134,3 +141,63 @@ def redeem_cmd(
     if saved_path is not None:
         state.console.print(f"[green]Saved {env_key} to {saved_path}[/green]")
     print()
+
+
+@app.command("tokens")
+def tokens_cmd(
+    ctx: typer.Context,
+    page: Annotated[int, typer.Option(min=1, help="Page number.")] = 1,
+    limit: Annotated[int, typer.Option(min=1, max=100, help="Items per page.")] = 20,
+) -> None:
+    """List issued auth tokens."""
+    state = get_context(ctx)
+    with state.client(require_auth=True, allow_bootstrap=True) as client:
+        data = list_tokens(client, page=page, limit=limit)
+    if state.as_json:
+        state.print_json(data)
+        return
+    tokens = [t for t in (data.get("tokens") or []) if isinstance(t, dict)]
+    if not tokens:
+        state.console.print("No auth tokens found.")
+        return
+    print_tokens_table(tokens, console=state.console)
+
+
+@app.command("revoke")
+def revoke_cmd(
+    ctx: typer.Context,
+    token_id: Annotated[str, typer.Argument(help="Token ID to revoke.")],
+) -> None:
+    """Revoke an auth token by ID."""
+    state = get_context(ctx)
+    state.confirm(f"revoke token {token_id}", cancel_message="Revoke cancelled.")
+    with state.client(require_auth=True, allow_bootstrap=True) as client:
+        data = revoke_token(client, token_id)
+    if state.as_json:
+        state.print_json(data)
+        return
+    if data.get("already_revoked"):
+        state.console.print(f"[yellow]Token already revoked:[/yellow] {data.get('name')} ({data.get('id')})")
+    else:
+        state.console.print(f"[green]Revoked token:[/green] {data.get('name')} ({data.get('id')})")
+
+
+@app.command("me")
+def me_cmd(ctx: typer.Context) -> None:
+    """Show the currently authenticated identity."""
+    state = get_context(ctx)
+    with state.client(require_auth=True, allow_bootstrap=True) as client:
+        data = get_me(client)
+    if state.as_json:
+        state.print_json(data)
+        return
+    print_summary(
+        "Current Identity",
+        [
+            ("ID", str(data.get("id") or "(bootstrap)")),
+            ("Name", str(data.get("name") or "")),
+            ("Role", str(data.get("role") or "")),
+            ("Bootstrap", "yes" if data.get("is_bootstrap") else "no"),
+        ],
+        console=state.console,
+    )

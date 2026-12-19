@@ -45,3 +45,23 @@ def redeem_pairing_code(
     env_key = "ADMIN_TOKEN" if role.upper() == "ADMIN" else "WORKER_TOKEN"
     saved_path = set_env_value(env_key, token) if (save_to_env and token) else None
     return data, env_key, saved_path
+
+
+def list_tokens(
+    client: EdgeClient,
+    *,
+    page: int = 1,
+    limit: int = 20,
+) -> dict[str, Any]:
+    return client.get("/auth/tokens", params={"page": page, "limit": limit})
+
+
+def revoke_token(client: EdgeClient, token_id: str) -> dict[str, Any]:
+    cleaned = token_id.strip()
+    if not cleaned:
+        raise ValidationError("Token ID is required.")
+    return client.post("/auth/revoke", {"id": cleaned})
+
+
+def get_me(client: EdgeClient) -> dict[str, Any]:
+    return client.get("/auth/me")

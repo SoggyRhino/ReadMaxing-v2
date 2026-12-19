@@ -7,7 +7,15 @@ import questionary
 import typer
 
 from api.client import EdgeClient, ValidationError
-from api.novels import download_novel, list_novels, upload_novel
+from api.novels import (
+    delete_novel,
+    download_chapter_audio,
+    download_novel,
+    list_audio,
+    list_chapters,
+    list_novels,
+    upload_novel,
+)
 from api.pipelines import list_pipelines
 from context import get_context
 from integrations.epub_cli import (
@@ -18,6 +26,9 @@ from integrations.epub_cli import (
 from ui.formatters import (
     format_novel_label,
     format_pipeline_label,
+    format_size,
+    print_audio_table,
+    print_chapters_table,
     print_epub_parse_summary,
     print_novel_download_summary,
     print_novel_summary,
@@ -286,3 +297,93 @@ def download_cmd(
         state.console.print(
             f"[yellow]Warning:[/yellow] {uncached} chapter(s) did not have cached AI output and fell back to pre-AI text.",
         )
+
+
+@app.command("chapters")
+def chapters_cmd(
+    ctx: typer.Context,
+    novel_id: Annotated[str, typer.Argument(help="Novel ID.")],
+    page: Annotated[int, typer.Option(min=1, help="Page number.")] = 1,
+    limit: Annotated[int, typer.Option(min=1, max=100, help="Items per page.")] = 20,
+    include_content: Annotated[bool, typer.Option("--include-content", help="Include raw chapter content.")] = False,
+) -> None:
+    """List chapters for a novel."""
+    state = get_context(ctx)
+    with state.client() as client:
+        data = list_chapters(
+            client,
+            novel_id,
+            page=page,
+            limit=limit,
+            include_content=include_content,
+        )
+    if state.as_json:
+        state.print_json(data)
+        return
+    chapters = [c for c in (data.get("chapters") or []) if isinstance(c, dict)]
+    if not chapters:
+        state.console.print("No chapters found.")
+        return
+    print_chapters_table(chapters, console=state.console)
+
+
+@app.command("audio")
+def audio_cmd(
+    ctx: typer.Context,
+    novel_id: Annotated[str, typer.Argument(help="Novel ID.")],
+    pipeline: Annotated[str | None, typer.Option("-p", "--pipeline", help="Filter by (or download for) pipeline ID.")] = None,
+    chapter: Annotated[int | None, typer.Option("-c", "--chapter", min=1, help="Chapter number to download audio for.")] = None,
+    out: Annotated[Path | None, typer.Option("-o", "--out", help="Destination path when downloading chapter audio.")] = None,
+    page: Annotated[int, typer.Option(min=1, help="Page number.")] = 1,
+    limit: Annotated[int, typer.Option(min=1, max=100, help="Items per page.")] = 20,
+) -> None:
+    """List generated chapter audio for a novel, or download a chapter's audio file."""
+    state = get_context(ctx)
+    if chapter is not None:
+        if not pipeline:
+            raise ValidationError("--pipeline is required when downloading chapter audio with --chapter.")
+        destination = out or Path(f"chapter_{chapter}.audio")
+        with state.client() as client:
+            size_bytes = download_chapter_audio(
+                client,
+                novel_id,
+                chapter,
+                pipeline_id=pipeline,
+                output_path=destination,
+            )
+        resolved = destination.expanduser().resolve()
+        if state.as_json:
+            state.print_json({"output_path": str(resolved), "size_bytes": size_bytes})
+            return
+        state.console.print(f"[green]Saved audio[/green] to {resolved} ({format_size(size_bytes)}).")
+        return
+
+    with state.client() as client:
+        data = list_audio(client, novel_id, pipeline_id=pipeline, page=page, limit=limit)
+    if state.as_json:
+        state.print_json(data)
+        return
+    items = [a for a in (data.get("audio") or []) if isinstance(a, dict)]
+    if not items:
+        state.console.print("No audio found for this novel.")
+        return
+    print_audio_table(items, console=state.console)
+
+
+@app.command("delete")
+def delete_cmd(
+    ctx: typer.Context,
+    novel_id: Annotated[str, typer.Argument(help="Novel ID to delete.")],
+) -> None:
+    """Delete a novel and its associated R2 audio objects."""
+    state = get_context(ctx)
+    state.confirm(f"delete novel {novel_id} and its audio objects", cancel_message="Delete cancelled.")
+    with state.client() as client:
+        data = delete_novel(client, novel_id)
+    if state.as_json:
+        state.print_json(data)
+        return
+    state.console.print(
+        f"[green]Deleted novel[/green] {data.get('id', novel_id)} "
+        f"(removed {data.get('deleted_audio_objects', 0)} audio object(s)).",
+    )
