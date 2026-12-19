@@ -109,7 +109,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - Collapse the 3 duplicated walkers in `packages/epub/src/main/kotlin/com/readmaxing/epub/HtmlSimplifier.kt`, fix `<td>`/`<li>`/`<br>`/`\u3000` spacing bugs, add `preserveIds` (for footnotes & SMIL), and default to body fragments instead of `<html><head></head><body>` boilerplate.
 - [x] **T5.8 `refactor(epub-cli): migrate to kotlinx.serialization (snake_case) and streaming I/O`**
   - Replace Gson in `tools/epub-cli/src/main/kotlin/com/readmaxing/epub/cli/Main.kt` (removing the 6-field `BuildChapterInput` hack and null-safety crashes), standardize on `snake_case`, stream stdin/output file directly, and skip reading image bytes on `parse`.
-- [ ] **T5.9 `feat(epub): add EPUB 3 Media Overlays (SMIL) and audio resource support`**
+- [x] ~~**T5.9 `feat(epub): add EPUB 3 Media Overlays (SMIL) and audio resource support`**~~ *(skipped — TTS audio is served separately via Edge/Worker; `EpubResource` + `preserveIds` remain ready if ever needed)*
   - Leverage `EpubResource` + preserved `id`s to read/write `application/smil+xml` and audio tracks cleanly for Android audiobook sync.
 
 ---
