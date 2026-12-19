@@ -1,3 +1,4 @@
+from enum import Enum
 import logging
 import threading
 from client import PulledMessage, WorkerApiError, WorkerClient
@@ -5,6 +6,12 @@ from pipeline import Pipeline
 from stages import ChapterContext, ModelManager, StageError
 
 logger = logging.getLogger(__name__)
+
+
+class RunOutcome(Enum):
+    IDLE = "idle"
+    COMPLETED = "completed"
+    FAILED = "failed"
 
 
 class SimpleRunner:
@@ -43,7 +50,7 @@ class SimpleRunner:
         self._pipelines[pipeline_id] = pipeline
         return pipeline
 
-    def _process_message(self, msg: PulledMessage) -> None:
+    def _process_message(self, msg: PulledMessage) -> RunOutcome:
         logger.info(
             "Processing novel=%s pipeline=%s chapter=%d (attempt=%d)",
             msg.novel_id,
@@ -94,6 +101,35 @@ class SimpleRunner:
                 audio_id,
                 dispatched,
             )
+            return RunOutcome.COMPLETED
+        except WorkerApiError as exc:
+            if exc.is_auth_error:
+                logger.error(
+                    "Fatal auth error (%s) on novel=%s pipeline=%s chapter=%d: %s",
+                    exc.status_code,
+                    msg.novel_id,
+                    msg.pipeline_id,
+                    msg.chapter_number,
+                    exc,
+                )
+                raise
+            permanent = exc.is_permanent_client_error or (msg.attempts >= self.max_attempts)
+            logger.warning(
+                "Edge API error on novel=%s pipeline=%s chapter=%d (status=%s attempt=%d permanent=%s): %s",
+                msg.novel_id,
+                msg.pipeline_id,
+                msg.chapter_number,
+                exc.status_code,
+                msg.attempts,
+                permanent,
+                exc,
+            )
+            self._report_failure(
+                msg,
+                error_message=str(exc),
+                permanent=permanent,
+            )
+            return RunOutcome.FAILED
         except StageError as exc:
             permanent = (not exc.retryable) or (msg.attempts >= self.max_attempts)
             logger.warning(
@@ -114,6 +150,7 @@ class SimpleRunner:
                 failed_step_order=exc.step_order,
                 permanent=permanent,
             )
+            return RunOutcome.FAILED
         except Exception as exc:
             permanent = msg.attempts >= self.max_attempts
             logger.exception(
@@ -129,6 +166,7 @@ class SimpleRunner:
                 error_message=str(exc) or type(exc).__name__,
                 permanent=permanent,
             )
+            return RunOutcome.FAILED
 
     def _report_failure(
         self,
@@ -152,7 +190,9 @@ class SimpleRunner:
                 permanent=permanent,
                 retry_delay_seconds=self.retry_delay_s,
             )
-        except WorkerApiError:
+        except WorkerApiError as exc:
+            if exc.is_auth_error:
+                raise
             logger.exception(
                 "Failed to report error for novel=%s pipeline=%s chapter=%d; lease will expire naturally",
                 msg.novel_id,
@@ -160,28 +200,36 @@ class SimpleRunner:
                 msg.chapter_number,
             )
 
-    def run_once(self) -> bool:
+    def run_once(self) -> RunOutcome:
         messages = self.client.pull(
             batch_size=1,
             visibility_timeout_ms=self.visibility_timeout_ms,
         )
         if not messages:
-            return False
+            return RunOutcome.IDLE
+        outcome = RunOutcome.COMPLETED
         for msg in messages:
-            self._process_message(msg)
-        return True
+            if self._process_message(msg) is RunOutcome.FAILED:
+                outcome = RunOutcome.FAILED
+        return outcome
 
     def run_forever(self, stop_event: threading.Event | None = None) -> None:
         backoff = self.poll_interval_s
         try:
             while stop_event is None or not stop_event.is_set():
                 try:
-                    worked = self.run_once()
-                    if worked:
+                    outcome = self.run_once()
+                    if outcome is RunOutcome.COMPLETED:
                         backoff = self.poll_interval_s
                         continue
-                    logger.debug("Queue empty; sleeping %.1fs", backoff)
+                    if outcome is RunOutcome.IDLE:
+                        logger.debug("Queue empty; sleeping %.1fs", backoff)
+                    else:
+                        logger.info("Chapter failed; backing off for %.1fs", backoff)
                 except WorkerApiError as exc:
+                    if exc.is_auth_error:
+                        logger.error("Fatal authentication error (%s); stopping worker: %s", exc.status_code, exc)
+                        raise
                     logger.error(
                         "Edge API error during pull: %s; retrying in %.1fs",
                         exc,

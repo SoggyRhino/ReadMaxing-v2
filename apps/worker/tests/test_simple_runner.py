@@ -1,8 +1,9 @@
 from pathlib import Path
+import threading
 from typing import Any
 import unittest
-from client import PulledMessage
-from simple_runner import SimpleRunner
+from client import PulledMessage, WorkerApiError
+from simple_runner import RunOutcome, SimpleRunner
 from stages.models import ModelManager, TTSModel
 from stages.models.model import encode_pcm16, float32_to_pcm16_bytes
 
@@ -98,7 +99,7 @@ class TestSimpleRunner(unittest.TestCase):
     def test_empty_queue_returns_false(self) -> None:
         client = FakeWorkerClient(pulled_batches=[[]], pipelines={}, chapters={})
         runner = SimpleRunner(client)  # type: ignore[arg-type]
-        self.assertFalse(runner.run_once())
+        self.assertEqual(runner.run_once(), RunOutcome.IDLE)
         self.assertEqual(client.completed, [])
         self.assertEqual(client.failed, [])
 
@@ -148,8 +149,8 @@ class TestSimpleRunner(unittest.TestCase):
         )
         manager = ModelManager(registry={"kokoro": _DummyTTSModel})
         runner = SimpleRunner(client, model_manager=manager)  # type: ignore[arg-type]
-        self.assertTrue(runner.run_once())
-        self.assertTrue(runner.run_once())
+        self.assertEqual(runner.run_once(), RunOutcome.COMPLETED)
+        self.assertEqual(runner.run_once(), RunOutcome.COMPLETED)
 
         # Pipeline was fetched once and cached for chapter 2
         self.assertEqual(client.pipeline_fetches, ["pipe-1"])
@@ -183,8 +184,8 @@ class TestSimpleRunner(unittest.TestCase):
             chapters={("novel-1", 1): {"chapter_title": "Ch 1", "raw_content": "text"}},
         )
         runner = SimpleRunner(client, model_manager=ModelManager(registry={}), max_attempts=3)  # type: ignore[arg-type]
-        self.assertTrue(runner.run_once())
-        self.assertTrue(runner.run_once())
+        self.assertEqual(runner.run_once(), RunOutcome.FAILED)
+        self.assertEqual(runner.run_once(), RunOutcome.FAILED)
 
         self.assertEqual(len(client.failed), 2)
         self.assertFalse(client.failed[0]["permanent"])
@@ -212,12 +213,81 @@ class TestSimpleRunner(unittest.TestCase):
             chapters={("novel-1", 1): {"chapter_title": "Ch 1", "raw_content": "text"}},
         )
         runner = SimpleRunner(client, max_attempts=3)  # type: ignore[arg-type]
-        self.assertTrue(runner.run_once())
+        self.assertEqual(runner.run_once(), RunOutcome.FAILED)
 
         self.assertEqual(len(client.failed), 1)
         self.assertTrue(client.failed[0]["permanent"])
         self.assertEqual(client.failed[0]["failed_stage_type"], "REGEX")
         self.assertEqual(client.failed[0]["failed_step_order"], 1)
+
+    def test_non_retryable_client_error_fails_permanently(self) -> None:
+        client = FakeWorkerClient(
+            pulled_batches=[[self._msg(1, pipeline_id="pipe-1", attempts=1)]],
+            pipelines={"pipe-1": {"id": "pipe-1", "name": "Empty", "steps": []}},
+            chapters={},
+        )
+
+        def _missing_chapter(novel_id: str, chapter_number: int) -> dict[str, Any]:
+            raise WorkerApiError("https://edge/chapter", "Not found", status_code=404)
+
+        client.get_chapter = _missing_chapter  # type: ignore[method-assign]
+        runner = SimpleRunner(client, max_attempts=3)  # type: ignore[arg-type]
+        self.assertEqual(runner.run_once(), RunOutcome.FAILED)
+        self.assertEqual(len(client.failed), 1)
+        self.assertTrue(client.failed[0]["permanent"])
+
+    def test_auth_error_is_fatal_and_not_swallowed(self) -> None:
+        client = FakeWorkerClient(
+            pulled_batches=[[self._msg(1, pipeline_id="pipe-1", attempts=1)]],
+            pipelines={},
+            chapters={},
+        )
+
+        def _unauthorized(pipeline_id: str) -> dict[str, Any]:
+            raise WorkerApiError("https://edge/pipeline", "Unauthorized", status_code=401)
+
+        client.get_pipeline = _unauthorized  # type: ignore[method-assign]
+        runner = SimpleRunner(client, max_attempts=3)  # type: ignore[arg-type]
+        with self.assertRaises(WorkerApiError) as ctx:
+            runner.run_once()
+        self.assertEqual(ctx.exception.status_code, 401)
+        self.assertEqual(client.failed, [])
+
+    def test_run_forever_backs_off_on_failure(self) -> None:
+        client = FakeWorkerClient(
+            pulled_batches=[[self._msg(1, pipeline_id="pipe-bad", attempts=1)]],
+            pipelines={
+                "pipe-bad": {
+                    "id": "pipe-bad",
+                    "name": "Broken",
+                    "steps": [
+                        {
+                            "step_order": 1,
+                            "stage_type": "REGEX",
+                            "stage_id": "r-bad",
+                            "stage_name": "Broken",
+                            "config": {"rules": [{"pattern": "[unclosed", "replacement": "", "flags": "m"}]},
+                        },
+                    ],
+                },
+            },
+            chapters={("novel-1", 1): {"chapter_title": "Ch 1", "raw_content": "text"}},
+        )
+        stop_event = threading.Event()
+        waits: list[float] = []
+        original_wait = stop_event.wait
+
+        def _fake_wait(timeout: float | None = None) -> bool:
+            if timeout is not None:
+                waits.append(timeout)
+            stop_event.set()
+            return True
+
+        stop_event.wait = _fake_wait  # type: ignore[method-assign]
+        runner = SimpleRunner(client, poll_interval_s=2.0, max_poll_interval_s=10.0)  # type: ignore[arg-type]
+        runner.run_forever(stop_event=stop_event)
+        stop_event.wait = original_wait  # type: ignore[method-assign]
+        self.assertEqual(waits, [2.0])
 
 
 if __name__ == "__main__":

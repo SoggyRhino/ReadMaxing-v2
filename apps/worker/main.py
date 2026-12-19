@@ -6,9 +6,12 @@ import signal
 import sys
 import threading
 from typing import Sequence
-from client import WorkerClient, WorkerConfigError
-from simple_runner import SimpleRunner
+from client import WorkerApiError, WorkerClient, WorkerConfigError
+from simple_runner import RunOutcome, SimpleRunner
 from stages import ModelManager
+
+MIN_VISIBILITY_TIMEOUT_S = 10
+MAX_VISIBILITY_TIMEOUT_S = 43_200
 
 def _find_env_local() -> Path | None:
     seen: set[Path] = set()
@@ -100,6 +103,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
+    if not (MIN_VISIBILITY_TIMEOUT_S <= args.visibility_timeout <= MAX_VISIBILITY_TIMEOUT_S):
+        parser.error(
+            f"--visibility-timeout must be between {MIN_VISIBILITY_TIMEOUT_S} and {MAX_VISIBILITY_TIMEOUT_S} seconds",
+        )
+    if args.poll_interval <= 0:
+        parser.error("--poll-interval must be > 0")
+    if args.max_poll_interval < args.poll_interval:
+        parser.error("--max-poll-interval must be >= --poll-interval")
+
     logging.basicConfig(
         level=getattr(logging, args.log_level),
         format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
@@ -128,16 +140,26 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.once:
         try:
-            worked = runner.run_once()
+            outcome = runner.run_once()
+        except WorkerApiError as exc:
+            if exc.is_auth_error:
+                logger.error("Fatal authentication error (%s): %s", exc.status_code, exc)
+                return 2
+            raise
         finally:
             model_manager.unload_all()
-        logger.info("Single run finished (processed=%s)", worked)
-        return 0
+        logger.info("Single run finished (outcome=%s)", outcome.value)
+        return 0 if outcome is not RunOutcome.FAILED else 1
 
     stop_event = threading.Event()
+    received_signal: list[int] = []
 
     def _handle_signal(signum: int, _frame: object) -> None:
-        logger.info("Received signal %s; shutting down after current chapter...", signum)
+        if stop_event.is_set() and signum == signal.SIGINT:
+            signal.signal(signal.SIGINT, signal.SIG_DFL)
+            raise KeyboardInterrupt
+        if not received_signal:
+            received_signal.append(signum)
         stop_event.set()
 
     signal.signal(signal.SIGINT, _handle_signal)
@@ -147,8 +169,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     # TODO: start dedicated background thread for worker heartbeat / node metrics.
 
     logger.info("Starting SimpleRunner against %s", client.worker_url)
-    runner.run_forever(stop_event=stop_event)
-    logger.info("Worker stopped cleanly.")
+    try:
+        runner.run_forever(stop_event=stop_event)
+    except WorkerApiError as exc:
+        if exc.is_auth_error:
+            return 2
+        raise
+    except KeyboardInterrupt:
+        logger.warning("Forced shutdown requested via second SIGINT.")
+        return 130
+    if received_signal:
+        logger.info("Worker stopped cleanly after signal %s.", received_signal[0])
+    else:
+        logger.info("Worker stopped cleanly.")
     return 0
 
 

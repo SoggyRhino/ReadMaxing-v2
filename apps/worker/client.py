@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -6,6 +7,8 @@ import urllib.request
 from typing import Any
 
 USER_AGENT = "readmaxing-worker/0.1"
+AUTH_ERROR_STATUS_CODES = frozenset({401, 403})
+PERMANENT_CLIENT_ERROR_STATUS_CODES = frozenset({400, 404, 413})
 
 
 class WorkerConfigError(Exception):
@@ -29,6 +32,14 @@ class WorkerApiError(Exception):
             full = f"Failed to reach {url}: {message}"
         super().__init__(full)
 
+    @property
+    def is_auth_error(self) -> bool:
+        return self.status_code in AUTH_ERROR_STATUS_CODES
+
+    @property
+    def is_permanent_client_error(self) -> bool:
+        return self.status_code in PERMANENT_CLIENT_ERROR_STATUS_CODES
+
 
 @dataclass(frozen=True)
 class PulledMessage:
@@ -44,7 +55,10 @@ class PulledMessage:
     def from_api(cls, raw: dict[str, Any]) -> "PulledMessage":
         body = raw.get("body")
         if isinstance(body, str):
-            body = json.loads(body)
+            try:
+                body = json.loads(body)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"Queue message body is not valid JSON: {exc}") from exc
         if not isinstance(body, dict):
             raise ValueError(f"Expected queue message body to be a JSON object, got {type(body).__name__}")
         return cls(
@@ -123,8 +137,23 @@ class WorkerClient:
         )
         try:
             with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
-                raw = resp.read().decode("utf-8")
-                parsed = json.loads(raw)
+                status_code = getattr(resp, "status", None)
+                try:
+                    raw = resp.read().decode("utf-8")
+                except (UnicodeDecodeError, TimeoutError, http.client.HTTPException, OSError) as exc:
+                    raise WorkerApiError(
+                        target_url,
+                        f"Failed reading response body: {exc}",
+                        status_code=status_code,
+                    ) from exc
+                try:
+                    parsed = json.loads(raw)
+                except json.JSONDecodeError as exc:
+                    raise WorkerApiError(
+                        target_url,
+                        f"Invalid JSON response body: {exc}",
+                        status_code=status_code,
+                    ) from exc
                 return parsed if isinstance(parsed, dict) else {}
         except urllib.error.HTTPError as exc:
             raise WorkerApiError(
@@ -134,6 +163,8 @@ class WorkerClient:
             ) from exc
         except urllib.error.URLError as exc:
             raise WorkerApiError(target_url, str(exc.reason)) from exc
+        except (TimeoutError, http.client.HTTPException, OSError) as exc:
+            raise WorkerApiError(target_url, str(exc) or type(exc).__name__) from exc
 
     def pull(
         self,

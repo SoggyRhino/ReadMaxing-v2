@@ -48,6 +48,8 @@ class AIStage(Stage):
                 chapter_title=ctx.chapter_title,
             )
         except WorkerApiError as exc:
+            if exc.is_auth_error:
+                raise
             # 4xx (except 429 rate-limit) indicates invalid/missing stage or novel -> non-retryable.
             retryable = exc.status_code is None or exc.status_code == 429 or exc.status_code >= 500
             raise StageExecutionError(
