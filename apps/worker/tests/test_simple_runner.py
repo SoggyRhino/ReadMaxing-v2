@@ -1,41 +1,10 @@
-from pathlib import Path
 import threading
 from typing import Any
 import unittest
 from client import PulledMessage, WorkerApiError
+from fakes import DummyTTSModel
 from simple_runner import RunOutcome, SimpleRunner
-from stages.models import ModelManager, TTSModel
-from stages.models.model import encode_pcm16, float32_to_pcm16_bytes
-
-
-class _DummyTTSModel(TTSModel):
-    engine_id = "kokoro"
-
-    def __init__(self, *, model_name: str, models_dir: Path | None = None) -> None:
-        super().__init__(model_name=model_name, models_dir=models_dir)
-
-    def load(self, config: dict[str, Any]) -> None:
-        self._loaded = True
-
-    def unload(self) -> None:
-        self._loaded = False
-
-    def synthesize(
-        self,
-        text: str,
-        *,
-        sample_rate_hz: int,
-        bitrate_kbps: int,
-        audio_format: str,
-        config: dict[str, Any],
-    ) -> bytes:
-        return encode_pcm16(
-            float32_to_pcm16_bytes([0.0, 0.25]),
-            sample_rate_hz,
-            audio_format=audio_format,
-            sample_rate_hz=sample_rate_hz,
-            bitrate_kbps=bitrate_kbps,
-        )
+from stages.models import ModelManager
 
 
 class FakeWorkerClient:
@@ -147,7 +116,7 @@ class TestSimpleRunner(unittest.TestCase):
                 ("novel-1", 2): {"chapter_title": "Ch 2", "raw_content": "Next [2] chapter"},
             },
         )
-        manager = ModelManager(registry={"kokoro": _DummyTTSModel})
+        manager = ModelManager(registry={"kokoro": DummyTTSModel})
         runner = SimpleRunner(client, model_manager=manager)  # type: ignore[arg-type]
         self.assertEqual(runner.run_once(), RunOutcome.COMPLETED)
         self.assertEqual(runner.run_once(), RunOutcome.COMPLETED)

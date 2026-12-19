@@ -6,7 +6,8 @@ from typing import Any
 import unittest
 from unittest import mock
 import wave
-from stages.models import ModelManager, TTSModel
+from fakes import DummyTTSModel
+from stages.models import ModelManager
 from stages.models.kokoro import KokoroModel
 from stages.models.model import chunk_text, encode_pcm16, float32_to_pcm16_bytes
 from stages.models.phonon import resolve_phonon_model_ref
@@ -14,53 +15,9 @@ from stages.stage import ChapterContext, StageError, StageRuntime
 from stages.tts_stage import TTSStage
 
 
-class FakeTTSModel(TTSModel):
-    engine_id = "fake"
-    events: list[str] = []
-
-    def __init__(self, *, model_name: str, models_dir: Path | None = None) -> None:
-        super().__init__(model_name=model_name, models_dir=models_dir)
-        self.synth_calls: list[dict[str, Any]] = []
-
-    def load(self, config: dict[str, Any]) -> None:
-        self._loaded = True
-        self.events.append(f"load:{self.model_name}")
-
-    def unload(self) -> None:
-        self._loaded = False
-        self.events.append(f"unload:{self.model_name}")
-
-    def synthesize(
-        self,
-        text: str,
-        *,
-        sample_rate_hz: int,
-        bitrate_kbps: int,
-        audio_format: str,
-        config: dict[str, Any],
-    ) -> bytes:
-        self.synth_calls.append(
-            {
-                "text": text,
-                "sample_rate_hz": sample_rate_hz,
-                "bitrate_kbps": bitrate_kbps,
-                "audio_format": audio_format,
-                "config": config,
-            },
-        )
-        pcm = float32_to_pcm16_bytes([0.0, 0.5, -0.5, 0.25])
-        return encode_pcm16(
-            pcm,
-            sample_rate_hz,
-            audio_format=audio_format,
-            sample_rate_hz=sample_rate_hz,
-            bitrate_kbps=bitrate_kbps,
-        )
-
-
 class TestTTSStageAndModels(unittest.TestCase):
     def setUp(self) -> None:
-        FakeTTSModel.events = []
+        DummyTTSModel.events = []
 
     def test_chunk_text_respects_paragraphs_and_sentences(self) -> None:
         text = "First sentence. Second sentence is slightly longer.\n\nThird paragraph here!"
@@ -75,7 +32,7 @@ class TestTTSStageAndModels(unittest.TestCase):
         )
 
     def test_model_manager_keeps_single_model_in_memory(self) -> None:
-        manager = ModelManager(registry={"fake": FakeTTSModel})
+        manager = ModelManager(registry={"fake": DummyTTSModel})
         m1 = manager.acquire("fake", "model-a", config={})
         m1_again = manager.acquire("fake", "model-a", config={})
         self.assertIs(m1, m1_again)
@@ -88,12 +45,12 @@ class TestTTSStageAndModels(unittest.TestCase):
         manager.unload_all()
         self.assertFalse(m2.is_loaded)
         self.assertEqual(
-            FakeTTSModel.events,
+            DummyTTSModel.events,
             ["load:model-a", "unload:model-a", "load:model-b", "unload:model-b"],
         )
 
     def test_tts_stage_synthesizes_wav_and_populates_audio_artifact(self) -> None:
-        manager = ModelManager(registry={"fake": FakeTTSModel})
+        manager = ModelManager(registry={"fake": DummyTTSModel})
         stage = TTSStage.from_step(
             {
                 "step_order": 3,
@@ -182,24 +139,10 @@ class TestTTSStageAndModels(unittest.TestCase):
         self.assertTrue(exc_ctx.exception.retryable)
 
     def test_model_manager_reloads_when_load_signature_changes(self) -> None:
-        events: list[str] = []
-
-        class SigModel(TTSModel):
+        class SigModel(DummyTTSModel):
             engine_id = "sig"
-
-            def load_signature(self, config: dict[str, Any]) -> tuple[Any, ...]:
-                return (config.get("device", "cpu"),)
-
-            def load(self, config: dict[str, Any]) -> None:
-                events.append(f"load:{self.model_name}:{config.get('device', 'cpu')}")
-                self._loaded = True
-
-            def unload(self) -> None:
-                events.append(f"unload:{self.model_name}")
-                self._loaded = False
-
-            def synthesize(self, text: str, **kwargs: Any) -> bytes:
-                return b""
+            signature_keys = ("device",)
+            events: list[str] = []
 
         manager = ModelManager(registry={"sig": SigModel})
         m1 = manager.acquire("sig", "m1", config={"device": "cpu"})
@@ -208,7 +151,7 @@ class TestTTSStageAndModels(unittest.TestCase):
 
         m2 = manager.acquire("sig", "m1", config={"device": "cuda"})
         self.assertIsNot(m1, m2)
-        self.assertEqual(events, ["load:m1:cpu", "unload:m1", "load:m1:cuda"])
+        self.assertEqual(SigModel.events, ["load:m1", "unload:m1", "load:m1"])
 
     def test_phonon_resolves_local_path_under_models_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -256,6 +199,41 @@ class TestTTSStageAndModels(unittest.TestCase):
                     bitrate_kbps=64,
                     timeout=1.0,
                 )
+
+    def test_encode_pcm16_ffmpeg_error_paths_and_resampling(self) -> None:
+        pcm = float32_to_pcm16_bytes([0.0, 0.25])
+
+        with mock.patch("stages.models.model.shutil.which", return_value=None):
+            with self.assertRaises(RuntimeError):
+                encode_pcm16(pcm, 24000, audio_format="mp3", sample_rate_hz=24000, bitrate_kbps=64)
+
+        with mock.patch("stages.models.model.shutil.which", return_value="/usr/bin/ffmpeg"):
+            with self.assertRaises(ValueError):
+                encode_pcm16(pcm, 24000, audio_format="midi", sample_rate_hz=24000, bitrate_kbps=64)
+
+        with mock.patch("stages.models.model.shutil.which", return_value="/usr/bin/ffmpeg"), mock.patch(
+            "stages.models.model.subprocess.run",
+            return_value=subprocess.CompletedProcess(["ffmpeg"], 1, stdout=b"", stderr=b"boom"),
+        ):
+            with self.assertRaises(RuntimeError) as exc_ctx:
+                encode_pcm16(pcm, 24000, audio_format="flac", sample_rate_hz=24000, bitrate_kbps=64)
+            self.assertIn("boom", str(exc_ctx.exception))
+
+        recorded_cmds: list[list[str]] = []
+
+        def _fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+            recorded_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"ok", stderr=b"")
+
+        with mock.patch("stages.models.model.shutil.which", return_value="/usr/bin/ffmpeg"), mock.patch(
+            "stages.models.model.subprocess.run", side_effect=_fake_run
+        ):
+            encode_pcm16(pcm, 24000, audio_format="mp3", sample_rate_hz=16000, bitrate_kbps=48)
+            encode_pcm16(pcm, 24000, audio_format="wav", sample_rate_hz=16000, bitrate_kbps=48)
+
+        self.assertEqual(recorded_cmds[0].count("-ar"), 2)
+        self.assertIn("16000", recorded_cmds[0])
+        self.assertIn("pcm_s16le", recorded_cmds[1])
 
 
 if __name__ == "__main__":

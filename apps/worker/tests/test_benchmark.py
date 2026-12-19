@@ -1,5 +1,3 @@
-from pathlib import Path
-import time
 from typing import Any
 import unittest
 from benchmark import (
@@ -9,43 +7,16 @@ from benchmark import (
     format_throughput_table,
     run_benchmark_cell,
 )
-from stages.models import MODEL_REGISTRY, TTSModel
-from stages.models.model import encode_pcm16, float32_to_pcm16_bytes
+from fakes import DummyTTSModel
+from stages.models import MODEL_REGISTRY
 from stages.models.phonon import PhononModel, resolve_phonon_model_ref
 from stages.models.zonos3 import Zonos3MiniModel, resolve_zonos3_model_id
 
 
-class _TimedMockTTSModel(TTSModel):
+class _TimedMockTTSModel(DummyTTSModel):
     engine_id = "mock_tts"
-
-    def __init__(self, *, model_name: str, models_dir: Path | None = None) -> None:
-        super().__init__(model_name=model_name, models_dir=models_dir)
-
-    def load(self, config: dict[str, Any]) -> None:
-        self._loaded = True
-
-    def unload(self) -> None:
-        self._loaded = False
-
-    def synthesize(
-        self,
-        text: str,
-        *,
-        sample_rate_hz: int | None,
-        bitrate_kbps: int,
-        audio_format: str,
-        config: dict[str, Any],
-    ) -> bytes:
-        time.sleep(0.02)
-        # 24000 samples @ 24000 Hz = exactly 1.00s of audio
-        pcm = float32_to_pcm16_bytes([0.0] * 24000)
-        return encode_pcm16(
-            pcm,
-            24000,
-            audio_format=audio_format,
-            sample_rate_hz=sample_rate_hz,
-            bitrate_kbps=bitrate_kbps,
-        )
+    delay_s = 0.02
+    sample_values = (0.0,) * 24000
 
 
 class TestModelsAndBenchmark(unittest.TestCase):

@@ -1,10 +1,8 @@
-from pathlib import Path
 from typing import Any
 import unittest
+from fakes import DummyTTSModel
 from pipeline import Pipeline
 from stages import ChapterContext, ModelManager, StageRuntime, UnsupportedStageError
-from stages.models import TTSModel
-from stages.models.model import encode_pcm16, float32_to_pcm16_bytes
 
 
 class _StubClient:
@@ -16,42 +14,10 @@ class _StubClient:
         return {"text": f"[AI] {text}", "cached": False}
 
 
-class _StubTTSModel(TTSModel):
-    engine_id = "kokoro"
-
-    def __init__(self, *, model_name: str, models_dir: Path | None = None) -> None:
-        super().__init__(model_name=model_name, models_dir=models_dir)
-        self.texts: list[str] = []
-
-    def load(self, config: dict[str, Any]) -> None:
-        self._loaded = True
-
-    def unload(self) -> None:
-        self._loaded = False
-
-    def synthesize(
-        self,
-        text: str,
-        *,
-        sample_rate_hz: int,
-        bitrate_kbps: int,
-        audio_format: str,
-        config: dict[str, Any],
-    ) -> bytes:
-        self.texts.append(text)
-        return encode_pcm16(
-            float32_to_pcm16_bytes([0.1, -0.1]),
-            sample_rate_hz,
-            audio_format=audio_format,
-            sample_rate_hz=sample_rate_hz,
-            bitrate_kbps=bitrate_kbps,
-        )
-
-
 class TestPipeline(unittest.TestCase):
     def test_runs_ordered_regex_ai_and_tts_steps(self) -> None:
         client = _StubClient()
-        manager = ModelManager(registry={"kokoro": _StubTTSModel})
+        manager = ModelManager(registry={"kokoro": DummyTTSModel})
         pipeline = Pipeline.from_api(
             {
                 "id": "pipe-1",
