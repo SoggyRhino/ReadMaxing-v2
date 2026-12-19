@@ -20,6 +20,7 @@ id_rsa*
 *.tfstate
 *.tfstate.*
 *.tfplan
+backend.hcl
 crash.log
 
 # IDE & OS

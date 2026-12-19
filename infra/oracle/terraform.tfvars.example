@@ -17,4 +17,6 @@ oci_region           = "us-chicago-1"
 # instance_memory_gb        = 12
 # boot_volume_size_gb       = 50
 # availability_domain_index = 0
-ssh_public_key = "ssh-ed25519 AAAA... your_email@example.com"
+# enable_http_https         = false
+ssh_public_key    = "ssh-ed25519 AAAA... your_email@example.com"
+ssh_allowed_cidrs = ["203.0.113.10/32"] # Replace with your public IP/CIDR

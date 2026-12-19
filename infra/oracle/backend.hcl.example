@@ -1,0 +1,19 @@
+# Optional OCI Object Storage (S3-compatible) remote Terraform state backend.
+#
+# To opt in:
+# 1. Create an OCI Object Storage bucket (e.g. "readmaxing-tfstate") and a Customer Secret Key.
+# 2. Copy this file to `infra/oracle/backend.hcl` (gitignored) and fill in your values.
+# 3. Uncomment `backend "s3" {}` in `infra/oracle/versions.tf`.
+# 4. Run: terraform -chdir=infra/oracle init -migrate-state -backend-config=backend.hcl
+
+bucket                      = "readmaxing-tfstate"
+key                         = "oracle/terraform.tfstate"
+region                      = "us-chicago-1"
+endpoints                   = { s3 = "https://<oci-namespace>.compat.objectstorage.us-chicago-1.oraclecloud.com" }
+skip_region_validation      = true
+skip_credentials_validation = true
+skip_requesting_account_id  = true
+skip_metadata_api_check     = true
+use_path_style              = true
+access_key                  = "<oci-customer-secret-access-key>"
+secret_key                  = "<oci-customer-secret-key>"

@@ -11,6 +11,10 @@ locals {
   dns_label            = substr(replace(lower(var.project_name), "/[^a-z0-9]/", ""), 0, 15)
   is_flex_shape        = can(regex("\\.Flex$", var.instance_shape))
   all_public_tcp_ports = distinct(concat(var.enable_http_https ? [80, 443] : [], var.extra_tcp_ports))
+  standard_ubuntu_images = [
+    for img in data.oci_core_images.ubuntu.images : img
+    if !can(regex("(?i)minimal", img.display_name))
+  ]
 }
 
 data "oci_identity_availability_domains" "ads" {
@@ -126,7 +130,7 @@ resource "oci_core_instance" "vm" {
 
   source_details {
     source_type             = "image"
-    source_id               = data.oci_core_images.ubuntu.images[0].id
+    source_id               = local.standard_ubuntu_images[0].id
     boot_volume_size_in_gbs = var.boot_volume_size_gb
   }
 
@@ -138,8 +142,14 @@ resource "oci_core_instance" "vm" {
   }
 
   lifecycle {
+    precondition {
+      condition     = length(local.standard_ubuntu_images) > 0
+      error_message = "No non-Minimal Canonical Ubuntu ${var.ubuntu_version} image found for shape ${var.instance_shape}."
+    }
+
     ignore_changes = [
       source_details[0].source_id,
+      metadata["user_data"],
     ]
   }
 }

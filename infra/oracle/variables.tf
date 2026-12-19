@@ -41,15 +41,19 @@ variable "ssh_public_key" {
 }
 
 variable "ssh_allowed_cidrs" {
-  description = "CIDR blocks permitted to SSH (port 22) into the VM."
+  description = "CIDR blocks permitted to SSH (port 22) into the VM (e.g. [\"203.0.113.10/32\"])."
   type        = list(string)
-  default     = ["0.0.0.0/0"]
+
+  validation {
+    condition     = length(var.ssh_allowed_cidrs) > 0 && alltrue([for cidr in var.ssh_allowed_cidrs : can(cidrhost(cidr, 0))])
+    error_message = "ssh_allowed_cidrs must contain at least one valid CIDR block (e.g. [\"203.0.113.10/32\"])."
+  }
 }
 
 variable "enable_http_https" {
   description = "Whether to open TCP ports 80 and 443 in the OCI security list and OS firewall."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "extra_tcp_ports" {
