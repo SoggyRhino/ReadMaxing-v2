@@ -2,6 +2,7 @@ import argparse
 import io
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -14,6 +15,10 @@ CLI_DIR = REPO_ROOT / "apps" / "cli"
 WORKER_DIR = REPO_ROOT / "apps" / "worker"
 ENV_LOCAL_PATH = REPO_ROOT / ".env.local"
 LIVE_TOKEN_PREFIX = "rm_live_"
+WORKER_SYSTEM_USER = "readmaxing"
+WORKER_STATE_DIR = "/var/lib/readmaxing"
+DEFAULT_REMOTE_DIR = "/opt/readmaxing-worker"
+SERVICE_NAME_REGEX = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
 
 ENGINE_PACKAGES: dict[str, list[str]] = {
     "phonon": ["ptts"],
@@ -22,6 +27,15 @@ ENGINE_PACKAGES: dict[str, list[str]] = {
 }
 
 EXCLUDE_DIR_NAMES = {".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
+
+
+def _validate_service_name(service_name: str) -> str:
+    cleaned = service_name.strip()
+    if not SERVICE_NAME_REGEX.fullmatch(cleaned):
+        raise ValueError(
+            f"Invalid --service-name '{service_name}': must match {SERVICE_NAME_REGEX.pattern}",
+        )
+    return cleaned
 
 
 def _read_dotenv_value(path: Path, key: str) -> str:
@@ -91,6 +105,16 @@ def _run_ssh(
     return proc
 
 
+def _remote_has_worker_token(ssh_base: list[str], env_path: str) -> bool:
+    quoted_env_path = shlex.quote(env_path)
+    proc = _run_ssh(
+        ssh_base,
+        f"sudo test -f {quoted_env_path} && sudo grep -q '^WORKER_TOKEN={LIVE_TOKEN_PREFIX}' {quoted_env_path}",
+        check=False,
+    )
+    return proc.returncode == 0
+
+
 def _build_worker_tarball(worker_dir: Path) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
@@ -147,17 +171,17 @@ def _pair_and_redeem_worker_token(
     save_local: bool,
 ) -> str:
     code = _run_cli_short(
-        ["cf", "pair", "--role", "worker", "--label", device_name, "--url", worker_url, "--short"],
+        ["--url", worker_url, "auth", "pair", "--role", "worker", "--label", device_name, "--short"],
     )
     redeem_args = [
-        "cf",
+        "--url",
+        worker_url,
+        "auth",
         "redeem",
         "--name",
         device_name,
         "--code",
         code,
-        "--url",
-        worker_url,
         "--short",
     ]
     if not save_local:
@@ -168,23 +192,86 @@ def _pair_and_redeem_worker_token(
 def _build_remote_env_file(
     *,
     worker_url: str,
-    worker_token: str,
+    worker_token: str | None,
     hf_token: str,
     models_dir: str,
 ) -> bytes:
     lines = [
         f"WORKER_URL={worker_url}",
-        f"WORKER_TOKEN={worker_token}",
         f"READMAXING_MODELS_DIR={models_dir}",
     ]
+    if worker_token:
+        lines.append(f"WORKER_TOKEN={worker_token}")
     if hf_token:
         lines.append(f"HF_TOKEN={hf_token}")
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
+def _build_atomic_env_write_cmd(
+    *,
+    env_path: str,
+    remote_dir: str,
+    preserve_existing_token: bool,
+) -> str:
+    quoted_env = shlex.quote(env_path)
+    quoted_tmp = shlex.quote(f"{env_path}.tmp")
+    quoted_dir = shlex.quote(remote_dir)
+    preserve_line = (
+        f" && sudo grep '^WORKER_TOKEN=' {quoted_env} | sudo tee -a {quoted_tmp} >/dev/null"
+        if preserve_existing_token
+        else ""
+    )
+    return (
+        f"umask 077 && "
+        f"sudo install -m 600 -o root -g root /dev/null {quoted_tmp} && "
+        f"sudo tee {quoted_tmp} >/dev/null"
+        f"{preserve_line} && "
+        f"sudo mv -f {quoted_tmp} {quoted_env} && "
+        f"sudo rm -f {quoted_dir}/.env"
+    )
+
+
+def _build_systemd_unit(
+    *,
+    remote_dir: str,
+    service_name: str,
+    poll_interval: float,
+    visibility_timeout: int,
+) -> str:
+    protect_home = "read-only" if remote_dir.startswith("/home/") else "true"
+    return f"""[Unit]
+Description=ReadMaxing Worker Node
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User={WORKER_SYSTEM_USER}
+Group={WORKER_SYSTEM_USER}
+WorkingDirectory={remote_dir}
+Environment=HOME={WORKER_STATE_DIR}
+EnvironmentFile=/etc/{service_name}.env
+ExecStart={remote_dir}/.venv/bin/python {remote_dir}/main.py --models-dir {remote_dir}/models --poll-interval {poll_interval} --visibility-timeout {visibility_timeout}
+Restart=always
+RestartSec=5
+TimeoutStopSec=600
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome={protect_home}
+PrivateTmp=true
+ReadWritePaths={remote_dir}/models {WORKER_STATE_DIR}
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+"""
+
+
 def _build_remote_setup_script(
     *,
-    user: str,
     remote_dir: str,
     service_name: str,
     packages: list[str],
@@ -195,6 +282,7 @@ def _build_remote_setup_script(
 ) -> str:
     quoted_dir = shlex.quote(remote_dir)
     quoted_service = shlex.quote(service_name)
+    quoted_state = shlex.quote(WORKER_STATE_DIR)
     quoted_pkgs = " ".join(shlex.quote(p) for p in packages)
 
     install_pkgs_line = (
@@ -205,18 +293,36 @@ def _build_remote_setup_script(
     test_line = (
         'echo "Skipping remote unit tests (--skip-tests)"'
         if skip_tests
-        else f'"{remote_dir}/.venv/bin/python" -m unittest discover -s "{remote_dir}/tests" -v'
+        else f'sudo -u {WORKER_SYSTEM_USER} "{remote_dir}/.venv/bin/python" -m unittest discover -s "{remote_dir}/tests" -v'
     )
     service_action = (
         f"sudo systemctl enable {quoted_service} && sudo systemctl stop {quoted_service} || true"
         if no_start
         else f"sudo systemctl enable {quoted_service} && sudo systemctl restart {quoted_service} && sudo systemctl status {quoted_service} --no-pager -l"
     )
+    unit_content = _build_systemd_unit(
+        remote_dir=remote_dir,
+        service_name=service_name,
+        poll_interval=poll_interval,
+        visibility_timeout=visibility_timeout,
+    )
 
     return f"""set -euo pipefail
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
-echo "[1/5] Ensuring system packages (ffmpeg, curl)..."
+echo "[1/6] Ensuring dedicated system user ({WORKER_SYSTEM_USER}) and journald caps..."
+if ! id -u {WORKER_SYSTEM_USER} >/dev/null 2>&1; then
+  sudo useradd --system --home-dir {quoted_state} --create-home --shell /usr/sbin/nologin {WORKER_SYSTEM_USER}
+fi
+sudo mkdir -p {quoted_state} {quoted_dir}/models /etc/systemd/journald.conf.d
+sudo tee /etc/systemd/journald.conf.d/readmaxing.conf >/dev/null <<'EOF'
+[Journal]
+SystemMaxUse=200M
+MaxRetentionSec=14day
+EOF
+sudo systemctl restart systemd-journald || true
+
+echo "[2/6] Ensuring system packages (ffmpeg, curl)..."
 if ! command -v ffmpeg >/dev/null 2>&1; then
   if command -v apt-get >/dev/null 2>&1; then
     sudo apt-get update -y
@@ -230,43 +336,25 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
   fi
 fi
 
-echo "[2/5] Ensuring uv is installed..."
+echo "[3/6] Ensuring uv is installed..."
 if ! command -v uv >/dev/null 2>&1; then
   curl -LsSf https://astral.sh/uv/install.sh | sh
   export PATH="$HOME/.local/bin:$PATH"
 fi
 UV_BIN="$(command -v uv)"
 
-echo "[3/5] Setting up Python 3.12 venv and installing dependencies..."
-mkdir -p {quoted_dir}/models
+echo "[4/6] Setting up Python 3.12 venv and installing dependencies..."
 "$UV_BIN" venv --python 3.12 {quoted_dir}/.venv --allow-existing
 {install_pkgs_line}
+sudo chown -R {WORKER_SYSTEM_USER}:{WORKER_SYSTEM_USER} {quoted_dir} {quoted_state}
 
-echo "[4/5] Verifying worker unit tests..."
+echo "[5/6] Verifying worker unit tests..."
 cd {quoted_dir}
 {test_line}
 
-echo "[5/5] Installing systemd service ({service_name})..."
+echo "[6/6] Installing hardened systemd service ({service_name})..."
 sudo tee /etc/systemd/system/{service_name}.service >/dev/null <<'EOF'
-[Unit]
-Description=ReadMaxing Worker Node
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User={user}
-WorkingDirectory={remote_dir}
-EnvironmentFile=/etc/{service_name}.env
-ExecStart=/bin/bash -c 'exec {remote_dir}/.venv/bin/python {remote_dir}/main.py --models-dir {remote_dir}/models --poll-interval {poll_interval} --visibility-timeout {visibility_timeout}'
-Restart=always
-RestartSec=5
-StandardOutput=journal
-StandardError=journal
-
-[Install]
-WantedBy=multi-user.target
-EOF
+{unit_content}EOF
 
 sudo systemctl daemon-reload
 {service_action}
@@ -276,15 +364,15 @@ sudo systemctl daemon-reload
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="just ssh-setup-worker",
-        description="Copy apps/worker to the Oracle VM, install dependencies, and start the systemd runner.",
+        description="Copy apps/worker to the Oracle VM, install dependencies, and start the hardened systemd runner.",
     )
     parser.add_argument("--host", help="Oracle VM IP/hostname (defaults to ORACLE_SSH_HOST or Terraform public_ip).")
     parser.add_argument("--user", help="SSH username (defaults to ORACLE_SSH_USER or 'ubuntu').")
     parser.add_argument("--key", help="Optional SSH private key path (defaults to ORACLE_SSH_KEY if set).")
     parser.add_argument(
         "--remote-dir",
-        default="",
-        help="Remote install directory (defaults to /home/<user>/readmaxing-worker).",
+        default=DEFAULT_REMOTE_DIR,
+        help=f"Remote install directory (default: {DEFAULT_REMOTE_DIR}).",
     )
     parser.add_argument(
         "--service-name",
@@ -299,7 +387,7 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--worker-url", help="Edge API URL (defaults to WORKER_URL env / .env.local).")
     parser.add_argument(
         "--token",
-        help="Explicit paired WORKER token (defaults to WORKER_TOKEN if rm_live_*, otherwise auto-pairs & redeems).",
+        help="Explicit paired WORKER token (if omitted, preserves existing remote token or pairs a fresh per-VM token).",
     )
     parser.add_argument(
         "--pair",
@@ -312,9 +400,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Device name used when pairing/redeeming a worker token (defaults to oracle-<host>).",
     )
     parser.add_argument(
-        "--no-save-local",
+        "--save-local",
         action="store_true",
-        help="When auto-pairing/redeeming, do not overwrite WORKER_TOKEN in local .env.local.",
+        help="When pairing/redeeming, also write WORKER_TOKEN to local .env.local (off by default to avoid cross-VM reuse).",
     )
     parser.add_argument("--hf-token", help="Optional Hugging Face token (defaults to HF_TOKEN env / .env.local).")
     parser.add_argument(
@@ -340,6 +428,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     try:
+        service_name = _validate_service_name(args.service_name)
         packages = _resolve_engine_packages(args.engines)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
@@ -349,9 +438,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     key_path = _resolve_setting(args.key, "ORACLE_SSH_KEY")
     worker_url = _resolve_setting(args.worker_url, "WORKER_URL")
     explicit_token = (args.token or "").strip()
-    env_worker_token = _resolve_setting(None, "WORKER_TOKEN")
     hf_token = _resolve_setting(args.hf_token, "HF_TOKEN")
-    remote_dir = args.remote_dir.strip() or f"/home/{user}/readmaxing-worker"
+    remote_dir = args.remote_dir.strip() or DEFAULT_REMOTE_DIR
 
     if not worker_url:
         print("WORKER_URL is required (set in .env.local or pass --worker-url).", file=sys.stderr)
@@ -364,21 +452,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     device_name = args.device_name.strip() or f"oracle-{host}"
-    needs_pair = args.pair or (
-        not explicit_token and not env_worker_token.startswith(LIVE_TOKEN_PREFIX)
-    )
-    worker_token = explicit_token or ("" if needs_pair else env_worker_token)
-
     tarball = _build_worker_tarball(WORKER_DIR)
 
     if args.dry_run:
-        token_desc = (
-            f"(will pair & redeem as '{device_name}')"
-            if needs_pair
-            else f"(set, {len(worker_token)} chars)"
-        )
+        if explicit_token:
+            token_desc = f"(explicit --token, {len(explicit_token)} chars)"
+        elif args.pair:
+            token_desc = f"(will pair & redeem fresh token as '{device_name}')"
+        else:
+            token_desc = f"(reuse existing remote /etc/{service_name}.env token, or pair fresh as '{device_name}')"
         print(f"Target      : {user}@{host}:{remote_dir}")
-        print(f"Service     : {args.service_name}.service")
+        print(f"Service     : {service_name}.service (User={WORKER_SYSTEM_USER})")
         print(f"Worker URL  : {worker_url}")
         print(f"Worker Token: {token_desc}")
         print(f"HF Token    : {'(set)' if hf_token else '(not set)'}")
@@ -386,54 +470,57 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Tarball     : {len(tarball)} bytes")
         return 0
 
-    if needs_pair:
-        print(f"Minting and redeeming WORKER token for '{device_name}'...")
-        try:
-            worker_token = _pair_and_redeem_worker_token(
-                worker_url=worker_url,
-                device_name=device_name,
-                save_local=not args.no_save_local,
-            )
-        except RuntimeError as exc:
-            print(str(exc), file=sys.stderr)
-            return 1
-        print(f"Issued WORKER token for '{device_name}'.")
-
     ssh_base = _ssh_base_cmd(user, host, key_path)
+    env_path = f"/etc/{service_name}.env"
+
+    preserve_existing_token = False
+    worker_token: str | None = explicit_token or None
+    if not worker_token:
+        if not args.pair and _remote_has_worker_token(ssh_base, env_path):
+            preserve_existing_token = True
+            print(f"Preserving existing WORKER_TOKEN in {env_path} on {host}.")
+        else:
+            print(f"Minting and redeeming fresh WORKER token for '{device_name}'...")
+            try:
+                worker_token = _pair_and_redeem_worker_token(
+                    worker_url=worker_url,
+                    device_name=device_name,
+                    save_local=args.save_local,
+                )
+            except RuntimeError as exc:
+                print(str(exc), file=sys.stderr)
+                return 1
+            print(f"Issued WORKER token for '{device_name}'.")
 
     print(f"Deploying worker ({len(tarball)} bytes) to {user}@{host}:{remote_dir}...")
     quoted_dir = shlex.quote(remote_dir)
     _run_ssh(
         ssh_base,
-        f"mkdir -p {quoted_dir} && tar -xzf - -C {quoted_dir}",
+        f"sudo mkdir -p {quoted_dir} && sudo chown {shlex.quote(user)}:{shlex.quote(user)} {quoted_dir} && tar -xzf - -C {quoted_dir}",
         stdin_bytes=tarball,
     )
 
-    env_path = f"/etc/{args.service_name}.env"
-    print(f"Writing {env_path} (chmod 600)...")
+    print(f"Writing {env_path} atomically (0600 root:root)...")
     env_bytes = _build_remote_env_file(
         worker_url=worker_url,
         worker_token=worker_token,
         hf_token=hf_token,
         models_dir=f"{remote_dir}/models",
     )
-    quoted_env_path = shlex.quote(env_path)
     _run_ssh(
         ssh_base,
-        (
-            f"sudo tee {quoted_env_path} >/dev/null && "
-            f"sudo chmod 600 {quoted_env_path} && "
-            f"sudo chown root:root {quoted_env_path} && "
-            f"rm -f {quoted_dir}/.env"
+        _build_atomic_env_write_cmd(
+            env_path=env_path,
+            remote_dir=remote_dir,
+            preserve_existing_token=preserve_existing_token,
         ),
         stdin_bytes=env_bytes,
     )
 
-    print("Running remote setup & starting systemd service...")
+    print("Running remote setup & starting hardened systemd service...")
     setup_script = _build_remote_setup_script(
-        user=user,
         remote_dir=remote_dir,
-        service_name=args.service_name,
+        service_name=service_name,
         packages=packages,
         poll_interval=args.poll_interval,
         visibility_timeout=args.visibility_timeout,

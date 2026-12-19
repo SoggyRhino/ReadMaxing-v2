@@ -118,7 +118,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 
 - [x] **T6.1 `fix(infra): lock down OCI networking, pin non-Minimal Ubuntu, track lockfile, ignore user_data drift`**
   - Default `enable_http_https = false`, require explicit `ssh_allowed_cidrs` (no `0.0.0.0/0` default), filter out Minimal Ubuntu images, commit `.terraform.lock.hcl`, add `ignore_changes` on `metadata["user_data"]`, and configure OCI Object Storage remote state backend.
-- [ ] **T6.2 `fix(infra): harden worker systemd service and fix deploy secret/shell bugs`**
+- [x] **T6.2 `fix(infra): harden worker systemd service and fix deploy secret/shell bugs`**
   - Run worker as dedicated non-sudo `readmaxing` user with `NoNewPrivileges=true`, `ProtectSystem=strict`, `PrivateTmp=true`, `TimeoutStopSec=600`, `StartLimitBurst`, and journald size caps; fix `sudo tee` → `chmod 600` secret race, validate `--service-name`, and stop silently reusing VM #1's token from `.env.local`.
 - [ ] **T6.3 `refactor(infra): move OS/systemd provisioning into cloud-init and shrink deploy_worker.py`**
   - Make deploys atomic (stage release dir → test → symlink swap → restart); drop dead `dnf`/`yum` branches; clean up `.justfile`'s 500-char inline `python -c` recipes (`ssh` key support, remove dead `tf-env`).
