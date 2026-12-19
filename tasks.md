@@ -80,7 +80,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - Create a small `packages/edge-client/` (`httpx` + `python-dotenv`) supporting JSON + binary streaming, `TimeoutError` wrapping, `429 Retry-After`, URL encoding, and `paginate()`.
 - [x] **T4.2 `refactor(worker): switch apps/worker to shared edge-client`**
   - Delete duplicate `urllib` & `.env.local` parsing from `apps/worker/client.py` and `apps/worker/main.py`.
-- [ ] **T4.3 `refactor(cli): migrate command tree to Typer + Rich and fix .justfile CWD`**
+- [x] **T4.3 `refactor(cli): migrate command tree to Typer + Rich and fix .justfile CWD`**
   - Replace `apps/cli/commands/base.py` + 28 command files + dead `__init__.py` barrels with 6 Typer modules (`auth`, `novels`, `stages`, `pipelines`, `cursors`, `ai`), global `--url`/`--token`/`--json`/`--yes`/`--no-input`, and `uv run --project apps/cli` in `.justfile` (preserving caller CWD).
 - [ ] **T4.4 `refactor(cli): isolate epub-cli bridge and streamline interactive prompts/formatters`**
   - Move `epub-cli` orchestration out of `apps/cli/api/novels.py` into `integrations/epub_cli.py` with source-mtime rebuild check; replace hand-rolled QR renderer with `segno.terminal(compact=True)`; use `questionary` `validate=` callbacks + `Rich` tables.

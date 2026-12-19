@@ -1,0 +1,24 @@
+[project]
+name = "readmaxing-cli"
+version = "0.1.0"
+description = "ReadMaxing command-line interface for managing novels, stages, pipelines, cursors, and auth."
+requires-python = ">=3.11"
+dependencies = [
+    "typer>=0.15",
+    "rich>=13.9",
+    "questionary>=2.1.0",
+    "prompt-toolkit<3.0.53",
+    "segno>=1.6.1",
+    "readmaxing-edge-client",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+readmaxing-edge-client = { path = "../../packages/edge-client", editable = true }

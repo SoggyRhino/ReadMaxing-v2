@@ -93,22 +93,21 @@ edge-db-local:
 edge-db-remote:
     wrangler d1 migrations apply readmaxing-db --config apps/edge/wrangler.api.jsonc --remote
 
-# Run the Python CLI
+# Run the Python CLI (preserves caller CWD)
 cli *args:
-    uv --directory apps/cli run python cli.py {{args}}
+    uv run --project apps/cli python apps/cli/cli.py {{args}}
 
 # Mint a single-use pairing code and display a terminal QR code (e.g. just pair --role admin)
 pair *args:
-    uv --directory apps/cli run python cli.py cf pair {{args}}
+    uv run --project apps/cli python apps/cli/cli.py auth pair {{args}}
 
 # Generate a 256-bit BOOTSTRAP_SECRET (32 random bytes, base64url)
 gen-bootstrap:
     @python -c "import secrets; print('rm_boot_' + secrets.token_urlsafe(32))"
 
-# Install Python CLI dependencies into apps/cli/.venv
+# Sync Python CLI virtual environment in apps/cli/.venv
 cli-install:
-    uv venv apps/cli/.venv --allow-existing
-    uv pip install -r apps/cli/requirements.txt --python apps/cli/.venv
+    uv --directory apps/cli sync
 
 # Run the Python worker node
 worker *args:
