@@ -1,6 +1,10 @@
 package com.readmaxing.epub
 
 import com.readmaxing.epub.zip.ZipDecoder
+import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
+import org.jsoup.parser.Parser
 import java.io.Closeable
 import java.io.File
 import java.io.InputStream
@@ -43,15 +47,53 @@ class EpubParser @JvmOverloads constructor(
         ): EpubParser {
             return EpubParser(ZipDecoder.fromBytes(bytes), simplifyHtml)
         }
+
+        private fun parseXml(xml: String): Document =
+            Jsoup.parse(xml, "", Parser.xmlParser())
+
+        private fun Element.localName(): String = tagName().substringAfter(':')
+
+        private fun Element.attrOrNull(name: String): String? =
+            if (hasAttr(name)) attr(name).takeIf { it.isNotBlank() } else null
+
+        private fun Element.childrenByLocalName(name: String): List<Element> =
+            children().filter { it.localName() == name }
+
+        private fun Element.firstChildByLocalName(name: String): Element? =
+            children().firstOrNull { it.localName() == name }
+
+        private fun Element.firstDescendantByLocalName(name: String): Element? =
+            allElements.firstOrNull { it !== this && it.localName() == name }
+
+        private fun Element.descendantsByLocalName(name: String): List<Element> =
+            allElements.filter { it !== this && it.localName() == name }
+
+        private fun findNamespacePrefixes(vararg elements: Element, namespaceUri: String): Set<String> {
+            val prefixes = mutableSetOf<String>()
+            for (element in elements) {
+                for (attr in element.attributes()) {
+                    if (attr.value == namespaceUri) {
+                        when {
+                            attr.key == "xmlns" -> prefixes.add("")
+                            attr.key.startsWith("xmlns:") -> prefixes.add(attr.key.substringAfter("xmlns:"))
+                        }
+                    }
+                }
+            }
+            return prefixes
+        }
     }
 
     fun parse(): Novel {
         val rootFilePath = parseRootFilePath()
         val baseDirectory = archive.parentDirectory(rootFilePath)
 
-        val rootBytes = archive.findBytes(rootFilePath)
+        val rootXml = archive.readText(rootFilePath)
             ?: throw IllegalStateException("Root OPF file not found at '$rootFilePath'.")
-        val packageElement = XmlDocument.parse(rootBytes).root
+        val opfDoc = parseXml(rootXml)
+        val packageElement = opfDoc.children().firstOrNull { it.localName() == "package" }
+            ?: opfDoc.children().firstOrNull()
+            ?: throw IllegalStateException("No <package> element found in '$rootFilePath'.")
 
         val metadata = parseMetadata(packageElement)
         val manifest = parseManifest(packageElement, baseDirectory)
@@ -102,34 +144,38 @@ class EpubParser @JvmOverloads constructor(
     }
 
     private fun parseRootFilePath(): String {
-        val containerBytes = archive.findBytes(CONTAINER_FILE_PATH)
+        val containerXml = archive.readText(CONTAINER_FILE_PATH)
             ?: throw IllegalStateException("Container file '$CONTAINER_FILE_PATH' not found.")
-        val rootFileElement = XmlDocument.parse(containerBytes).root
-            .firstDescendant("rootfile")
+        val rootFileElement = parseXml(containerXml)
+            .allElements
+            .firstOrNull { it.localName() == "rootfile" }
             ?: throw IllegalStateException("No <rootfile> element found in container.xml.")
 
-        return rootFileElement.attr("full-path")
+        return rootFileElement.attrOrNull("full-path")
             ?: throw IllegalStateException("full-path attribute not found on <rootfile>.")
     }
 
-    private fun parseMetadata(packageElement: XmlElement): ParsedMetadata {
-        val metadataElement = packageElement.firstChild("metadata")
+    private fun parseMetadata(packageElement: Element): ParsedMetadata {
+        val metadataElement = packageElement.firstChildByLocalName("metadata")
             ?: return ParsedMetadata()
+
+        val dcPrefixes = findNamespacePrefixes(packageElement, metadataElement, namespaceUri = DC_NAMESPACE) + "dc"
 
         var title = ""
         val authors = mutableListOf<String>()
         val tags = mutableListOf<String>()
 
-        for (element in metadataElement.descendants()) {
-            val isDublinCore = element.namespaceUri == DC_NAMESPACE ||
-                element.prefix == "dc" ||
-                element.tagName.startsWith("dc:")
+        for (element in metadataElement.allElements) {
+            if (element === metadataElement) continue
+            val tag = element.tagName()
+            val prefix = if (':' in tag) tag.substringBefore(':') else ""
+            val isDublinCore = prefix in dcPrefixes || tag.startsWith("dc:", ignoreCase = true)
 
             if (!isDublinCore) continue
-            val text = element.text
+            val text = element.text().trim()
             if (text.isEmpty()) continue
 
-            when (element.localName) {
+            when (element.localName()) {
                 "title" -> if (title.isEmpty()) title = text
                 "creator" -> authors.add(text)
                 "subject" -> tags.add(text)
@@ -140,17 +186,17 @@ class EpubParser @JvmOverloads constructor(
     }
 
     private fun parseManifest(
-        packageElement: XmlElement,
+        packageElement: Element,
         baseDirectory: String,
     ): Manifest {
-        val manifestElement = packageElement.firstChild("manifest")
+        val manifestElement = packageElement.firstChildByLocalName("manifest")
             ?: return Manifest(emptyList())
 
-        val items = manifestElement.children("item").mapNotNull { element ->
-            val id = element.attr("id") ?: return@mapNotNull null
-            val href = element.attr("href") ?: return@mapNotNull null
-            val mediaType = element.attr("media-type").orEmpty()
-            val properties = element.attr("properties")
+        val items = manifestElement.childrenByLocalName("item").mapNotNull { element ->
+            val id = element.attrOrNull("id") ?: return@mapNotNull null
+            val href = element.attrOrNull("href") ?: return@mapNotNull null
+            val mediaType = element.attrOrNull("media-type").orEmpty()
+            val properties = element.attrOrNull("properties")
                 ?.split(WHITESPACE_REGEX)
                 ?.filter { it.isNotBlank() }
                 ?.toSet()
@@ -169,16 +215,16 @@ class EpubParser @JvmOverloads constructor(
     }
 
     private fun parseSpine(
-        packageElement: XmlElement,
+        packageElement: Element,
         manifest: Manifest,
     ): List<Section> {
-        val spineElement = packageElement.firstChild("spine")
+        val spineElement = packageElement.firstChildByLocalName("spine")
             ?: return emptyList()
 
-        return spineElement.children("itemref").mapNotNull { itemRef ->
-            val idRef = itemRef.attr("idref") ?: return@mapNotNull null
+        return spineElement.childrenByLocalName("itemref").mapNotNull { itemRef ->
+            val idRef = itemRef.attrOrNull("idref") ?: return@mapNotNull null
             val item = manifest.byId[idRef] ?: return@mapNotNull null
-            val isLinear = !itemRef.attr("linear").equals("no", ignoreCase = true)
+            val isLinear = !itemRef.attrOrNull("linear").equals("no", ignoreCase = true)
             Section(item = item, linear = isLinear)
         }
     }
@@ -192,7 +238,7 @@ class EpubParser @JvmOverloads constructor(
      * If the spine is empty, falls back to deduplicated TOC sections.
      */
     private fun resolveChapters(
-        packageElement: XmlElement,
+        packageElement: Element,
         manifest: Manifest,
         spineSections: List<Section>,
     ): List<Section> {
@@ -220,7 +266,7 @@ class EpubParser @JvmOverloads constructor(
     }
 
     private fun parseTocSections(
-        packageElement: XmlElement,
+        packageElement: Element,
         manifest: Manifest,
     ): List<Section> {
         // Attempt 1: EPUB 3 Navigation document
@@ -233,7 +279,7 @@ class EpubParser @JvmOverloads constructor(
         }
 
         // Attempt 2: EPUB 2 NCX TOC document
-        val tocId = packageElement.firstChild("spine")?.attr("toc")
+        val tocId = packageElement.firstChildByLocalName("spine")?.attrOrNull("toc")
         val ncxItem = tocId?.let { manifest.byId[it] }
             ?: manifest.items.firstOrNull { it.mediaType.equals(NCX_MEDIA_TYPE, ignoreCase = true) }
         if (ncxItem != null) {
@@ -250,13 +296,19 @@ class EpubParser @JvmOverloads constructor(
         navItem: ManifestItem,
         manifest: Manifest,
     ): List<Section> {
-        val navBytes = archive.findBytes(navItem.resolvedPath) ?: return emptyList()
-        val navElements = XmlDocument.parse(navBytes).root.descendants("nav")
+        val navXml = archive.readText(navItem.resolvedPath) ?: return emptyList()
+        val navDoc = parseXml(navXml)
+        val rootElement = navDoc.children().firstOrNull() ?: return emptyList()
+        val navElements = rootElement.descendantsByLocalName("nav")
+        val epubPrefixes = findNamespacePrefixes(rootElement, namespaceUri = EPUB_OPS_NAMESPACE) + "epub"
 
-        fun navType(nav: XmlElement): String? =
-            nav.attrNS(EPUB_OPS_NAMESPACE, "type")
-                ?: nav.attr("epub:type")
-                ?: nav.attr("type")
+        fun navType(nav: Element): String? {
+            for (prefix in epubPrefixes) {
+                val attrName = if (prefix.isEmpty()) "type" else "$prefix:type"
+                nav.attrOrNull(attrName)?.let { return it }
+            }
+            return nav.attrOrNull("type")
+        }
 
         val tocNav = navElements.firstOrNull { nav ->
             navType(nav)?.split(WHITESPACE_REGEX)?.contains("toc") == true
@@ -267,9 +319,9 @@ class EpubParser @JvmOverloads constructor(
         val navBaseDir = archive.parentDirectory(navItem.resolvedPath)
         val sections = mutableListOf<Section>()
 
-        fun findDirectLink(element: XmlElement): XmlElement? {
+        fun findDirectLink(element: Element): Element? {
             for (child in element.children()) {
-                when (child.localName) {
+                when (child.localName()) {
                     "a" -> return child
                     "ol" -> continue
                     else -> findDirectLink(child)?.let { return it }
@@ -278,29 +330,29 @@ class EpubParser @JvmOverloads constructor(
             return null
         }
 
-        fun walkListItems(olElement: XmlElement) {
-            for (li in olElement.children("li")) {
+        fun walkListItems(olElement: Element) {
+            for (li in olElement.childrenByLocalName("li")) {
                 val link = findDirectLink(li)
-                val href = link?.attr("href")
+                val href = link?.attrOrNull("href")
                 if (link != null && href != null) {
                     val item = manifest.resolve(archive, navBaseDir, href)
                     if (item != null) {
-                        sections.add(Section(item = item, title = link.text))
+                        sections.add(Section(item = item, title = link.text().trim()))
                     }
                 }
-                li.children("ol").forEach(::walkListItems)
+                li.childrenByLocalName("ol").forEach(::walkListItems)
             }
         }
 
-        val topLevelOls = tocNav.children("ol")
+        val topLevelOls = tocNav.childrenByLocalName("ol")
         if (topLevelOls.isNotEmpty()) {
             topLevelOls.forEach(::walkListItems)
         } else {
             // Fallback for non-standard nav markup
-            for (link in tocNav.descendants("a")) {
-                val href = link.attr("href") ?: continue
+            for (link in tocNav.descendantsByLocalName("a")) {
+                val href = link.attrOrNull("href") ?: continue
                 val item = manifest.resolve(archive, navBaseDir, href) ?: continue
-                sections.add(Section(item = item, title = link.text))
+                sections.add(Section(item = item, title = link.text().trim()))
             }
         }
 
@@ -311,21 +363,23 @@ class EpubParser @JvmOverloads constructor(
         ncxItem: ManifestItem,
         manifest: Manifest,
     ): List<Section> {
-        val ncxBytes = archive.findBytes(ncxItem.resolvedPath) ?: return emptyList()
-        val navMap = XmlDocument.parse(ncxBytes).root
-            .firstDescendant("navMap")
+        val ncxXml = archive.readText(ncxItem.resolvedPath) ?: return emptyList()
+        val navMap = parseXml(ncxXml)
+            .allElements
+            .firstOrNull { it.localName() == "navMap" }
             ?: return emptyList()
 
         val ncxBaseDir = archive.parentDirectory(ncxItem.resolvedPath)
         val sections = mutableListOf<Section>()
 
-        fun walkNavPoints(parent: XmlElement) {
-            for (navPoint in parent.children("navPoint")) {
-                val title = navPoint.firstChild("navLabel")
-                    ?.firstChild("text")
-                    ?.text
+        fun walkNavPoints(parent: Element) {
+            for (navPoint in parent.childrenByLocalName("navPoint")) {
+                val title = navPoint.firstChildByLocalName("navLabel")
+                    ?.firstChildByLocalName("text")
+                    ?.text()
+                    ?.trim()
                     .orEmpty()
-                val src = navPoint.firstChild("content")?.attr("src")
+                val src = navPoint.firstChildByLocalName("content")?.attrOrNull("src")
 
                 if (src != null) {
                     val item = manifest.resolve(archive, ncxBaseDir, src)

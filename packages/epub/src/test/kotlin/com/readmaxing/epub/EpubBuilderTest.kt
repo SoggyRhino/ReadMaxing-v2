@@ -17,6 +17,8 @@ import java.time.LocalDateTime
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Document as DomDocument
 
 class EpubBuilderTest {
 
@@ -130,21 +132,22 @@ class EpubBuilderTest {
         assertArrayEquals(sampleWebp, ship.bytes)
 
         // Verify all generated XML documents are strictly well-formed
-        val decoder = ZipDecoder.fromBytes(bytes)
-        XmlDocument.parse(decoder.findBytes("META-INF/container.xml")!!)
-        val opfRoot = XmlDocument.parse(decoder.findBytes("OEBPS/content.opf")!!).root
-        XmlDocument.parse(decoder.findBytes("OEBPS/nav.xhtml")!!)
-        XmlDocument.parse(decoder.findBytes("OEBPS/toc.ncx")!!)
-        XmlDocument.parse(decoder.findBytes("OEBPS/chapter-001.xhtml")!!)
-        XmlDocument.parse(decoder.findBytes("OEBPS/chapter-002.xhtml")!!)
+        ZipDecoder.fromBytes(bytes).use { decoder ->
+            parseStrictXml(decoder.findBytes("META-INF/container.xml")!!)
+            val opfRoot = parseStrictXml(decoder.findBytes("OEBPS/content.opf")!!).documentElement
+            parseStrictXml(decoder.findBytes("OEBPS/nav.xhtml")!!)
+            parseStrictXml(decoder.findBytes("OEBPS/toc.ncx")!!)
+            parseStrictXml(decoder.findBytes("OEBPS/chapter-001.xhtml")!!)
+            parseStrictXml(decoder.findBytes("OEBPS/chapter-002.xhtml")!!)
 
-        assertEquals("pub-id", opfRoot.attr("unique-identifier"))
-        val opfText = decoder.readText("OEBPS/content.opf")!!
-        assertTrue("""<meta property="dcterms:modified">2026-06-15T12:34:56Z</meta>""" in opfText)
-        assertTrue("""<meta name="cover" content="cover-image"/>""" in opfText)
-        assertTrue("""properties="cover-image"""" in opfText)
-        assertTrue("""<dc:description>A grand space opera.</dc:description>""" in opfText)
-        assertTrue("""<dc:publisher>ReadMaxing Press</dc:publisher>""" in opfText)
+            assertEquals("pub-id", opfRoot.getAttribute("unique-identifier"))
+            val opfText = decoder.readText("OEBPS/content.opf")!!
+            assertTrue("""<meta property="dcterms:modified">2026-06-15T12:34:56Z</meta>""" in opfText)
+            assertTrue("""<meta name="cover" content="cover-image"/>""" in opfText)
+            assertTrue("""properties="cover-image"""" in opfText)
+            assertTrue("""<dc:description>A grand space opera.</dc:description>""" in opfText)
+            assertTrue("""<dc:publisher>ReadMaxing Press</dc:publisher>""" in opfText)
+        }
     }
 
     @Test
@@ -164,10 +167,11 @@ class EpubBuilderTest {
         val rebuiltBytes = EpubBuilder.fromNovel(simplifiedNovel).build()
 
         // Ensure the rebuilt chapter is valid XML even though HtmlSimplifier emitted HTML5 void tags
-        val decoder = ZipDecoder.fromBytes(rebuiltBytes)
-        val chapterDoc = XmlDocument.parse(decoder.findBytes("OEBPS/chapter-001.xhtml")!!)
-        assertNotNull(chapterDoc.root.firstDescendant("img"))
-        assertNotNull(chapterDoc.root.firstDescendant("hr"))
+        ZipDecoder.fromBytes(rebuiltBytes).use { decoder ->
+            val chapterDoc = parseStrictXml(decoder.findBytes("OEBPS/chapter-001.xhtml")!!)
+            assertTrue(chapterDoc.getElementsByTagName("img").length > 0)
+            assertTrue(chapterDoc.getElementsByTagName("hr").length > 0)
+        }
 
         val reparsed = EpubParser.fromBytes(rebuiltBytes).parse()
         assertEquals("Simplify Roundtrip", reparsed.title)
@@ -188,10 +192,10 @@ class EpubBuilderTest {
         }
 
         ZipDecoder.fromBytes(bytes).use { decoder ->
-            XmlDocument.parse(decoder.findBytes("OEBPS/content.opf")!!)
-            XmlDocument.parse(decoder.findBytes("OEBPS/nav.xhtml")!!)
-            XmlDocument.parse(decoder.findBytes("OEBPS/toc.ncx")!!)
-            XmlDocument.parse(decoder.findBytes("OEBPS/chapter-001.xhtml")!!)
+            parseStrictXml(decoder.findBytes("OEBPS/content.opf")!!)
+            parseStrictXml(decoder.findBytes("OEBPS/nav.xhtml")!!)
+            parseStrictXml(decoder.findBytes("OEBPS/toc.ncx")!!)
+            parseStrictXml(decoder.findBytes("OEBPS/chapter-001.xhtml")!!)
         }
 
         val parsed = EpubParser.fromBytes(bytes).use { it.parse() }
@@ -212,16 +216,17 @@ class EpubBuilderTest {
             )
         }
 
-        val decoder = ZipDecoder.fromBytes(bytes)
-        assertEquals("body { font-family: serif; }", decoder.readText("OEBPS/styles.css"))
+        ZipDecoder.fromBytes(bytes).use { decoder ->
+            assertEquals("body { font-family: serif; }", decoder.readText("OEBPS/styles.css"))
 
-        val chapterText = decoder.readText("OEBPS/Text/ch1.xhtml")!!
-        assertTrue("""href="../styles.css"""" in chapterText)
-        assertTrue("&lt;tags&gt; &amp; ampersand." in chapterText)
-        assertTrue("<br />" in chapterText)
+            val chapterText = decoder.readText("OEBPS/Text/ch1.xhtml")!!
+            assertTrue("""href="../styles.css"""" in chapterText)
+            assertTrue("&lt;tags&gt; &amp; ampersand." in chapterText)
+            assertTrue("<br />" in chapterText)
 
-        val chapterDoc = XmlDocument.parse(decoder.findBytes("OEBPS/Text/ch1.xhtml")!!)
-        assertEquals(2, chapterDoc.root.descendants("p").size)
+            val chapterDoc = parseStrictXml(decoder.findBytes("OEBPS/Text/ch1.xhtml")!!)
+            assertEquals(2, chapterDoc.getElementsByTagName("p").length)
+        }
 
         val parsed = EpubParser.fromBytes(bytes).parse()
         assertEquals("Chapter One", parsed.chapters[0].title)
@@ -372,5 +377,13 @@ class EpubBuilderTest {
         for ((path, time) in timesByPath) {
             assertEquals(expectedTime, time, "Expected fixed timestamp for $path")
         }
+    }
+
+    private fun parseStrictXml(bytes: ByteArray): DomDocument {
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            isValidating = false
+        }
+        return ByteArrayInputStream(bytes).use { factory.newDocumentBuilder().parse(it) }
     }
 }

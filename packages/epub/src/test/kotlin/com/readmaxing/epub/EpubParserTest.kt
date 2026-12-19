@@ -247,7 +247,7 @@ class EpubParserTest {
     }
 
     @Test
-    fun `throws when nav document is malformed XML`() {
+    fun `falls back to NCX when nav document is malformed XML`() {
         val epubBytes = buildEpub(
             "META-INF/container.xml" to """
                 <?xml version="1.0" encoding="UTF-8"?>
@@ -288,9 +288,56 @@ class EpubParserTest {
             "ch1.xhtml" to "<html><body>Body</body></html>".toByteArray(),
         )
 
-        assertThrows(Exception::class.java) {
-            EpubParser.fromBytes(epubBytes).parse()
-        }
+        val novel = EpubParser.fromBytes(epubBytes).use { it.parse() }
+        assertEquals(1, novel.chapters.size)
+        assertEquals("NCX Chapter 1", novel.chapters[0].title)
+    }
+
+    @Test
+    fun `parses EPUB 2 named HTML entities like nbsp and mdash in OPF and NCX`() {
+        val epubBytes = buildEpub(
+            "META-INF/container.xml" to """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles>
+                    <rootfile full-path="content.opf" media-type="application/oebps-package+xml"/>
+                  </rootfiles>
+                </container>
+            """.trimIndent().toByteArray(),
+            "content.opf" to """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <package version="2.0" xmlns="http://www.idpf.org/2007/opf">
+                  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                    <dc:title>Book&nbsp;One &mdash; Revised</dc:title>
+                    <dc:creator>Author&nbsp;Name</dc:creator>
+                  </metadata>
+                  <manifest>
+                    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                    <item id="c1" href="ch1.html" media-type="text/html"/>
+                  </manifest>
+                  <spine toc="ncx">
+                    <itemref idref="c1"/>
+                  </spine>
+                </package>
+            """.trimIndent().toByteArray(),
+            "toc.ncx" to """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+                  <navMap>
+                    <navPoint id="np-1">
+                      <navLabel><text>Chapter&nbsp;1 &mdash; Opening</text></navLabel>
+                      <content src="ch1.html"/>
+                    </navPoint>
+                  </navMap>
+                </ncx>
+            """.trimIndent().toByteArray(),
+            "ch1.html" to "<html><body>Body</body></html>".toByteArray(),
+        )
+
+        val novel = EpubParser.fromBytes(epubBytes).use { it.parse() }
+        assertEquals("Book One \u2014 Revised", novel.title)
+        assertEquals(listOf("Author Name"), novel.authors)
+        assertEquals("Chapter 1 \u2014 Opening", novel.chapters[0].title)
     }
 
     @Test

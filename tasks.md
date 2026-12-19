@@ -99,7 +99,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - Eliminate full-archive RAM decompression and ZIP-bomb exposure in `packages/epub/src/main/kotlin/com/readmaxing/epub/zip/ZipDecoder.kt`; stream SHA-256 via `HexFormat`; fix URI resolution (`?query`, root-relative, `%` escaping) and `<meta charset>` sniffing.
 - [x] **T5.3 `refactor(epub): delete ZipEncoder and stream deterministic ZIP output directly`**
   - Remove `packages/epub/src/main/kotlin/com/readmaxing/epub/zip/ZipEncoder.kt` and write directly to `ZipOutputStream` with fixed timestamps, `STORED` media entries, and `zip.finish()`.
-- [ ] **T5.4 `refactor(epub): replace XmlDocument with Jsoup XML parser`**
+- [x] **T5.4 `refactor(epub): replace XmlDocument with Jsoup XML parser`**
   - Delete `packages/epub/src/main/kotlin/com/readmaxing/epub/XmlDocument.kt` and parse `container.xml`, OPF, nav, and NCX via Jsoup's `Parser.xmlParser()` (XXE-safe, handles EPUB 2 `&nbsp;` entities, identical on JVM 17 & Android).
 - [ ] **T5.5 `fix(epub): fix EPUB 3 round-trip (xmlns:epub, image paths, cover detection, href encoding)`**
   - Add `xmlns:epub` to generated chapters, preserve/resolve cover identity via OPF metadata, rewrite/preserve relative image paths, percent-encode `href`s, guard empty TOC titles, and detect `META-INF/encryption.xml` DRM.
