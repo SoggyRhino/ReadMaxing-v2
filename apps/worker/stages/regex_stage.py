@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 import re
 from typing import Any, Callable
-from stages.stage import ChapterContext, Stage, StageExecutionError
+from stages.stage import ChapterContext, Stage, StageError, StageRuntime
 
 _FLAG_MAP: dict[str, int] = {
     "i": re.IGNORECASE,
@@ -99,7 +99,7 @@ class RegexStage(Stage):
                 flags = _parse_flags(rule.flags)
                 compiled_pattern = re.compile(rule.pattern, flags)
             except (ValueError, re.error) as exc:
-                raise StageExecutionError(
+                raise StageError(
                     f"Invalid regex in rule #{idx} of stage '{name}': {exc}",
                     stage_type="REGEX",
                     step_order=step_order,
@@ -127,7 +127,7 @@ class RegexStage(Stage):
             rules=rules,
         )
 
-    def run(self, ctx: ChapterContext) -> ChapterContext:
+    def run(self, ctx: ChapterContext, runtime: StageRuntime | None = None) -> ChapterContext:
         text = ctx.text
         for pattern, replace_fn in self._compiled:
             text = pattern.sub(replace_fn, text)

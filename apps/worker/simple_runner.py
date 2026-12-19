@@ -3,7 +3,7 @@ import logging
 import threading
 from client import PulledMessage, WorkerApiError, WorkerClient
 from pipeline import Pipeline
-from stages import ChapterContext, ModelManager, StageError
+from stages import ChapterContext, ModelManager, StageError, StageRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -42,11 +42,7 @@ class SimpleRunner:
         if cached is not None:
             return cached
         data = self.client.get_pipeline(pipeline_id)
-        pipeline = Pipeline.from_api(
-            data,
-            client=self.client,
-            model_manager=self.model_manager,
-        )
+        pipeline = Pipeline.from_api(data)
         self._pipelines[pipeline_id] = pipeline
         return pipeline
 
@@ -68,7 +64,10 @@ class SimpleRunner:
                 chapter_title=chapter.get("chapter_title"),
                 text=str(chapter.get("raw_content") or ""),
             )
-            ctx = pipeline.run(ctx)
+            ctx = pipeline.run(
+                ctx,
+                StageRuntime(client=self.client, model_manager=self.model_manager),
+            )
 
             audio_id: str | None = None
             if ctx.audio is not None:

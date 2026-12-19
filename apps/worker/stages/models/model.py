@@ -20,6 +20,7 @@ AUDIO_CONTENT_TYPES: dict[str, str] = {
 }
 
 DEFAULT_MAX_CHUNK_CHARS = 450
+DEFAULT_PAUSE_MS = 200
 FFMPEG_TIMEOUT_S = 120.0
 OPUS_SUPPORTED_SAMPLE_RATES = (8000, 12000, 16000, 24000, 48000)
 
@@ -250,7 +251,12 @@ class TTSModel(ABC):
         """Release model weights from memory."""
         raise NotImplementedError
 
-    @abstractmethod
+    def _prepare_synthesis(self, config: dict[str, Any]) -> Any:
+        return config
+
+    def _synthesize_chunk(self, text: str, state: Any) -> tuple[Any, int]:
+        raise NotImplementedError
+
     def synthesize(
         self,
         text: str,
@@ -261,4 +267,35 @@ class TTSModel(ABC):
         config: dict[str, Any],
     ) -> bytes:
         """Synthesize text into encoded audio bytes according to engine-specific config."""
-        raise NotImplementedError
+        if not self._loaded:
+            self.load(config)
+
+        state = self._prepare_synthesis(config)
+        max_chunk_chars = int(config.get("max_chunk_chars", DEFAULT_MAX_CHUNK_CHARS))
+        pause_ms = max(0, int(config.get("pause_ms", DEFAULT_PAUSE_MS)))
+        chunks = chunk_text(text, max_chars=max(50, max_chunk_chars))
+        if not chunks:
+            raise ValueError("Cannot synthesize empty chapter text")
+
+        pcm_parts: list[bytes] = []
+        source_rate: int | None = None
+
+        for idx, chunk in enumerate(chunks):
+            samples, chunk_rate = self._synthesize_chunk(chunk, state)
+            chunk_rate_int = int(chunk_rate)
+            if source_rate is None:
+                source_rate = chunk_rate_int
+            pcm_parts.append(float32_to_pcm16_bytes(samples))
+            if pause_ms > 0 and idx < len(chunks) - 1:
+                silence_samples = int(source_rate * (pause_ms / 1000.0))
+                pcm_parts.append(b"\x00\x00" * silence_samples)
+
+        if source_rate is None:
+            raise ValueError("Cannot synthesize empty chapter text")
+        return encode_pcm16(
+            b"".join(pcm_parts),
+            source_rate,
+            audio_format=audio_format,
+            sample_rate_hz=sample_rate_hz,
+            bitrate_kbps=bitrate_kbps,
+        )

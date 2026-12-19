@@ -7,10 +7,10 @@ import unittest
 from unittest import mock
 import wave
 from stages.models import ModelManager, TTSModel
-from stages.models.kokoro import KokoroModel, chunk_text
-from stages.models.model import encode_pcm16, float32_to_pcm16_bytes
+from stages.models.kokoro import KokoroModel
+from stages.models.model import chunk_text, encode_pcm16, float32_to_pcm16_bytes
 from stages.models.phonon import resolve_phonon_model_ref
-from stages.stage import ChapterContext, StageExecutionError
+from stages.stage import ChapterContext, StageError, StageRuntime
 from stages.tts_stage import TTSStage
 
 
@@ -109,7 +109,6 @@ class TestTTSStageAndModels(unittest.TestCase):
                     "config": {"voice": "af_heart", "speed": 1.1},
                 },
             },
-            model_manager=manager,
         )
 
         ctx = ChapterContext(
@@ -119,7 +118,7 @@ class TestTTSStageAndModels(unittest.TestCase):
             chapter_title="Ch 1",
             text="Hello narrator.",
         )
-        out = stage.run(ctx)
+        out = stage.run(ctx, StageRuntime(model_manager=manager))
         self.assertIsNotNone(out.audio)
         assert out.audio is not None
         self.assertEqual(out.audio.audio_format, "wav")
@@ -175,11 +174,10 @@ class TestTTSStageAndModels(unittest.TestCase):
                 "stage_name": "Unknown",
                 "config": {"engine_id": "chatterbox", "model_name": "v1"},
             },
-            model_manager=manager,
         )
         ctx = ChapterContext("n", "p", 1, None, "hello")
-        with self.assertRaises(StageExecutionError) as exc_ctx:
-            stage.run(ctx)
+        with self.assertRaises(StageError) as exc_ctx:
+            stage.run(ctx, StageRuntime(model_manager=manager))
         self.assertEqual(exc_ctx.exception.stage_type, "TTS")
         self.assertTrue(exc_ctx.exception.retryable)
 

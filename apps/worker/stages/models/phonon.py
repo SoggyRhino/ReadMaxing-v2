@@ -1,13 +1,7 @@
 import logging
 from pathlib import Path
 from typing import Any
-from stages.models.model import (
-    DEFAULT_MAX_CHUNK_CHARS,
-    TTSModel,
-    chunk_text,
-    encode_pcm16,
-    float32_to_pcm16_bytes,
-)
+from stages.models.model import TTSModel
 
 logger = logging.getLogger(__name__)
 
@@ -153,18 +147,7 @@ class PhononModel(TTSModel):
         self._loaded_signature = None
         self._loaded = False
 
-    def synthesize(
-        self,
-        text: str,
-        *,
-        sample_rate_hz: int | None,
-        bitrate_kbps: int,
-        audio_format: str,
-        config: dict[str, Any],
-    ) -> bytes:
-        if not self._loaded or self._tts is None:
-            self.load(config)
-
+    def _prepare_synthesis(self, config: dict[str, Any]) -> dict[str, Any]:
         voice = config.get("voice")
         voice_str = str(voice).strip() if isinstance(voice, str) and voice.strip() else None
         synth_kwargs: dict[str, Any] = {}
@@ -176,27 +159,8 @@ class PhononModel(TTSModel):
             synth_kwargs["seed"] = int(config["seed"])
         if config.get("cfg_coef") is not None:
             synth_kwargs["cfg_coef"] = float(config["cfg_coef"])
+        return synth_kwargs
 
-        max_chunk_chars = int(config.get("max_chunk_chars", DEFAULT_MAX_CHUNK_CHARS))
-        pause_ms = max(0, int(config.get("pause_ms", DEFAULT_PAUSE_MS)))
-        chunks = chunk_text(text, max_chars=max(50, max_chunk_chars))
-        if not chunks:
-            raise ValueError("Cannot synthesize empty chapter text")
-
-        source_rate = int(getattr(self._tts, "sample_rate", 24000))
-        pcm_parts: list[bytes] = []
-
-        for idx, chunk in enumerate(chunks):
-            samples = self._tts.synth(chunk, **synth_kwargs)
-            pcm_parts.append(float32_to_pcm16_bytes(samples))
-            if pause_ms > 0 and idx < len(chunks) - 1:
-                silence_samples = int(source_rate * (pause_ms / 1000.0))
-                pcm_parts.append(b"\x00\x00" * silence_samples)
-
-        return encode_pcm16(
-            b"".join(pcm_parts),
-            source_rate,
-            audio_format=audio_format,
-            sample_rate_hz=sample_rate_hz,
-            bitrate_kbps=bitrate_kbps,
-        )
+    def _synthesize_chunk(self, text: str, state: Any) -> tuple[Any, int]:
+        samples = self._tts.synth(text, **state)
+        return samples, int(getattr(self._tts, "sample_rate", 24000))

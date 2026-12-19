@@ -1,13 +1,13 @@
 import hashlib
 import logging
 from typing import Any
-from stages.models import ModelManager, content_type_for_format
+from stages.models import content_type_for_format
 from stages.stage import (
     AudioArtifact,
     ChapterContext,
     Stage,
-    StageExecutionError,
-    UnsupportedStageError,
+    StageError,
+    StageRuntime,
 )
 
 logger = logging.getLogger(__name__)
@@ -26,7 +26,6 @@ class TTSStage(Stage):
         bitrate_kbps: int,
         audio_format: str,
         config: dict[str, Any],
-        model_manager: ModelManager,
     ) -> None:
         super().__init__(
             stage_type="TTS",
@@ -40,10 +39,9 @@ class TTSStage(Stage):
         self.bitrate_kbps = bitrate_kbps
         self.audio_format = audio_format
         self.config = config
-        self.model_manager = model_manager
 
     @classmethod
-    def from_step(cls, step: dict[str, Any], *, model_manager: ModelManager) -> "TTSStage":
+    def from_step(cls, step: dict[str, Any]) -> "TTSStage":
         config = step.get("config") if isinstance(step.get("config"), dict) else {}
         engine_config = config.get("config") if isinstance(config.get("config"), dict) else {}
         return cls(
@@ -56,35 +54,41 @@ class TTSStage(Stage):
             bitrate_kbps=int(config.get("bitrate_kbps") or 32),
             audio_format=str(config.get("audio_format") or "opus").strip().lower(),
             config=engine_config,
-            model_manager=model_manager,
         )
 
-    def run(self, ctx: ChapterContext) -> ChapterContext:
+    def run(self, ctx: ChapterContext, runtime: StageRuntime | None = None) -> ChapterContext:
         if not ctx.text.strip():
-            raise StageExecutionError(
+            raise StageError(
                 f"TTS stage '{self.name}' received empty chapter text",
                 stage_type="TTS",
                 step_order=self.step_order,
                 retryable=False,
             )
 
+        model_manager = runtime.model_manager if runtime is not None else None
+        if model_manager is None:
+            raise StageError(
+                "TTS stage requires a ModelManager in StageRuntime",
+                stage_type="TTS",
+                step_order=self.step_order,
+                retryable=False,
+            )
+
         try:
-            model = self.model_manager.acquire(
+            model = model_manager.acquire(
                 self.engine_id,
                 self.model_name,
                 config=self.config,
             )
         except KeyError as exc:
-            # Another worker node might support this TTS engine -> retryable.
-            raise StageExecutionError(
+            raise StageError(
                 f"TTS engine '{self.engine_id}' is not supported by this worker",
                 stage_type="TTS",
                 step_order=self.step_order,
                 retryable=True,
             ) from exc
         except (FileNotFoundError, RuntimeError) as exc:
-            # Missing local weights or runtime package on this node -> let another node retry.
-            raise StageExecutionError(
+            raise StageError(
                 f"TTS engine '{self.engine_id}' unavailable on this node: {exc}",
                 stage_type="TTS",
                 step_order=self.step_order,
@@ -100,14 +104,14 @@ class TTSStage(Stage):
                 config=self.config,
             )
         except ValueError as exc:
-            raise StageExecutionError(
+            raise StageError(
                 f"Invalid TTS config for stage '{self.name}': {exc}",
                 stage_type="TTS",
                 step_order=self.step_order,
                 retryable=False,
             ) from exc
         except Exception as exc:
-            raise StageExecutionError(
+            raise StageError(
                 f"TTS synthesis failed for stage '{self.name}': {exc}",
                 stage_type="TTS",
                 step_order=self.step_order,
@@ -115,7 +119,7 @@ class TTSStage(Stage):
             ) from exc
 
         if not audio_bytes:
-            raise StageExecutionError(
+            raise StageError(
                 f"TTS stage '{self.name}' produced empty audio output",
                 stage_type="TTS",
                 step_order=self.step_order,

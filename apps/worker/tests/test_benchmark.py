@@ -12,7 +12,7 @@ from benchmark import (
 from stages.models import MODEL_REGISTRY, TTSModel
 from stages.models.model import encode_pcm16, float32_to_pcm16_bytes
 from stages.models.phonon import PhononModel, resolve_phonon_model_ref
-from stages.models.zonos3 import Zonos3MiniGpuModel, Zonos3MiniModel, resolve_zonos3_model_id
+from stages.models.zonos3 import Zonos3MiniModel, resolve_zonos3_model_id
 
 
 class _TimedMockTTSModel(TTSModel):
@@ -58,10 +58,8 @@ class TestModelsAndBenchmark(unittest.TestCase):
         self.assertIn("kokoro", MODEL_REGISTRY)
         self.assertIn("phonon", MODEL_REGISTRY)
         self.assertIn("zonos3", MODEL_REGISTRY)
-        self.assertIn("zonos3-gpu", MODEL_REGISTRY)
-        self.assertIs(MODEL_REGISTRY["zonos3-gpu"], Zonos3MiniGpuModel)
+        self.assertIs(MODEL_REGISTRY["zonos3"], Zonos3MiniModel)
         self.assertEqual(Zonos3MiniModel.default_device, "cpu")
-        self.assertEqual(Zonos3MiniGpuModel.default_device, "cuda")
         self.assertEqual(resolve_phonon_model_ref("phonon-40m"), "hf://gradium/phonon-40m-en")
         self.assertEqual(resolve_zonos3_model_id("ZONOS3-Mini"), "Zyphra/ZONOS3-Mini-hf")
 

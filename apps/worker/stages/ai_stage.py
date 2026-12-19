@@ -1,7 +1,7 @@
 import logging
 from typing import Any
-from client import WorkerApiError, WorkerClient
-from stages.stage import ChapterContext, Stage, StageExecutionError
+from client import WorkerApiError
+from stages.stage import ChapterContext, Stage, StageError, StageRuntime
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +15,6 @@ class AIStage(Stage):
         step_order: int,
         provider: str,
         model_name: str,
-        client: WorkerClient,
     ) -> None:
         super().__init__(
             stage_type="AI",
@@ -25,10 +24,9 @@ class AIStage(Stage):
         )
         self.provider = provider
         self.model_name = model_name
-        self.client = client
 
     @classmethod
-    def from_step(cls, step: dict[str, Any], *, client: WorkerClient) -> "AIStage":
+    def from_step(cls, step: dict[str, Any]) -> "AIStage":
         config = step.get("config") if isinstance(step.get("config"), dict) else {}
         return cls(
             stage_id=str(step.get("stage_id") or ""),
@@ -36,12 +34,20 @@ class AIStage(Stage):
             step_order=int(step.get("step_order") or 1),
             provider=str(config.get("provider") or ""),
             model_name=str(config.get("model_name") or ""),
-            client=client,
         )
 
-    def run(self, ctx: ChapterContext) -> ChapterContext:
+    def run(self, ctx: ChapterContext, runtime: StageRuntime | None = None) -> ChapterContext:
+        client = runtime.client if runtime is not None else None
+        if client is None:
+            raise StageError(
+                "AI stage requires a WorkerClient in StageRuntime",
+                stage_type="AI",
+                step_order=self.step_order,
+                retryable=False,
+            )
+
         try:
-            result = self.client.run_ai_stage(
+            result = client.run_ai_stage(
                 ai_stage_id=self.stage_id,
                 novel_id=ctx.novel_id,
                 text=ctx.text,
@@ -50,9 +56,8 @@ class AIStage(Stage):
         except WorkerApiError as exc:
             if exc.is_auth_error:
                 raise
-            # 4xx (except 429 rate-limit) indicates invalid/missing stage or novel -> non-retryable.
             retryable = exc.status_code is None or exc.status_code == 429 or exc.status_code >= 500
-            raise StageExecutionError(
+            raise StageError(
                 f"AI stage '{self.name}' request failed: {exc}",
                 stage_type="AI",
                 step_order=self.step_order,
@@ -61,7 +66,7 @@ class AIStage(Stage):
 
         output_text = result.get("text")
         if not isinstance(output_text, str) or not output_text.strip():
-            raise StageExecutionError(
+            raise StageError(
                 f"AI stage '{self.name}' returned empty output",
                 stage_type="AI",
                 step_order=self.step_order,

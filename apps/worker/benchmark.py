@@ -96,13 +96,13 @@ def default_benchmark_specs(
             label="ZONOS3-Mini (CPU)",
             engine_id="zonos3",
             model_name=zonos_model,
-            config={},
+            config={"device": "cpu"},
         ),
         BenchmarkSpec(
             label="ZONOS3-Mini (GPU)",
-            engine_id="zonos3-gpu",
+            engine_id="zonos3",
             model_name=zonos_model,
-            config={},
+            config={"device": "cuda"},
         ),
     ]
     if not selected_engines:
@@ -308,8 +308,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--models",
-        default="kokoro,phonon,zonos3,zonos3-gpu",
-        help="Comma-separated TTS engines to benchmark (default: kokoro,phonon,zonos3,zonos3-gpu).",
+        default="kokoro,phonon,zonos3",
+        help="Comma-separated TTS engines to benchmark (default: kokoro,phonon,zonos3).",
     )
     parser.add_argument(
         "--models-dir",

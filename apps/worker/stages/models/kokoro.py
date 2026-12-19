@@ -2,13 +2,7 @@ import logging
 from pathlib import Path
 from typing import Any
 import urllib.request
-from stages.models.model import (
-    DEFAULT_MAX_CHUNK_CHARS,
-    TTSModel,
-    chunk_text,
-    encode_pcm16,
-    float32_to_pcm16_bytes,
-)
+from stages.models.model import TTSModel
 
 logger = logging.getLogger(__name__)
 
@@ -116,18 +110,7 @@ class KokoroModel(TTSModel):
         self._loaded_paths = None
         self._loaded = False
 
-    def synthesize(
-        self,
-        text: str,
-        *,
-        sample_rate_hz: int | None,
-        bitrate_kbps: int,
-        audio_format: str,
-        config: dict[str, Any],
-    ) -> bytes:
-        if not self._loaded or self._kokoro is None:
-            self.load(config)
-
+    def _prepare_synthesis(self, config: dict[str, Any]) -> dict[str, Any]:
         voice = str(config.get("voice") or DEFAULT_VOICE).strip()
         lang = str(config.get("lang") or DEFAULT_LANG).strip()
         raw_speed = config.get("speed", DEFAULT_SPEED)
@@ -137,37 +120,13 @@ class KokoroModel(TTSModel):
             raise ValueError(f"Invalid Kokoro speed '{raw_speed}'") from exc
         if speed <= 0.0 or speed > 4.0:
             raise ValueError(f"Kokoro speed must be in (0.0, 4.0], got {speed}")
+        return {"voice": voice, "lang": lang, "speed": speed}
 
-        max_chunk_chars = int(config.get("max_chunk_chars", DEFAULT_MAX_CHUNK_CHARS))
-        pause_ms = max(0, int(config.get("pause_ms", DEFAULT_PAUSE_MS)))
-
-        chunks = chunk_text(text, max_chars=max(50, max_chunk_chars))
-        if not chunks:
-            raise ValueError("Cannot synthesize empty chapter text")
-
-        pcm_parts: list[bytes] = []
-        source_rate: int | None = None
-
-        for idx, chunk in enumerate(chunks):
-            samples, chunk_rate = self._kokoro.create(
-                chunk,
-                voice=voice,
-                speed=speed,
-                lang=lang,
-            )
-            chunk_rate_int = int(chunk_rate)
-            if source_rate is None:
-                source_rate = chunk_rate_int
-            pcm_parts.append(float32_to_pcm16_bytes(samples))
-            if pause_ms > 0 and idx < len(chunks) - 1:
-                silence_samples = int(source_rate * (pause_ms / 1000.0))
-                pcm_parts.append(b"\x00\x00" * silence_samples)
-
-        assert source_rate is not None
-        return encode_pcm16(
-            b"".join(pcm_parts),
-            source_rate,
-            audio_format=audio_format,
-            sample_rate_hz=sample_rate_hz,
-            bitrate_kbps=bitrate_kbps,
+    def _synthesize_chunk(self, text: str, state: Any) -> tuple[Any, int]:
+        samples, chunk_rate = self._kokoro.create(
+            text,
+            voice=state["voice"],
+            speed=state["speed"],
+            lang=state["lang"],
         )
+        return samples, int(chunk_rate)

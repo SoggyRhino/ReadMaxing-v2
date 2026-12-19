@@ -1,6 +1,6 @@
 import unittest
 from stages.regex_stage import RegexRule, RegexStage
-from stages.stage import ChapterContext, StageExecutionError
+from stages.stage import ChapterContext, StageError
 
 
 class TestRegexStage(unittest.TestCase):
@@ -52,7 +52,7 @@ class TestRegexStage(unittest.TestCase):
         self.assertEqual(out.text, r"a\sb\1 a\sb\1")
 
     def test_rejects_removed_g_flag_and_invalid_pattern(self) -> None:
-        with self.assertRaises(StageExecutionError) as flag_ctx:
+        with self.assertRaises(StageError) as flag_ctx:
             RegexStage(
                 stage_id="r3",
                 name="BadFlag",
@@ -62,7 +62,7 @@ class TestRegexStage(unittest.TestCase):
         self.assertFalse(flag_ctx.exception.retryable)
         self.assertEqual(flag_ctx.exception.step_order, 2)
 
-        with self.assertRaises(StageExecutionError) as pat_ctx:
+        with self.assertRaises(StageError) as pat_ctx:
             RegexStage(
                 stage_id="r4",
                 name="BadPattern",

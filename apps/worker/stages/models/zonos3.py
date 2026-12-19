@@ -1,13 +1,7 @@
 import logging
 from pathlib import Path
 from typing import Any
-from stages.models.model import (
-    DEFAULT_MAX_CHUNK_CHARS,
-    TTSModel,
-    chunk_text,
-    encode_pcm16,
-    float32_to_pcm16_bytes,
-)
+from stages.models.model import TTSModel
 
 logger = logging.getLogger(__name__)
 
@@ -155,21 +149,9 @@ class Zonos3MiniModel(TTSModel):
         except Exception:
             pass
 
-    def synthesize(
-        self,
-        text: str,
-        *,
-        sample_rate_hz: int | None,
-        bitrate_kbps: int,
-        audio_format: str,
-        config: dict[str, Any],
-    ) -> bytes:
-        if not self._loaded or self._model is None:
-            self.load(config)
-
+    def _prepare_synthesis(self, config: dict[str, Any]) -> tuple[dict[str, Any], Any]:
         voice = str(config.get("voice") or DEFAULT_VOICE).strip()
         language = str(config.get("language") or DEFAULT_LANGUAGE).strip()
-
         gen_kwargs: dict[str, Any] = {
             "voice": voice,
             "language": language,
@@ -181,15 +163,6 @@ class Zonos3MiniModel(TTSModel):
         if config.get("speaker_cfg_scale") is not None:
             gen_kwargs["speaker_cfg_scale"] = float(config["speaker_cfg_scale"])
 
-        max_chunk_chars = int(config.get("max_chunk_chars", DEFAULT_MAX_CHUNK_CHARS))
-        pause_ms = max(0, int(config.get("pause_ms", DEFAULT_PAUSE_MS)))
-        chunks = chunk_text(text, max_chars=max(50, max_chunk_chars))
-        if not chunks:
-            raise ValueError("Cannot synthesize empty chapter text")
-
-        pcm_parts: list[bytes] = []
-        source_rate: int | None = None
-
         torch_mod: Any = None
         try:
             import torch  # type: ignore[import-not-found]
@@ -197,36 +170,16 @@ class Zonos3MiniModel(TTSModel):
             torch_mod = torch
         except ImportError:
             pass
+        return gen_kwargs, torch_mod
 
-        for idx, chunk in enumerate(chunks):
-            if torch_mod is not None:
-                with torch_mod.inference_mode():
-                    out = self._model.generate(chunk, **gen_kwargs)
-            else:
-                out = self._model.generate(chunk, **gen_kwargs)
-            waveform = out.waveform
-            if hasattr(waveform, "detach"):
-                waveform = waveform.detach().cpu().float().numpy()
-            chunk_rate = int(getattr(out, "sampling_rate", 44100))
-            if source_rate is None:
-                source_rate = chunk_rate
-            pcm_parts.append(float32_to_pcm16_bytes(waveform))
-            if pause_ms > 0 and idx < len(chunks) - 1:
-                silence_samples = int(source_rate * (pause_ms / 1000.0))
-                pcm_parts.append(b"\x00\x00" * silence_samples)
-
-        assert source_rate is not None
-        return encode_pcm16(
-            b"".join(pcm_parts),
-            source_rate,
-            audio_format=audio_format,
-            sample_rate_hz=sample_rate_hz,
-            bitrate_kbps=bitrate_kbps,
-        )
-
-
-class Zonos3MiniGpuModel(Zonos3MiniModel):
-    """CUDA GPU wrapper around Zyphra/ZONOS3-Mini-hf."""
-
-    engine_id = "zonos3-gpu"
-    default_device = "cuda"
+    def _synthesize_chunk(self, text: str, state: Any) -> tuple[Any, int]:
+        gen_kwargs, torch_mod = state
+        if torch_mod is not None:
+            with torch_mod.inference_mode():
+                out = self._model.generate(text, **gen_kwargs)
+        else:
+            out = self._model.generate(text, **gen_kwargs)
+        waveform = out.waveform
+        if hasattr(waveform, "detach"):
+            waveform = waveform.detach().cpu().float().numpy()
+        return waveform, int(getattr(out, "sampling_rate", 44100))

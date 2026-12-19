@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -19,6 +20,12 @@ class ChapterContext:
     chapter_title: str | None
     text: str
     audio: AudioArtifact | None = None
+
+
+@dataclass(frozen=True)
+class StageRuntime:
+    client: Any = None
+    model_manager: Any = None
 
 
 class StageError(Exception):
@@ -46,10 +53,6 @@ class UnsupportedStageError(StageError):
         )
 
 
-class StageExecutionError(StageError):
-    pass
-
-
 class Stage(ABC):
     def __init__(
         self,
@@ -65,5 +68,5 @@ class Stage(ABC):
         self.step_order = step_order
 
     @abstractmethod
-    def run(self, ctx: ChapterContext) -> ChapterContext:
+    def run(self, ctx: ChapterContext, runtime: StageRuntime | None = None) -> ChapterContext:
         raise NotImplementedError

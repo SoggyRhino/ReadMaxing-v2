@@ -67,7 +67,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - Return `RunOutcome (IDLE | COMPLETED | FAILED)` from `run_once()` so failures back off; treat `400/404/413` as permanent and `401/403` as fatal; catch `TimeoutError`/`HTTPException`/`JSONDecodeError` in `apps/worker/client.py`; validate `--visibility-timeout`; fix reentrant logging in signal handler + force-exit on second `SIGINT` in `apps/worker/main.py`.
 - [x] **T3.3 `fix(worker): fix ModelManager config reloads, models_dir forwarding, and audio encoding bugs`**
   - Key `ModelManager` (`apps/worker/stages/models/__init__.py`) by `(engine_id, model_name, load_signature)` with a lock; honor `models_dir` in Phonon/Zonos3; add `m4a`/`aac` and `libopus`-safe resampling (44.1kHz → 48kHz/24kHz) + subprocess timeout + empty-PCM guard in `apps/worker/stages/models/model.py`.
-- [ ] **T3.4 `refactor(worker): lift synthesize() template method into TTSModel and simplify stages`**
+- [x] **T3.4 `refactor(worker): lift synthesize() template method into TTSModel and simplify stages`**
   - Deduplicate the 3 copy-pasted `synthesize()` loops across `apps/worker/stages/models/kokoro.py`, `apps/worker/stages/models/phonon.py`, and `apps/worker/stages/models/zonos3.py`; drop `Zonos3MiniGpuModel` and empty `StageExecutionError`; introduce `StageRuntime` passed to `pipeline.run()`.
 - [ ] **T3.5 `test(worker): share test fakes and add coverage for client.py, main.py, and ffmpeg encoding`**
   - Extract `apps/worker/tests/fakes.py` (removing 4 copy-pasted dummy models) and add unit tests for HTTP errors, malformed messages, signal handling, and `encode_pcm16`.

@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Any
 import unittest
 from pipeline import Pipeline
-from stages import ChapterContext, ModelManager, UnsupportedStageError
+from stages import ChapterContext, ModelManager, StageRuntime, UnsupportedStageError
 from stages.models import TTSModel
 from stages.models.model import encode_pcm16, float32_to_pcm16_bytes
 
@@ -98,8 +98,6 @@ class TestPipeline(unittest.TestCase):
                     },
                 ],
             },
-            client=client,  # type: ignore[arg-type]
-            model_manager=manager,
         )
 
         ctx = ChapterContext(
@@ -109,7 +107,7 @@ class TestPipeline(unittest.TestCase):
             chapter_title="One",
             text="<p>Hello</p>   <b>world</b>",
         )
-        out = pipeline.run(ctx)
+        out = pipeline.run(ctx, StageRuntime(client=client, model_manager=manager))
         self.assertEqual(client.ai_inputs, [" Hello world "])
         self.assertEqual(out.text, "[AI]  Hello world ")
         self.assertIsNotNone(out.audio)

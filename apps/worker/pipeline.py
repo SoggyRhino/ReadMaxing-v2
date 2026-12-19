@@ -1,12 +1,10 @@
 from dataclasses import dataclass
 from typing import Any
-from client import WorkerClient
 from stages import (
     ChapterContext,
-    ModelManager,
     Stage,
     StageError,
-    StageExecutionError,
+    StageRuntime,
     build_stage,
 )
 
@@ -18,34 +16,25 @@ class Pipeline:
     steps: tuple[Stage, ...]
 
     @classmethod
-    def from_api(
-        cls,
-        data: dict[str, Any],
-        *,
-        client: WorkerClient | None = None,
-        model_manager: ModelManager | None = None,
-    ) -> "Pipeline":
+    def from_api(cls, data: dict[str, Any]) -> "Pipeline":
         raw_steps = [s for s in (data.get("steps") or []) if isinstance(s, dict)]
         ordered_steps = sorted(raw_steps, key=lambda s: int(s.get("step_order") or 0))
-        stages = tuple(
-            build_stage(step, client=client, model_manager=model_manager)
-            for step in ordered_steps
-        )
+        stages = tuple(build_stage(step) for step in ordered_steps)
         return cls(
             id=str(data.get("id") or ""),
             name=str(data.get("name") or "(unnamed)"),
             steps=stages,
         )
 
-    def run(self, ctx: ChapterContext) -> ChapterContext:
+    def run(self, ctx: ChapterContext, runtime: StageRuntime | None = None) -> ChapterContext:
         current = ctx
         for stage in self.steps:
             try:
-                current = stage.run(current)
+                current = stage.run(current, runtime)
             except StageError:
                 raise
             except Exception as exc:
-                raise StageExecutionError(
+                raise StageError(
                     f"Stage #{stage.step_order} ({stage.stage_type} '{stage.name}') failed: {exc}",
                     stage_type=stage.stage_type,
                     step_order=stage.step_order,

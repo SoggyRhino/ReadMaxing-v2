@@ -2,7 +2,7 @@ from typing import Any
 import unittest
 from client import WorkerApiError
 from stages.ai_stage import AIStage
-from stages.stage import ChapterContext, StageExecutionError
+from stages.stage import ChapterContext, StageError, StageRuntime
 
 
 class FakeAIClient:
@@ -28,7 +28,7 @@ class TestAIStage(unittest.TestCase):
             text=text,
         )
 
-    def _stage(self, client: FakeAIClient) -> AIStage:
+    def _stage(self) -> AIStage:
         return AIStage.from_step(
             {
                 "step_order": 2,
@@ -40,7 +40,6 @@ class TestAIStage(unittest.TestCase):
                     "model_name": "gemini-2.5-flash",
                 },
             },
-            client=client,  # type: ignore[arg-type]
         )
 
     def test_calls_edge_ai_run_and_replaces_chapter_text(self) -> None:
@@ -52,7 +51,7 @@ class TestAIStage(unittest.TestCase):
                 "model": "gemini-2.5-flash",
             },
         )
-        out = self._stage(client).run(self._ctx("Raw chapter text."))
+        out = self._stage().run(self._ctx("Raw chapter text."), StageRuntime(client=client))
         self.assertEqual(out.text, "Polished chapter text.")
         self.assertEqual(
             client.calls,
@@ -71,8 +70,8 @@ class TestAIStage(unittest.TestCase):
             client = FakeAIClient(
                 error=WorkerApiError("https://example.com/ai/run", "upstream error", status_code=code),
             )
-            with self.assertRaises(StageExecutionError) as exc_ctx:
-                self._stage(client).run(self._ctx())
+            with self.assertRaises(StageError) as exc_ctx:
+                self._stage().run(self._ctx(), StageRuntime(client=client))
             self.assertTrue(exc_ctx.exception.retryable)
             self.assertEqual(exc_ctx.exception.stage_type, "AI")
             self.assertEqual(exc_ctx.exception.step_order, 2)
@@ -81,14 +80,14 @@ class TestAIStage(unittest.TestCase):
         client = FakeAIClient(
             error=WorkerApiError("https://example.com/ai/run", "AI stage not found", status_code=404),
         )
-        with self.assertRaises(StageExecutionError) as exc_ctx:
-            self._stage(client).run(self._ctx())
+        with self.assertRaises(StageError) as exc_ctx:
+            self._stage().run(self._ctx(), StageRuntime(client=client))
         self.assertFalse(exc_ctx.exception.retryable)
 
     def test_rejects_empty_output_as_retryable(self) -> None:
         client = FakeAIClient(response={"text": "   ", "cached": False})
-        with self.assertRaises(StageExecutionError) as exc_ctx:
-            self._stage(client).run(self._ctx())
+        with self.assertRaises(StageError) as exc_ctx:
+            self._stage().run(self._ctx(), StageRuntime(client=client))
         self.assertTrue(exc_ctx.exception.retryable)
 
 
