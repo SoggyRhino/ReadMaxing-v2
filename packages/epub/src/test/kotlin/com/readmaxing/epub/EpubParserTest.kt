@@ -72,7 +72,7 @@ class EpubParserTest {
         val epubFile = tempDir.resolve("sample.epub").toFile()
         epubFile.writeBytes(epubBytes)
 
-        val novel = EpubParser.fromFile(epubFile).parse()
+        val novel = EpubParser.fromFile(epubFile).use { it.parse() }
 
         assertEquals("Test EPUB 3 Novel", novel.title)
         assertEquals(listOf("Author One", "Author Two"), novel.authors)
@@ -383,9 +383,9 @@ class EpubParserTest {
         val epubFile = tempDir.resolve("repeat.epub").toFile()
         epubFile.writeBytes(epubBytes)
 
-        val fileParser = EpubParser.fromFile(epubFile)
-        val first = fileParser.parse()
-        val second = fileParser.parse()
+        val (first, second) = EpubParser.fromFile(epubFile).use { fileParser ->
+            fileParser.parse() to fileParser.parse()
+        }
         val fromStream = EpubParser(epubBytes.inputStream()).parse()
 
         assertEquals(first, second)

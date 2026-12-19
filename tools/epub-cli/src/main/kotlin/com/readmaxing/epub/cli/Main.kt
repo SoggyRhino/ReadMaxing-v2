@@ -119,7 +119,7 @@ class ParseCommand : CliktCommand(name = "parse") {
 
     override fun run() {
         val novel = try {
-            EpubParser.fromFile(epubFile, simplifyHtml = simplifyHtml).parse()
+            EpubParser.fromFile(epubFile, simplifyHtml = simplifyHtml).use { it.parse() }
         } catch (err: Exception) {
             val message = err.message?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
             echo(gson.toJson(ErrorOutput(error = message)), err = true)

@@ -104,18 +104,22 @@ class ZipCodecTest {
         val streamBaos = ByteArrayOutputStream()
         encoder.writeTo(streamBaos)
 
-        val decodedFirst = ZipDecoder.fromBytes(firstBytes)
-        val decodedSecond = ZipDecoder.fromBytes(secondBytes)
-        val decodedFile = ZipDecoder.fromFile(outFile)
-        val decodedStream = ZipDecoder.fromBytes(streamBaos.toByteArray())
+        ZipDecoder.fromBytes(firstBytes).use { decodedFirst ->
+            ZipDecoder.fromBytes(secondBytes).use { decodedSecond ->
+                ZipDecoder.fromFile(outFile).use { decodedFile ->
+                    ZipDecoder.fromBytes(streamBaos.toByteArray()).use { decodedStream ->
+                        assertEquals(decodedFirst.sha256, decodedSecond.sha256)
+                        assertEquals(decodedFirst.sha256, decodedFile.sha256)
+                        assertEquals(decodedFirst.sha256, decodedStream.sha256)
 
-        assertEquals(decodedFirst.sha256, decodedSecond.sha256)
-        assertEquals(decodedFirst.sha256, decodedFile.sha256)
-        assertEquals(decodedFirst.sha256, decodedStream.sha256)
-
-        assertEquals("Café ☕", decodedFirst.readText("docs/nested/hello.txt"))
-        assertArrayEquals(byteArrayOf(10, 20, 30), decodedFirst.findBytes("raw.bin"))
-        assertArrayEquals(byteArrayOf(42, 43, 44), decodedFirst.findBytes("from-disk.bin"))
+                        assertEquals("Café ☕", decodedFirst.readText("docs/nested/hello.txt"))
+                        assertEquals("Café ☕", decodedFile.readText("DOCS/NESTED/HELLO.TXT"))
+                        assertArrayEquals(byteArrayOf(10, 20, 30), decodedFirst.findBytes("raw.bin"))
+                        assertArrayEquals(byteArrayOf(42, 43, 44), decodedFile.openStream("from-disk.bin")!!.use { it.readBytes() })
+                    }
+                }
+            }
+        }
     }
 
     @Test
@@ -156,5 +160,68 @@ class ZipCodecTest {
         assertThrows(IllegalArgumentException::class.java) { encoder.addTextFile("a//b.txt", "bad") }
         assertThrows(IllegalArgumentException::class.java) { encoder.mkdir("") }
         assertThrows(IllegalArgumentException::class.java) { encoder.mkdir("a/../b") }
+    }
+
+    @Test
+    fun `fromStream with tempDir streams lazily via ZipFile and cleans up temp file on close`(@TempDir tempDir: Path) {
+        val cacheDir = tempDir.resolve("cache").toFile()
+        val zipBytes = ZipEncoder()
+            .addTextFile("OEBPS/ch1.xhtml", "<p>Streamed</p>")
+            .addFile("OEBPS/data.bin", byteArrayOf(1, 2, 3))
+            .encode()
+
+        val expectedHash = ZipDecoder.fromBytes(zipBytes).use { it.sha256 }
+
+        ZipDecoder.fromStream(ByteArrayInputStream(zipBytes), tempDir = cacheDir).use { decoder ->
+            assertEquals(1, cacheDir.listFiles()?.size ?: 0)
+            assertEquals(expectedHash, decoder.sha256)
+            assertEquals("<p>Streamed</p>", decoder.readText("OEBPS/ch1.xhtml"))
+            assertArrayEquals(byteArrayOf(1, 2, 3), decoder.openStream("OEBPS/data.bin")!!.use { it.readBytes() })
+        }
+
+        assertEquals(0, cacheDir.listFiles()?.size ?: 0)
+    }
+
+    @Test
+    fun `resolvePath strips query and fragment handles root-relative paths and tolerates stray percent`() {
+        val zipBytes = ZipEncoder().addTextFile("dummy.txt", "ok").encode()
+        ZipDecoder.fromBytes(zipBytes).use { decoder ->
+            assertEquals("OEBPS/Text/ch1.xhtml", decoder.resolvePath("OEBPS", "Text/ch1.xhtml?v=2#sec1"))
+            assertEquals("OEBPS/Text/ch1.xhtml", decoder.resolvePath("OEBPS", "Text/ch1.xhtml?lang=en"))
+            assertEquals("Images/cover.png", decoder.resolvePath("OEBPS/Text", "/Images/cover.png"))
+            assertEquals("OEBPS/100%_done sale.xhtml", decoder.resolvePath("OEBPS", "100%_done%20sale.xhtml"))
+            assertEquals("OEBPS/café+tea.xhtml", decoder.resolvePath("OEBPS", "caf%C3%A9+tea.xhtml"))
+            assertEquals("OEBPS/file%.xhtml", decoder.resolvePath("OEBPS", "file%.xhtml"))
+            assertEquals("top.xhtml", decoder.resolvePath("OEBPS/Text", "../../../../top.xhtml"))
+        }
+    }
+
+    @Test
+    fun `readText sniffs HTML meta charset and http-equiv content-type`() {
+        val isoBytes = "<html><head><meta charset=\"ISO-8859-1\"></head><body><p>Caf\u00E9</p></body></html>"
+            .toByteArray(Charsets.ISO_8859_1)
+        val httpEquivBytes = (
+            "<html><head>" +
+                "<meta name=\"description\" content=\"charset=UTF-16\">" +
+                "<meta http-equiv=\"Content-Type\" content=\"text/html; charset=ISO-8859-1\">" +
+                "</head><body><p>Na\u00EFve</p></body></html>"
+            ).toByteArray(Charsets.ISO_8859_1)
+        val reversedAttrBytes = (
+            "<html><head>" +
+                "<meta content=\"text/html; charset=ISO-8859-1\" http-equiv=\"Content-Type\">" +
+                "</head><body><p>R\u00E9sum\u00E9</p></body></html>"
+            ).toByteArray(Charsets.ISO_8859_1)
+
+        val zipBytes = ZipEncoder()
+            .addFile("meta-charset.html", isoBytes)
+            .addFile("http-equiv.html", httpEquivBytes)
+            .addFile("reversed-attrs.html", reversedAttrBytes)
+            .encode()
+
+        ZipDecoder.fromBytes(zipBytes).use { decoder ->
+            assertTrue(decoder.readText("meta-charset.html")!!.contains("Café"))
+            assertTrue(decoder.readText("http-equiv.html")!!.contains("Naïve"))
+            assertTrue(decoder.readText("reversed-attrs.html")!!.contains("Résumé"))
+        }
     }
 }

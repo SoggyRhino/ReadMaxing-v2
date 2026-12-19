@@ -1,18 +1,23 @@
 package com.readmaxing.epub
 
 import com.readmaxing.epub.zip.ZipDecoder
+import java.io.Closeable
 import java.io.File
 import java.io.InputStream
 
 class EpubParser @JvmOverloads constructor(
     private val archive: ZipDecoder,
     private val simplifyHtml: Boolean = false,
-) {
+) : Closeable {
     @JvmOverloads
     constructor(
         inputStream: InputStream,
         simplifyHtml: Boolean = false,
     ) : this(ZipDecoder.fromStream(inputStream), simplifyHtml)
+
+    override fun close() {
+        archive.close()
+    }
 
     companion object {
         private const val CONTAINER_FILE_PATH = "META-INF/container.xml"
@@ -343,7 +348,7 @@ class EpubParser @JvmOverloads constructor(
         private val byLowerPath: Map<String, ManifestItem> = items.associateBy { it.resolvedPath.lowercase() }
 
         fun resolve(archive: ZipDecoder, baseDir: String, href: String): ManifestItem? {
-            if (href.substringBefore('#').isBlank()) return null
+            if (href.substringBefore('#').substringBefore('?').isBlank()) return null
             val resolved = archive.resolvePath(baseDir, href)
             if (resolved.isEmpty()) return null
             return byPath[resolved] ?: byLowerPath[resolved.lowercase()]

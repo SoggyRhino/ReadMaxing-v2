@@ -66,7 +66,7 @@ class EpubCliTest {
         assertTrue(parsedOutput.chapters[1].rawContent.contains("<p>Second plain para.</p>"))
 
         // Verify cover image round-tripped
-        val novel = EpubParser.fromFile(outEpub).parse()
+        val novel = EpubParser.fromFile(outEpub).use { it.parse() }
         assertArrayEquals(samplePng, novel.images["OEBPS/images/cover.png"]?.bytes)
     }
 

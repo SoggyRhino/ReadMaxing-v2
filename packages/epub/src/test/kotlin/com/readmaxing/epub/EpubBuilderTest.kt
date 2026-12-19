@@ -95,8 +95,8 @@ class EpubBuilderTest {
         val bytes = builder.build()
         builder.buildToFile(epubFile)
 
-        val parsedFromBytes = EpubParser.fromBytes(bytes).parse()
-        val parsedFromFile = EpubParser.fromFile(epubFile).parse()
+        val parsedFromBytes = EpubParser.fromBytes(bytes).use { it.parse() }
+        val parsedFromFile = EpubParser.fromFile(epubFile).use { it.parse() }
 
         assertEquals(parsedFromBytes, parsedFromFile)
         assertEquals("The Starlight Archive", parsedFromBytes.title)
