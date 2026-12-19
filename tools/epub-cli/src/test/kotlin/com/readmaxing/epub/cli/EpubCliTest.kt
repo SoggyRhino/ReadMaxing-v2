@@ -1,7 +1,7 @@
 package com.readmaxing.epub.cli
 
 import com.github.ajalt.clikt.testing.test
-import com.readmaxing.epub.EpubParser
+import com.readmaxing.epub.Epub
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -66,8 +66,10 @@ class EpubCliTest {
         assertTrue(parsedOutput.chapters[1].rawContent.contains("<p>Second plain para.</p>"))
 
         // Verify cover image round-tripped
-        val novel = EpubParser.fromFile(outEpub).use { it.parse() }
-        assertArrayEquals(samplePng, novel.images["OEBPS/images/cover.png"]?.bytes)
+        Epub.open(outEpub).use { book ->
+            assertArrayEquals(samplePng, book.cover?.readBytes())
+            assertEquals("images/cover.png", book.cover?.href)
+        }
     }
 
     @Test

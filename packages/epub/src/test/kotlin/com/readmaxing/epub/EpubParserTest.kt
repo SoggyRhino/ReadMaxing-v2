@@ -72,18 +72,19 @@ class EpubParserTest {
         val epubFile = tempDir.resolve("sample.epub").toFile()
         epubFile.writeBytes(epubBytes)
 
-        val novel = EpubParser.fromFile(epubFile).use { it.parse() }
-
-        assertEquals("Test EPUB 3 Novel", novel.title)
-        assertEquals(listOf("Author One", "Author Two"), novel.authors)
-        assertEquals(listOf("Fantasy", "Adventure"), novel.tags)
-        assertTrue(novel.hash.isNotBlank())
-        assertEquals(2, novel.chapters.size)
-        assertEquals("Chapter 1", novel.chapters[0].title)
-        assertTrue(novel.chapters[0].content.contains("Hello 1"))
-        assertEquals("Chapter 2", novel.chapters[1].title)
-        assertTrue(novel.chapters[1].content.contains("Hello 2"))
-        assertTrue(novel.images.containsKey("OEBPS/Images/cover.png"))
+        Epub.open(epubFile).use { book ->
+            assertEquals("Test EPUB 3 Novel", book.title)
+            assertEquals(listOf("Author One", "Author Two"), book.authors)
+            assertEquals(listOf("Fantasy", "Adventure"), book.tags)
+            assertTrue(book.hash.isNotBlank())
+            assertEquals(2, book.chapters.size)
+            assertEquals("Chapter 1", book.chapters[0].title)
+            assertTrue(book.chapters[0].content.contains("Hello 1"))
+            assertEquals("Chapter 2", book.chapters[1].title)
+            assertTrue(book.chapters[1].content.contains("Hello 2"))
+            assertEquals("Images/cover.png", book.cover?.href)
+            assertEquals(4, book.cover?.readBytes()?.size)
+        }
     }
 
     @Test
@@ -137,14 +138,14 @@ class EpubParserTest {
             "cover.jpg" to byteArrayOf(9, 8, 7),
         )
 
-        val novel = EpubParser.fromBytes(epubBytes).parse()
-
-        assertEquals("EPUB 2 Classic", novel.title)
-        assertEquals(listOf("Jane Doe"), novel.authors)
-        assertEquals(2, novel.chapters.size)
-        assertEquals("Prologue", novel.chapters[0].title)
-        assertEquals("Section 1.1", novel.chapters[1].title)
-        assertTrue(novel.images.containsKey("cover.jpg"))
+        Epub.fromBytes(epubBytes).use { book ->
+            assertEquals("EPUB 2 Classic", book.title)
+            assertEquals(listOf("Jane Doe"), book.authors)
+            assertEquals(2, book.chapters.size)
+            assertEquals("Prologue", book.chapters[0].title)
+            assertEquals("Section 1.1", book.chapters[1].title)
+            assertEquals("cover.jpg", book.cover?.href)
+        }
     }
 
     @Test
@@ -430,14 +431,17 @@ class EpubParserTest {
         val epubFile = tempDir.resolve("repeat.epub").toFile()
         epubFile.writeBytes(epubBytes)
 
-        val (first, second) = EpubParser.fromFile(epubFile).use { fileParser ->
-            fileParser.parse() to fileParser.parse()
+        EpubParser.fromFile(epubFile).use { fileParser ->
+            val first = fileParser.parse()
+            val second = fileParser.parse()
+            Epub.fromStream(epubBytes.inputStream()).use { fromStream ->
+                assertEquals(first.metadata, second.metadata)
+                assertEquals(first.hash, second.hash)
+                assertEquals(first.hash, fromStream.hash)
+                assertEquals(first.chapters.map { it.title to it.content }, fromStream.chapters.map { it.title to it.content })
+                assertEquals(first.resources.map { it.href }, fromStream.resources.map { it.href })
+            }
         }
-        val fromStream = EpubParser(epubBytes.inputStream()).parse()
-
-        assertEquals(first, second)
-        assertEquals(first.hashCode(), second.hashCode())
-        assertEquals(first, fromStream)
     }
 
     @Test
@@ -603,12 +607,14 @@ class EpubParserTest {
         """.trimIndent().toByteArray()
 
         val withFonts = buildEpub(*baseEntries, "META-INF/encryption.xml" to fontObfuscationXml)
-        val parsed = EpubParser.fromBytes(withFonts).use { it.parse() }
-        assertTrue(parsed.images["artwork.jpg"]?.isCover == true)
+        Epub.fromBytes(withFonts).use { parsed ->
+            assertEquals("artwork.jpg", parsed.cover?.href)
+            assertTrue(parsed.resource("artwork.jpg")?.isCover == true)
+        }
 
         val withDrm = buildEpub(*baseEntries, "META-INF/encryption.xml" to drmXml)
         assertThrows(DrmProtectedEpubException::class.java) {
-            EpubParser.fromBytes(withDrm).use { it.parse() }
+            Epub.fromBytes(withDrm).use { }
         }
     }
 

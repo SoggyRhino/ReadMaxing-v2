@@ -12,8 +12,8 @@ import com.github.ajalt.clikt.parameters.options.required
 import com.github.ajalt.clikt.parameters.types.file
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
+import com.readmaxing.epub.Epub
 import com.readmaxing.epub.EpubBuilder
-import com.readmaxing.epub.EpubParser
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.StandardCharsets
@@ -118,27 +118,27 @@ class ParseCommand : CliktCommand(name = "parse") {
     private val gson = createGson()
 
     override fun run() {
-        val novel = try {
-            EpubParser.fromFile(epubFile, simplifyHtml = simplifyHtml).use { it.parse() }
+        val payload = try {
+            Epub.open(epubFile, simplifyHtml = simplifyHtml).use { book ->
+                NovelOutput(
+                    title = book.title,
+                    authors = book.authors,
+                    tags = book.tags,
+                    hash = book.hash,
+                    chapters = book.chapters.mapIndexed { index, chapter ->
+                        ChapterOutput(
+                            chapterNumber = index + 1,
+                            chapterTitle = chapter.title.trim().ifEmpty { null },
+                            rawContent = chapter.content,
+                        )
+                    },
+                )
+            }
         } catch (err: Exception) {
             val message = err.message?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
             echo(gson.toJson(ErrorOutput(error = message)), err = true)
             throw ProgramResult(1)
         }
-
-        val payload = NovelOutput(
-            title = novel.title,
-            authors = novel.authors,
-            tags = novel.tags,
-            hash = novel.hash,
-            chapters = novel.chapters.mapIndexed { index, chapter ->
-                ChapterOutput(
-                    chapterNumber = index + 1,
-                    chapterTitle = chapter.title.trim().ifEmpty { null },
-                    rawContent = chapter.content,
-                )
-            },
-        )
 
         val json = gson.toJson(payload)
         val destination = outFile
@@ -204,29 +204,29 @@ class BuildCommand(
 
 internal fun buildEpubFromInput(input: BuildNovelInput, outFile: File): BuildOutput {
     val title = input.title?.trim().orEmpty()
-    val builder = EpubBuilder(title)
-
-    input.identifier?.takeIf { it.isNotBlank() }?.let(builder::setIdentifier)
-    input.language?.takeIf { it.isNotBlank() }?.let(builder::setLanguage)
-    input.description?.takeIf { it.isNotBlank() }?.let(builder::setDescription)
-    input.publisher?.takeIf { it.isNotBlank() }?.let(builder::setPublisher)
-    input.stylesheet?.let(builder::setStylesheet)
+    val builder = EpubBuilder(title).apply {
+        input.identifier?.takeIf { it.isNotBlank() }?.let { identifier = it }
+        input.language?.takeIf { it.isNotBlank() }?.let { language = it }
+        input.description?.takeIf { it.isNotBlank() }?.let { description = it }
+        input.publisher?.takeIf { it.isNotBlank() }?.let { publisher = it }
+        input.stylesheet?.let { stylesheet = it }
+    }
 
     input.authors.orEmpty()
         .map { it.trim() }
         .filter { it.isNotEmpty() }
-        .forEach(builder::addAuthor)
+        .forEach(builder::author)
 
     input.tags.orEmpty()
         .map { it.trim() }
         .filter { it.isNotEmpty() }
-        .forEach(builder::addTag)
+        .forEach(builder::tag)
 
     input.coverImage?.let { cover ->
         val coverBytes = resolveBinaryBytes(cover.bytesBase64, cover.filePath, "coverImage")
         val fileName = cover.fileName?.takeIf { it.isNotBlank() }
             ?: cover.filePath?.let { File(it).name }
-        builder.setCoverImage(
+        builder.cover(
             bytes = coverBytes,
             mediaType = cover.mediaType?.takeIf { it.isNotBlank() },
             fileName = fileName,
@@ -238,7 +238,7 @@ internal fun buildEpubFromInput(input: BuildNovelInput, outFile: File): BuildOut
         val path = img.path?.takeIf { it.isNotBlank() }
             ?: img.filePath?.let { File(it).name }
             ?: throw IllegalArgumentException("Each image must specify 'path' or 'filePath'.")
-        builder.addImage(
+        builder.image(
             path = path,
             bytes = imgBytes,
             mediaType = img.mediaType?.takeIf { it.isNotBlank() },
@@ -252,21 +252,19 @@ internal fun buildEpubFromInput(input: BuildNovelInput, outFile: File): BuildOut
             ?: throw IllegalArgumentException("Each chapter must provide 'content' or 'rawContent'.")
         val fileName = ch.fileName?.takeIf { it.isNotBlank() }
         if (ch.plainText) {
-            builder.addTextChapter(title = chTitle, plainText = chContent, fileName = fileName)
+            builder.textChapter(title = chTitle, plainText = chContent, fileName = fileName)
         } else {
-            builder.addChapter(title = chTitle, content = chContent, fileName = fileName)
+            builder.chapter(title = chTitle, content = chContent, fileName = fileName)
         }
     }
 
-    val epubBytes = builder.build()
-    outFile.parentFile?.mkdirs()
-    outFile.writeBytes(epubBytes)
+    builder.buildToFile(outFile)
 
     return BuildOutput(
         outputPath = outFile.absolutePath,
         title = title,
         chapterCount = chapters.size,
-        sizeBytes = epubBytes.size.toLong(),
+        sizeBytes = outFile.length(),
     )
 }
 

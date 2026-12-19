@@ -36,10 +36,10 @@ class EpubBuilderTest {
 
     @Test
     fun `writes spec-compliant uncompressed mimetype as first ZIP entry`() {
-        val bytes = EpubBuilder("Spec Test")
-            .setCoverImage(samplePng)
-            .addChapter("Chapter 1", "<p>Hello</p>")
-            .build()
+        val bytes = epub("Spec Test") {
+            cover(samplePng)
+            chapter("Chapter 1", "<p>Hello</p>")
+        }
 
         val entryNames = mutableListOf<String>()
         var firstMethod = -1
@@ -76,62 +76,70 @@ class EpubBuilderTest {
     }
 
     @Test
-    fun `builds full EPUB 3 that round-trips cleanly through EpubParser`(@TempDir tempDir: Path) {
+    fun `builds full EPUB 3 that round-trips metadata chapters and lazy resources cleanly`(@TempDir tempDir: Path) {
         val modified = Instant.parse("2026-06-15T12:34:56Z")
         val epubFile = tempDir.resolve("novel.epub").toFile()
 
-        val builder = EpubBuilder()
-            .setTitle("The Starlight Archive")
-            .setIdentifier("urn:uuid:12345678-1234-1234-1234-1234567890ab")
-            .setLanguage("en")
-            .setDescription("A grand space opera.")
-            .setPublisher("ReadMaxing Press")
-            .setModified(modified)
-            .addAuthor("Alice Vance")
-            .addAuthors(listOf("Bob Mercer"))
-            .addTag("Sci-Fi")
-            .addTags(listOf("Adventure", "Space Opera"))
-            .setCoverImage(sampleJpeg)
-            .addImage("map.png", samplePng)
-            .addImage("illustrations/ship.webp", sampleWebp)
-            .addChapter("Prologue", "<p>Stars burned bright.</p><img src=\"images/map.png\" alt=\"Map\">")
-            .addChapter("Chapter 1: Departure", "<html><body><p>Launch<br>sequence.</p></body></html>")
+        val builder = EpubBuilder("The Starlight Archive").apply {
+            identifier = "urn:uuid:12345678-1234-1234-1234-1234567890ab"
+            language = "en"
+            description = "A grand space opera."
+            publisher = "ReadMaxing Press"
+            this.modified = modified
+            author("Alice Vance")
+            authors(listOf("Bob Mercer"))
+            tag("Sci-Fi")
+            tags(listOf("Adventure", "Space Opera"))
+            cover(sampleJpeg)
+            image("map.png", samplePng)
+            image("illustrations/ship.webp", sampleWebp)
+            chapter("Prologue", "<p>Stars burned bright.</p><img src=\"images/map.png\" alt=\"Map\">")
+            chapter("Chapter 1: Departure", "<html><body><p>Launch<br>sequence.</p></body></html>")
+        }
 
         val bytes = builder.build()
         builder.buildToFile(epubFile)
 
-        val parsedFromBytes = EpubParser.fromBytes(bytes).use { it.parse() }
-        val parsedFromFile = EpubParser.fromFile(epubFile).use { it.parse() }
+        Epub.fromBytes(bytes).use { parsedFromBytes ->
+            Epub.open(epubFile).use { parsedFromFile ->
+                assertEquals(parsedFromBytes.metadata, parsedFromFile.metadata)
+                assertEquals(parsedFromBytes.hash, parsedFromFile.hash)
+                assertEquals("The Starlight Archive", parsedFromBytes.title)
+                assertEquals("urn:uuid:12345678-1234-1234-1234-1234567890ab", parsedFromBytes.metadata.identifier)
+                assertEquals("en", parsedFromBytes.metadata.language)
+                assertEquals("A grand space opera.", parsedFromBytes.metadata.description)
+                assertEquals("ReadMaxing Press", parsedFromBytes.metadata.publisher)
+                assertEquals(modified, parsedFromBytes.metadata.modified)
+                assertEquals(listOf("Alice Vance", "Bob Mercer"), parsedFromBytes.authors)
+                assertEquals(listOf("Sci-Fi", "Adventure", "Space Opera"), parsedFromBytes.tags)
 
-        assertEquals(parsedFromBytes, parsedFromFile)
-        assertEquals("The Starlight Archive", parsedFromBytes.title)
-        assertEquals(listOf("Alice Vance", "Bob Mercer"), parsedFromBytes.authors)
-        assertEquals(listOf("Sci-Fi", "Adventure", "Space Opera"), parsedFromBytes.tags)
-        assertEquals(2, parsedFromBytes.chapters.size)
-        assertEquals("Prologue", parsedFromBytes.chapters[0].title)
-        assertTrue(parsedFromBytes.chapters[0].content.contains("Stars burned bright."))
-        assertTrue(parsedFromBytes.chapters[0].content.contains("images/map.png"))
-        assertEquals("Chapter 1: Departure", parsedFromBytes.chapters[1].title)
-        assertTrue(parsedFromBytes.chapters[1].content.contains("Launch"))
+                assertEquals(2, parsedFromBytes.chapters.size)
+                assertEquals("Prologue", parsedFromBytes.chapters[0].title)
+                assertTrue(parsedFromBytes.chapters[0].content.contains("Stars burned bright."))
+                assertTrue(parsedFromBytes.chapters[0].content.contains("images/map.png"))
+                assertEquals("Chapter 1: Departure", parsedFromBytes.chapters[1].title)
+                assertTrue(parsedFromBytes.chapters[1].content.contains("Launch"))
 
-        assertEquals(3, parsedFromBytes.images.size)
-        val cover = parsedFromBytes.images["OEBPS/images/cover.jpg"]
-        assertNotNull(cover)
-        assertEquals("cover-image", cover!!.id)
-        assertEquals("image/jpeg", cover.mediaType)
-        assertArrayEquals(sampleJpeg, cover.bytes)
+                assertEquals(3, parsedFromBytes.images.size)
+                val cover = parsedFromBytes.cover
+                assertNotNull(cover)
+                assertEquals("cover-image", cover!!.id)
+                assertEquals("images/cover.jpg", cover.href)
+                assertEquals("image/jpeg", cover.mediaType)
+                assertArrayEquals(sampleJpeg, cover.readBytes())
 
-        val map = parsedFromBytes.images["OEBPS/images/map.png"]
-        assertNotNull(map)
-        assertEquals("image/png", map!!.mediaType)
-        assertArrayEquals(samplePng, map.bytes)
+                val map = parsedFromBytes.resource("images/map.png")
+                assertNotNull(map)
+                assertEquals("image/png", map!!.mediaType)
+                assertArrayEquals(samplePng, map.readBytes())
 
-        val ship = parsedFromBytes.images["OEBPS/illustrations/ship.webp"]
-        assertNotNull(ship)
-        assertEquals("image/webp", ship!!.mediaType)
-        assertArrayEquals(sampleWebp, ship.bytes)
+                val ship = parsedFromBytes.resource("illustrations/ship.webp")
+                assertNotNull(ship)
+                assertEquals("image/webp", ship!!.mediaType)
+                assertArrayEquals(sampleWebp, ship.readBytes())
+            }
+        }
 
-        // Verify all generated XML documents are strictly well-formed
         ZipDecoder.fromBytes(bytes).use { decoder ->
             parseStrictXml(decoder.findBytes("META-INF/container.xml")!!)
             val opfRoot = parseStrictXml(decoder.findBytes("OEBPS/content.opf")!!).documentElement
@@ -151,44 +159,43 @@ class EpubBuilderTest {
     }
 
     @Test
-    fun `round-trips simplified HTML via fromNovel into valid XHTML`() {
+    fun `round-trips simplified HTML via Epub toBytes into valid XHTML`() {
         val original = epub("Simplify Roundtrip") {
-            addAuthor("Jane Doe")
-            addTag("Mystery")
-            setCoverImage(samplePng)
-            addImage("scene.gif", sampleGif)
-            addChapter(
+            author("Jane Doe")
+            tag("Mystery")
+            cover(samplePng)
+            image("scene.gif", sampleGif)
+            chapter(
                 "Ch 1",
                 "<div><p>Line 1<br>Line 2 &amp; more&nbsp;text</p><hr><img src=\"images/scene.gif\" alt=\"Scene\"></div>",
             )
         }
 
-        val simplifiedNovel = EpubParser.fromBytes(original, simplifyHtml = true).parse()
-        val rebuiltBytes = EpubBuilder.fromNovel(simplifiedNovel).build()
+        val rebuiltBytes = Epub.fromBytes(original, simplifyHtml = true).use { it.toBytes() }
 
-        // Ensure the rebuilt chapter is valid XML even though HtmlSimplifier emitted HTML5 void tags
         ZipDecoder.fromBytes(rebuiltBytes).use { decoder ->
             val chapterDoc = parseStrictXml(decoder.findBytes("OEBPS/chapter-001.xhtml")!!)
             assertTrue(chapterDoc.getElementsByTagName("img").length > 0)
             assertTrue(chapterDoc.getElementsByTagName("hr").length > 0)
         }
 
-        val reparsed = EpubParser.fromBytes(rebuiltBytes).parse()
-        assertEquals("Simplify Roundtrip", reparsed.title)
-        assertEquals(listOf("Jane Doe"), reparsed.authors)
-        assertEquals(listOf("Mystery"), reparsed.tags)
-        assertEquals(1, reparsed.chapters.size)
-        assertEquals("Ch 1", reparsed.chapters[0].title)
-        assertEquals(2, reparsed.images.size)
-        assertEquals("cover-image", reparsed.images["OEBPS/images/cover.png"]?.id)
+        Epub.fromBytes(rebuiltBytes).use { reparsed ->
+            assertEquals("Simplify Roundtrip", reparsed.title)
+            assertEquals(listOf("Jane Doe"), reparsed.authors)
+            assertEquals(listOf("Mystery"), reparsed.tags)
+            assertEquals(1, reparsed.chapters.size)
+            assertEquals("Ch 1", reparsed.chapters[0].title)
+            assertEquals(2, reparsed.images.size)
+            assertEquals("images/cover.png", reparsed.cover?.href)
+        }
     }
 
     @Test
     fun `escapes XML special characters Unicode and strips illegal XML control characters`() {
         val bytes = epub("Tom & Jerry <\"Best\" 'Volume'> 日本語\u0000\u000B") {
-            addAuthor("A & B <Co.>")
-            addTag("Sci-Fi & Fantasy")
-            addChapter("Ch 1: <Start> & \"End\"\u0007", "<p>Body with &amp; and \u0000null</p>")
+            author("A & B <Co.>")
+            tag("Sci-Fi & Fantasy")
+            chapter("Ch 1: <Start> & \"End\"\u0007", "<p>Body with &amp; and \u0000null</p>")
         }
 
         ZipDecoder.fromBytes(bytes).use { decoder ->
@@ -198,18 +205,26 @@ class EpubBuilderTest {
             parseStrictXml(decoder.findBytes("OEBPS/chapter-001.xhtml")!!)
         }
 
-        val parsed = EpubParser.fromBytes(bytes).use { it.parse() }
-        assertEquals("Tom & Jerry <\"Best\" 'Volume'> 日本語", parsed.title)
-        assertEquals(listOf("A & B <Co.>"), parsed.authors)
-        assertEquals(listOf("Sci-Fi & Fantasy"), parsed.tags)
-        assertEquals("Ch 1: <Start> & \"End\"", parsed.chapters[0].title)
+        Epub.fromBytes(bytes).use { parsed ->
+            assertEquals("Tom & Jerry <\"Best\" 'Volume'> 日本語", parsed.title)
+            assertEquals(listOf("A & B <Co.>"), parsed.authors)
+            assertEquals(listOf("Sci-Fi & Fantasy"), parsed.tags)
+            assertEquals("Ch 1: <Start> & \"End\"", parsed.chapters[0].title)
+        }
     }
 
     @Test
-    fun `supports addTextChapter setStylesheet and custom chapter paths`() {
+    fun `supports textChapter stylesheet custom chapter paths and generic EpubResource`() {
         val bytes = epub("Styled Book") {
-            setStylesheet("body { font-family: serif; }")
-            addTextChapter(
+            stylesheet = "body { font-family: serif; }"
+            resource(
+                EpubResource.fromBytes(
+                    href = "audio/ch1.mp3",
+                    bytes = byteArrayOf(0x49, 0x44, 0x33),
+                    mediaType = "audio/mpeg",
+                ),
+            )
+            textChapter(
                 title = "Chapter One",
                 plainText = "First paragraph with <tags> & ampersand.\nLine two.\n\nSecond paragraph.",
                 fileName = "Text/ch1.xhtml",
@@ -228,8 +243,10 @@ class EpubBuilderTest {
             assertEquals(2, chapterDoc.getElementsByTagName("p").length)
         }
 
-        val parsed = EpubParser.fromBytes(bytes).parse()
-        assertEquals("Chapter One", parsed.chapters[0].title)
+        Epub.fromBytes(bytes).use { parsed ->
+            assertEquals("Chapter One", parsed.chapters[0].title)
+            assertArrayEquals(byteArrayOf(0x49, 0x44, 0x33), parsed.resource("audio/ch1.mp3")?.readBytes())
+        }
     }
 
     @Test
@@ -237,30 +254,31 @@ class EpubBuilderTest {
         val coverFile = tempDir.resolve("cover.svg").toFile().apply { writeBytes(sampleSvg) }
         val extraFile = tempDir.resolve("diagram.gif").toFile().apply { writeBytes(sampleGif) }
 
-        val bytes = EpubBuilder("Media Test")
-            .setCoverImage(samplePng)
-            .setCoverImage(coverFile) // replaces previous cover
-            .addImage(extraFile)
-            .addImage("noext-jpeg", sampleJpeg)
-            .addImage("noext-webp", sampleWebp)
-            .addImage("noext-svg", sampleSvg)
-            .addChapter("Only Chapter", "<p>Hi</p>")
-            .build()
+        val bytes = epub("Media Test") {
+            cover(samplePng)
+            cover(coverFile)
+            image(extraFile)
+            image("noext-jpeg", sampleJpeg)
+            image("noext-webp", sampleWebp)
+            image("noext-svg", sampleSvg)
+            chapter("Only Chapter", "<p>Hi</p>")
+        }
 
-        val parsed = EpubParser.fromBytes(bytes).parse()
-        assertEquals(5, parsed.images.size)
-        assertEquals("image/svg+xml", parsed.images["OEBPS/images/cover.svg"]?.mediaType)
-        assertEquals("image/gif", parsed.images["OEBPS/images/diagram.gif"]?.mediaType)
-        assertEquals("image/jpeg", parsed.images["OEBPS/images/noext-jpeg"]?.mediaType)
-        assertEquals("image/webp", parsed.images["OEBPS/images/noext-webp"]?.mediaType)
-        assertEquals("image/svg+xml", parsed.images["OEBPS/images/noext-svg"]?.mediaType)
+        Epub.fromBytes(bytes).use { parsed ->
+            assertEquals(5, parsed.images.size)
+            assertEquals("image/svg+xml", parsed.resource("images/cover.svg")?.mediaType)
+            assertEquals("image/gif", parsed.resource("images/diagram.gif")?.mediaType)
+            assertEquals("image/jpeg", parsed.resource("images/noext-jpeg")?.mediaType)
+            assertEquals("image/webp", parsed.resource("images/noext-webp")?.mediaType)
+            assertEquals("image/svg+xml", parsed.resource("images/noext-svg")?.mediaType)
+        }
     }
 
     @Test
     fun `guards blank chapter title with fallback TOC label`() {
-        val bytes = EpubBuilder("Fallback Test")
-            .addChapter("", "<p>Untitled intro</p>")
-            .build()
+        val bytes = epub("Fallback Test") {
+            chapter("", "<p>Untitled intro</p>")
+        }
 
         ZipDecoder.fromBytes(bytes).use { decoder ->
             val navText = decoder.readText("OEBPS/nav.xhtml")!!
@@ -269,71 +287,63 @@ class EpubBuilderTest {
             assertTrue("<text>Chapter 1</text>" in ncxText)
         }
 
-        val parsed = EpubParser.fromBytes(bytes).use { it.parse() }
-        assertEquals(1, parsed.chapters.size)
-        assertEquals("Chapter 1", parsed.chapters[0].title)
+        Epub.fromBytes(bytes).use { parsed ->
+            assertEquals(1, parsed.chapters.size)
+            assertEquals("Chapter 1", parsed.chapters[0].title)
+        }
     }
 
     @Test
     fun `fails fast on missing required fields invalid inputs and collisions`() {
-        // Blank title
         assertThrows(IllegalStateException::class.java) {
-            EpubBuilder().addChapter("Ch 1", "<p>Hi</p>").build()
+            EpubBuilder().chapter("Ch 1", "<p>Hi</p>").build()
         }
-        // No chapters
         assertThrows(IllegalStateException::class.java) {
             EpubBuilder("Empty Book").build()
         }
-        // Blank author / tag / language / identifier
-        assertThrows(IllegalArgumentException::class.java) { EpubBuilder("T").addAuthor("  ") }
-        assertThrows(IllegalArgumentException::class.java) { EpubBuilder("T").addTag("") }
-        assertThrows(IllegalArgumentException::class.java) { EpubBuilder("T").setLanguage(" ") }
-        assertThrows(IllegalArgumentException::class.java) { EpubBuilder("T").setIdentifier("") }
+        assertThrows(IllegalArgumentException::class.java) { EpubBuilder("T").author("  ") }
+        assertThrows(IllegalArgumentException::class.java) { EpubBuilder("T").tag("") }
+        assertThrows(IllegalArgumentException::class.java) { EpubBuilder("T").apply { language = " " } }
+        assertThrows(IllegalArgumentException::class.java) { EpubBuilder("T").apply { identifier = "" } }
 
-        // Empty image bytes
         assertThrows(IllegalArgumentException::class.java) {
-            EpubBuilder("T").setCoverImage(ByteArray(0), "image/png")
+            EpubBuilder("T").cover(ByteArray(0), "image/png")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            EpubBuilder("T").addImage("a.png", ByteArray(0))
+            EpubBuilder("T").image("a.png", ByteArray(0))
         }
 
-        // Unknown media type with no fallback
         assertThrows(IllegalArgumentException::class.java) {
-            EpubBuilder("T").addImage("mystery", byteArrayOf(1, 2, 3, 4))
+            EpubBuilder("T").image("mystery", byteArrayOf(1, 2, 3, 4))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            EpubBuilder("T").setCoverImage(byteArrayOf(1, 2, 3, 4))
+            EpubBuilder("T").cover(byteArrayOf(1, 2, 3, 4))
         }
         assertThrows(IllegalArgumentException::class.java) {
-            EpubBuilder("T").addImage("a.png", samplePng, mediaType = "application/octet-stream")
-        }
-
-        // Path traversal & reserved paths
-        assertThrows(IllegalArgumentException::class.java) {
-            EpubBuilder("T").addImage("../evil.png", samplePng)
-        }
-        assertThrows(IllegalArgumentException::class.java) {
-            EpubBuilder("T").addChapter("Ch", "<p>Hi</p>", fileName = "content.opf")
+            EpubBuilder("T").image("a.png", samplePng, mediaType = "application/octet-stream")
         }
 
-        // Duplicate image & cover collisions
-        val builder = EpubBuilder("T")
-            .setCoverImage(samplePng)
-            .addImage("pic.png", samplePng)
         assertThrows(IllegalArgumentException::class.java) {
-            builder.addImage("pic.png", samplePng)
+            EpubBuilder("T").image("../evil.png", samplePng)
         }
         assertThrows(IllegalArgumentException::class.java) {
-            builder.addImage("cover.png", samplePng)
+            EpubBuilder("T").chapter("Ch", "<p>Hi</p>", fileName = "content.opf")
+        }
+
+        val builder = EpubBuilder("T").cover(samplePng).image("pic.png", samplePng)
+        assertThrows(IllegalArgumentException::class.java) {
+            builder.image("pic.png", samplePng)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            builder.image("cover.png", samplePng)
         }
     }
 
     @Test
     fun `build is non-destructive and deterministic across repeated calls`() {
         val builder = EpubBuilder("Repeat Test")
-            .addAuthor("Author")
-            .addChapter("Ch 1", "<p>Hello</p>")
+            .author("Author")
+            .chapter("Ch 1", "<p>Hello</p>")
 
         val first = builder.build()
         val second = builder.build()
@@ -353,10 +363,10 @@ class EpubBuilderTest {
         }
 
         EpubBuilder("Stream & Compression Test")
-            .setCoverImage(samplePng)
-            .addImage("photo.jpg", sampleJpeg)
-            .addImage("vector.svg", sampleSvg)
-            .addChapter("Ch 1", "<p>Hello</p>")
+            .cover(samplePng)
+            .image("photo.jpg", sampleJpeg)
+            .image("vector.svg", sampleSvg)
+            .chapter("Ch 1", "<p>Hello</p>")
             .buildTo(trackedStream)
 
         assertTrue(!streamClosed, "buildTo() must finish the ZIP without closing the caller's OutputStream")
@@ -389,8 +399,8 @@ class EpubBuilderTest {
     @Test
     fun `emits xmlns epub on chapters and percent-encodes hrefs with spaces and Unicode`() {
         val bytes = epub("Href & Namespace Test") {
-            addImage("illustrations/café map.png", samplePng)
-            addChapter(
+            image("illustrations/café map.png", samplePng)
+            chapter(
                 title = "Chapter 1",
                 content = """<p>See <a epub:type="noteref" href="#fn1">1</a></p><img src="illustrations/café map.png" alt="Map"/>""",
                 fileName = "Text/chapter 1.xhtml",
@@ -412,14 +422,15 @@ class EpubBuilderTest {
             assertTrue("""src="../illustrations/caf%C3%A9%20map.png"""" in chapterXml)
         }
 
-        val reparsed = EpubParser.fromBytes(bytes).use { it.parse() }
-        assertEquals(1, reparsed.chapters.size)
-        assertEquals("Chapter 1", reparsed.chapters[0].title)
-        assertTrue("OEBPS/illustrations/café map.png" in reparsed.images)
+        Epub.fromBytes(bytes).use { reparsed ->
+            assertEquals(1, reparsed.chapters.size)
+            assertEquals("Chapter 1", reparsed.chapters[0].title)
+            assertNotNull(reparsed.resource("illustrations/café map.png"))
+        }
     }
 
     @Test
-    fun `round-trips nested chapters with relative image paths and arbitrary cover ID via fromNovel`() {
+    fun `round-trips nested chapters with relative image paths and arbitrary cover ID via fromEpub`() {
         val original = buildRawEpub(
             "META-INF/container.xml" to """
                 <?xml version="1.0" encoding="UTF-8"?>
@@ -458,21 +469,23 @@ class EpubBuilderTest {
             "OEBPS/Images/world map.jpg" to sampleJpeg,
         )
 
-        val parsed = EpubParser.fromBytes(original).use { it.parse() }
-        assertTrue(parsed.images["OEBPS/art/hero.png"]?.isCover == true)
-        assertTrue(parsed.images["OEBPS/Images/world map.jpg"]?.isCover == false)
+        val rebuilt = Epub.fromBytes(original).use { parsed ->
+            assertEquals("art/hero.png", parsed.cover?.href)
+            assertTrue(parsed.resource("Images/world map.jpg")?.isCover == false)
+            parsed.toBytes()
+        }
 
-        val rebuilt = EpubBuilder.fromNovel(parsed).build()
         ZipDecoder.fromBytes(rebuilt).use { decoder ->
             val ch1Xml = decoder.readText("OEBPS/chapter-001.xhtml")!!
             parseStrictXml(decoder.findBytes("OEBPS/chapter-001.xhtml")!!)
             assertTrue("""src="Images/world%20map.jpg"""" in ch1Xml)
         }
 
-        val reparsed = EpubParser.fromBytes(rebuilt).use { it.parse() }
-        assertTrue(reparsed.images["OEBPS/art/hero.png"]?.isCover == true)
-        assertArrayEquals(samplePng, reparsed.images["OEBPS/art/hero.png"]?.bytes)
-        assertArrayEquals(sampleJpeg, reparsed.images["OEBPS/Images/world map.jpg"]?.bytes)
+        Epub.fromBytes(rebuilt).use { reparsed ->
+            assertEquals("art/hero.png", reparsed.cover?.href)
+            assertArrayEquals(samplePng, reparsed.cover?.readBytes())
+            assertArrayEquals(sampleJpeg, reparsed.resource("Images/world map.jpg")?.readBytes())
+        }
     }
 
     private fun buildRawEpub(vararg entries: Pair<String, ByteArray>): ByteArray {
