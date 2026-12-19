@@ -7,22 +7,21 @@ import questionary
 import typer
 
 from api.client import EdgeClient, ValidationError
-from api.novels import (
-    build_epub_payload_from_download,
-    build_epub_with_cli,
-    download_novel,
-    list_novels,
-    parse_epub_with_cli,
-    upload_novel,
-)
+from api.novels import download_novel, list_novels, upload_novel
 from api.pipelines import list_pipelines
 from context import get_context
+from integrations.epub_cli import (
+    build_epub_payload_from_download,
+    build_epub_with_cli,
+    parse_epub_with_cli,
+)
 from ui.formatters import (
     format_novel_label,
     format_pipeline_label,
     print_epub_parse_summary,
     print_novel_download_summary,
     print_novel_summary,
+    print_novels_table,
 )
 from ui.prompts import (
     browse_paginated,
@@ -89,8 +88,7 @@ def list_cmd(
             if not novels:
                 state.console.print("No novels in the database.")
                 return
-            for novel in novels:
-                print(f"{novel.get('id', '')}  {format_novel_label(novel)}")
+            print_novels_table(novels, console=state.console)
             return
 
         selected = browse_paginated(

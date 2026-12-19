@@ -1,9 +1,14 @@
-import json
-from api.stages import STAGE_TYPE_LABELS, stage_type
 from datetime import datetime, timezone
+import json
 from typing import Any, Sequence
 
+from rich.console import Console
+from rich.table import Table
+
+from api.stages import STAGE_TYPE_LABELS, stage_type
+
 INFO_MAX_LEN = 50
+_DEFAULT_CONSOLE = Console()
 
 
 def truncate(text: str, max_len: int = INFO_MAX_LEN) -> str:
@@ -30,16 +35,113 @@ def print_summary(
     fields: Sequence[tuple[str, str]],
     *,
     lines: Sequence[str] = (),
+    console: Console | None = None,
 ) -> None:
-    width = max((len(label) for label, _ in fields), default=0)
-    print()
-    print(title)
-    print("-" * len(title))
+    target = console or _DEFAULT_CONSOLE
+    table = Table(title=title, show_header=False, box=None, pad_edge=False)
+    table.add_column("Field", style="bold cyan", no_wrap=True)
+    table.add_column("Value")
     for label, value in fields:
-        print(f"{label:<{width}} : {value}")
+        table.add_row(label, value)
+    target.print()
+    target.print(table)
     for line in lines:
-        print(line)
-    print()
+        target.print(line)
+    target.print()
+
+
+def print_novels_table(
+    novels: Sequence[dict[str, Any]],
+    *,
+    console: Console | None = None,
+) -> None:
+    target = console or _DEFAULT_CONSOLE
+    table = Table(title="Novels")
+    table.add_column("ID", style="dim", no_wrap=True)
+    table.add_column("Title", style="bold")
+    table.add_column("Author")
+    table.add_column("Chapters", justify="right")
+    for novel in novels:
+        table.add_row(
+            str(novel.get("id") or ""),
+            str(novel.get("title") or "(untitled)"),
+            str(novel.get("author") or ""),
+            str(novel.get("chapter_count", 0)),
+        )
+    target.print(table)
+
+
+def print_stages_table(
+    stages: Sequence[dict[str, Any]],
+    *,
+    console: Console | None = None,
+) -> None:
+    target = console or _DEFAULT_CONSOLE
+    table = Table(title="Stages")
+    table.add_column("ID", style="dim", no_wrap=True)
+    table.add_column("Type", style="cyan", no_wrap=True)
+    table.add_column("Name", style="bold")
+    table.add_column("Details")
+    for stage in stages:
+        kind = stage_type(stage)
+        table.add_row(
+            str(stage.get("id") or ""),
+            STAGE_TYPE_LABELS.get(kind, kind),
+            str(stage.get("name") or "(unnamed)"),
+            _stage_preview_info(stage),
+        )
+    target.print(table)
+
+
+def print_pipelines_table(
+    pipelines: Sequence[dict[str, Any]],
+    *,
+    console: Console | None = None,
+) -> None:
+    target = console or _DEFAULT_CONSOLE
+    table = Table(title="Pipelines")
+    table.add_column("ID", style="dim", no_wrap=True)
+    table.add_column("Name", style="bold")
+    table.add_column("Steps", justify="right")
+    table.add_column("Description")
+    for pipeline in pipelines:
+        table.add_row(
+            str(pipeline.get("id") or ""),
+            str(pipeline.get("name") or "(unnamed)"),
+            str(pipeline.get("step_count", 0)),
+            str(pipeline.get("description") or ""),
+        )
+    target.print(table)
+
+
+def print_cursors_table(
+    cursors: Sequence[dict[str, Any]],
+    *,
+    console: Console | None = None,
+) -> None:
+    target = console or _DEFAULT_CONSOLE
+    table = Table(title="Cursors")
+    table.add_column("ID", style="dim", no_wrap=True)
+    table.add_column("Status", style="cyan", no_wrap=True)
+    table.add_column("Novel", style="bold")
+    table.add_column("Pipeline")
+    table.add_column("Seek", justify="right")
+    table.add_column("Progress", justify="right")
+    table.add_column("Prio", justify="right")
+    for cursor in cursors:
+        completed = cursor.get("completed_chapters")
+        total = cursor.get("total_chapters")
+        progress = f"{completed}/{total}" if completed is not None and total is not None else str(total or "")
+        table.add_row(
+            str(cursor.get("id") or ""),
+            str(cursor.get("status") or "PENDING"),
+            truncate(str(cursor.get("novel_title") or cursor.get("novel_id") or ""), 32),
+            truncate(str(cursor.get("pipeline_name") or cursor.get("pipeline_id") or ""), 24),
+            f"#{cursor.get('seek_chapter', 1)}",
+            progress,
+            str(cursor.get("priority", 0)),
+        )
+    target.print(table)
 
 
 def format_regex_rule(rule: dict[str, Any]) -> str:
@@ -379,7 +481,7 @@ def print_feed_summary(feed: dict[str, Any] | None) -> None:
     promoted_id = feed.get("promoted_cursor_id")
 
     if promoted_id:
-        print(f"Auto-promoted next pending cursor: {promoted_id}")
+        _DEFAULT_CONSOLE.print(f"Auto-promoted next pending cursor: {promoted_id}")
 
     if dispatched:
         chapters = [str(m.get("chapter_number")) for m in dispatched if isinstance(m, dict)]
@@ -387,15 +489,15 @@ def print_feed_summary(feed: dict[str, Any] | None) -> None:
             ch_list = ", ".join(f"#{c}" for c in chapters)
         else:
             ch_list = f"#{chapters[0]}..#{chapters[-1]}"
-        print(
+        _DEFAULT_CONSOLE.print(
             f"Dispatched {len(dispatched)} chapter(s) ({ch_list}); "
             f"in-flight {in_flight}/{window_size}.",
         )
     else:
         status = feed.get("active_cursor_status")
         if status == "COMPLETED":
-            print(f"Active cursor completed; in-flight {in_flight}/{window_size}.")
+            _DEFAULT_CONSOLE.print(f"Active cursor completed; in-flight {in_flight}/{window_size}.")
         elif feed.get("active_cursor_id") is None:
-            print(f"No active cursor to dispatch; in-flight {in_flight}/{window_size}.")
+            _DEFAULT_CONSOLE.print(f"No active cursor to dispatch; in-flight {in_flight}/{window_size}.")
         else:
-            print(f"Queue already topped up; in-flight {in_flight}/{window_size}.")
+            _DEFAULT_CONSOLE.print(f"Queue already topped up; in-flight {in_flight}/{window_size}.")

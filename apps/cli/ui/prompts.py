@@ -1,11 +1,16 @@
 import json
 import math
-import questionary
 import sys
-from api.client import ValidationError
 from typing import Any, Callable, Sequence
 
+import questionary
+
+from api.client import ValidationError
+
 PAGE_LIMIT = 20
+_CANCELLED = object()
+
+ValidatorFn = Callable[[str], bool | str]
 
 
 class UserCancelled(Exception):
@@ -16,6 +21,88 @@ def is_tty() -> bool:
     return sys.stdin.isatty() and sys.stdout.isatty()
 
 
+def _make_required_validator(error_msg: str) -> ValidatorFn:
+    def _validate(text: str) -> bool | str:
+        return True if text.strip() else error_msg
+
+    return _validate
+
+
+def _make_int_validator(
+    *,
+    min_value: int | None,
+    max_value: int | None,
+    label: str,
+) -> ValidatorFn:
+    range_hint = (
+        f" between {min_value} and {max_value}"
+        if min_value is not None and max_value is not None
+        else ""
+    )
+    msg = f"{label} must be an integer{range_hint}."
+
+    def _validate(text: str) -> bool | str:
+        stripped = text.strip()
+        if not stripped:
+            return f"{label} is required."
+        try:
+            value = int(stripped)
+        except ValueError:
+            return msg
+        if (min_value is not None and value < min_value) or (
+            max_value is not None and value > max_value
+        ):
+            return msg
+        return True
+
+    return _validate
+
+
+def _make_float_validator(
+    *,
+    min_value: float | None,
+    max_value: float | None,
+    label: str,
+) -> ValidatorFn:
+    range_hint = (
+        f" between {min_value} and {max_value}"
+        if min_value is not None and max_value is not None
+        else ""
+    )
+    msg = f"{label} must be a number{range_hint}."
+
+    def _validate(text: str) -> bool | str:
+        stripped = text.strip()
+        if not stripped:
+            return f"{label} is required."
+        try:
+            value = float(stripped)
+        except ValueError:
+            return msg
+        if (
+            not math.isfinite(value)
+            or (min_value is not None and value < min_value)
+            or (max_value is not None and value > max_value)
+        ):
+            return msg
+        return True
+
+    return _validate
+
+
+def _make_json_object_validator(label: str) -> ValidatorFn:
+    def _validate(text: str) -> bool | str:
+        try:
+            parsed = json.loads(text.strip() or "{}")
+        except json.JSONDecodeError as exc:
+            return f"Invalid JSON for {label}: {exc.msg}"
+        if not isinstance(parsed, dict):
+            return f"{label} must be a JSON object."
+        return True
+
+    return _validate
+
+
 def prompt_text(
     message: str,
     *,
@@ -23,13 +110,19 @@ def prompt_text(
     required: bool = False,
     strip: bool = True,
     required_error: str | None = None,
+    validate: ValidatorFn | None = None,
 ) -> str:
-    prompt = (
-        questionary.text(message, default=default)
-        if default is not None
-        else questionary.text(message)
-    )
-    value = prompt.ask()
+    effective_validate = validate
+    if effective_validate is None and required:
+        effective_validate = _make_required_validator(required_error or "This field is required.")
+
+    kwargs: dict[str, Any] = {}
+    if default is not None:
+        kwargs["default"] = default
+    if effective_validate is not None:
+        kwargs["validate"] = effective_validate
+
+    value = questionary.text(message, **kwargs).ask()
     if value is None:
         raise UserCancelled()
     result = value.strip() if strip else value
@@ -56,9 +149,6 @@ def prompt_path(message: str) -> str:
     if not value:
         raise UserCancelled()
     return value
-
-
-_CANCELLED = object()
 
 
 def prompt_select(
@@ -95,6 +185,7 @@ def prompt_int(
         default=str(default) if default is not None else None,
         required=True,
         required_error=f"{label} is required.",
+        validate=_make_int_validator(min_value=min_value, max_value=max_value, label=label),
     )
     range_hint = (
         f" between {min_value} and {max_value}"
@@ -125,6 +216,7 @@ def prompt_float(
         default=str(default) if default is not None else None,
         required=True,
         required_error=f"{label} is required.",
+        validate=_make_float_validator(min_value=min_value, max_value=max_value, label=label),
     )
     range_hint = (
         f" between {min_value} and {max_value}"
@@ -150,7 +242,11 @@ def prompt_json_object(
     default: str = "{}",
     label: str = "JSON",
 ) -> dict[str, Any]:
-    raw = prompt_text(message, default=default)
+    raw = prompt_text(
+        message,
+        default=default,
+        validate=_make_json_object_validator(label),
+    )
     try:
         parsed = json.loads(raw or "{}")
     except json.JSONDecodeError as exc:
@@ -167,14 +263,8 @@ def confirm_action(
 ) -> None:
     if not sys.stdin.isatty():
         raise ValidationError("Confirmation requires an interactive terminal.")
-    try:
-        answer = input(
-            f"Press Enter to {action_description} (or type 'n' / Ctrl+C to cancel): ",
-        ).strip().lower()
-    except (KeyboardInterrupt, EOFError) as exc:
-        print(f"\n{cancel_message}")
-        raise UserCancelled() from exc
-    if answer not in ("", "y", "yes"):
+    confirmed = questionary.confirm(f"Proceed to {action_description}?", default=True).ask()
+    if not confirmed:
         print(cancel_message)
         raise UserCancelled()
 

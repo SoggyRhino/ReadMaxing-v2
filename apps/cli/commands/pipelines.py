@@ -7,7 +7,7 @@ from api.client import ValidationError
 from api.pipelines import create_pipeline, get_pipeline, list_pipelines
 from api.stages import list_all_stages, stage_type
 from context import get_context
-from ui.formatters import format_pipeline_label, format_stage_label, print_pipeline_summary
+from ui.formatters import format_pipeline_label, format_stage_label, print_pipeline_summary, print_pipelines_table
 from ui.prompts import (
     browse_paginated,
     prompt_confirm,
@@ -37,8 +37,7 @@ def list_cmd(
             if not pipelines:
                 state.console.print("No pipelines in the database.")
                 return
-            for pipeline in pipelines:
-                print(f"{pipeline.get('id', '')}  {format_pipeline_label(pipeline)}")
+            print_pipelines_table(pipelines, console=state.console)
             return
 
         selected = browse_paginated(

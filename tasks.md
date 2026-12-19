@@ -82,7 +82,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - Delete duplicate `urllib` & `.env.local` parsing from `apps/worker/client.py` and `apps/worker/main.py`.
 - [x] **T4.3 `refactor(cli): migrate command tree to Typer + Rich and fix .justfile CWD`**
   - Replace `apps/cli/commands/base.py` + 28 command files + dead `__init__.py` barrels with 6 Typer modules (`auth`, `novels`, `stages`, `pipelines`, `cursors`, `ai`), global `--url`/`--token`/`--json`/`--yes`/`--no-input`, and `uv run --project apps/cli` in `.justfile` (preserving caller CWD).
-- [ ] **T4.4 `refactor(cli): isolate epub-cli bridge and streamline interactive prompts/formatters`**
+- [x] **T4.4 `refactor(cli): isolate epub-cli bridge and streamline interactive prompts/formatters`**
   - Move `epub-cli` orchestration out of `apps/cli/api/novels.py` into `integrations/epub_cli.py` with source-mtime rebuild check; replace hand-rolled QR renderer with `segno.terminal(compact=True)`; use `questionary` `validate=` callbacks + `Rich` tables.
 - [ ] **T4.5 `feat(cli): expose missing Edge endpoints (auth, ai, chapters, audio, failures) & drop AI stub`**
   - Add `auth tokens/revoke/me`, `ai generate/run/cache-clear`, `novel chapters/audio/delete`, `stage list --type`, and `work failures`.

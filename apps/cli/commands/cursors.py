@@ -24,6 +24,7 @@ from ui.formatters import (
     format_novel_label,
     format_pipeline_label,
     print_cursor_summary,
+    print_cursors_table,
     print_feed_summary,
 )
 from ui.prompts import (
@@ -87,8 +88,7 @@ def list_cmd(ctx: typer.Context) -> None:
         return
 
     if not state.interactive:
-        for cursor in cursors:
-            print(f"{cursor.get('id', '')}  {format_cursor_label(cursor)}")
+        print_cursors_table(cursors, console=state.console)
         return
 
     choices = [questionary.Choice(title=format_cursor_label(cursor), value=cursor) for cursor in cursors]

@@ -24,7 +24,7 @@ from api.stages import (
     list_tts_engines,
 )
 from context import AppContext, get_context
-from ui.formatters import format_stage_label, print_stage_summary, print_tts_engine_summary
+from ui.formatters import format_stage_label, print_stage_summary, print_stages_table, print_tts_engine_summary
 from ui.prompts import (
     browse_paginated,
     prompt_confirm,
@@ -105,8 +105,7 @@ def list_cmd(
             if not stages:
                 state.console.print("No stages in the database.")
                 return
-            for stage in stages:
-                print(format_stage_label(stage))
+            print_stages_table(stages, console=state.console)
             return
 
         selected = browse_paginated(

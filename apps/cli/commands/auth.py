@@ -1,5 +1,5 @@
+import io
 import json
-import sys
 from typing import Annotated
 
 import questionary
@@ -15,54 +15,11 @@ from ui.prompts import prompt_optional_text, prompt_select, prompt_text
 app = typer.Typer(help="Edge worker health and device pairing/authentication.", no_args_is_help=True)
 
 
-def _supports_utf8_stdout() -> bool:
-    if hasattr(sys.stdout, "reconfigure"):
-        try:
-            sys.stdout.reconfigure(encoding="utf-8")
-        except Exception:
-            pass
-    encoding = (sys.stdout.encoding or "").lower()
-    return "utf" in encoding
-
-
-def render_terminal_qr(payload: str, *, use_ansi: bool | None = None) -> str:
+def render_terminal_qr(payload: str) -> str:
     qr = segno.make(payload, error="m")
-    matrix = [list(row) for row in qr.matrix_iter(scale=1, border=2)]
-
-    if not _supports_utf8_stdout():
-        return "\n".join("".join("##" if cell else "  " for cell in row) for row in matrix)
-
-    ansi = sys.stdout.isatty() if use_ansi is None else use_ansi
-    lines: list[str] = []
-    width = len(matrix[0]) if matrix else 0
-
-    for y in range(0, len(matrix), 2):
-        top_row = matrix[y]
-        bottom_row = matrix[y + 1] if y + 1 < len(matrix) else [0] * width
-        chars: list[str] = []
-        for top, bottom in zip(top_row, bottom_row):
-            if ansi:
-                if top and bottom:
-                    chars.append("\u2588")
-                elif top and not bottom:
-                    chars.append("\u2580")
-                elif not top and bottom:
-                    chars.append("\u2584")
-                else:
-                    chars.append(" ")
-            else:
-                if not top and not bottom:
-                    chars.append("\u2588")
-                elif not top and bottom:
-                    chars.append("\u2580")
-                elif top and not bottom:
-                    chars.append("\u2584")
-                else:
-                    chars.append(" ")
-        line = "".join(chars)
-        lines.append(f"\x1b[30;47m{line}\x1b[0m" if ansi else line)
-
-    return "\n".join(lines)
+    buf = io.StringIO()
+    qr.terminal(out=buf, compact=True, border=2)
+    return buf.getvalue().rstrip("\n")
 
 
 @app.command("health")
