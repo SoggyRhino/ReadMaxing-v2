@@ -1,4 +1,5 @@
 from pathlib import Path
+import threading
 from typing import Any
 from stages.models.kokoro import KokoroModel
 from stages.models.model import TTSModel, content_type_for_format
@@ -24,7 +25,8 @@ class ModelManager:
     ) -> None:
         self.models_dir = models_dir
         self._registry = registry if registry is not None else MODEL_REGISTRY
-        self._active_key: tuple[str, str] | None = None
+        self._lock = threading.Lock()
+        self._active_key: tuple[str, str, tuple[Any, ...]] | None = None
         self._active_model: TTSModel | None = None
 
     def acquire(
@@ -39,26 +41,38 @@ class ModelManager:
         if model_cls is None:
             raise KeyError(f"Unsupported TTS engine '{engine_id}'")
 
-        key = (normalized_engine, model_name)
-        if self._active_key == key and self._active_model is not None:
-            if not self._active_model.is_loaded:
-                self._active_model.load(config)
-            return self._active_model
+        with self._lock:
+            if (
+                self._active_key is not None
+                and self._active_model is not None
+                and self._active_key[0] == normalized_engine
+                and self._active_key[1] == model_name
+            ):
+                sig = self._active_model.load_signature(config)
+                if self._active_key[2] == sig:
+                    if not self._active_model.is_loaded:
+                        self._active_model.load(config)
+                    return self._active_model
 
-        self.unload_all()
-        model = model_cls(model_name=model_name, models_dir=self.models_dir)
-        model.load(config)
-        self._active_key = key
-        self._active_model = model
-        return model
+            self._unload_locked()
+            model = model_cls(model_name=model_name, models_dir=self.models_dir)
+            sig = model.load_signature(config)
+            model.load(config)
+            self._active_key = (normalized_engine, model_name, sig)
+            self._active_model = model
+            return model
 
-    def unload_all(self) -> None:
+    def _unload_locked(self) -> None:
         if self._active_model is not None:
             try:
                 self._active_model.unload()
             finally:
                 self._active_model = None
                 self._active_key = None
+
+    def unload_all(self) -> None:
+        with self._lock:
+            self._unload_locked()
 
 
 __all__ = [

@@ -87,8 +87,23 @@ class Zonos3MiniModel(TTSModel):
 
         return device, torch.float32
 
-    def load(self, config: dict[str, Any]) -> None:
+    def _resolve_model_ref(self, config: dict[str, Any]) -> str:
         model_id = resolve_zonos3_model_id(str(config.get("model") or self.model_name))
+        local_candidate = self.models_dir / model_id
+        if local_candidate.exists():
+            return str(local_candidate.resolve())
+        return model_id
+
+    def load_signature(self, config: dict[str, Any]) -> tuple[Any, ...]:
+        model_ref = self._resolve_model_ref(config)
+        raw_device = config.get("device")
+        device = raw_device.strip() if isinstance(raw_device, str) and raw_device.strip() else self.default_device
+        raw_dtype = config.get("dtype")
+        dtype = raw_dtype.strip().lower() if isinstance(raw_dtype, str) and raw_dtype.strip() else "auto"
+        return (model_ref, device, dtype)
+
+    def load(self, config: dict[str, Any]) -> None:
+        model_id = self._resolve_model_ref(config)
 
         try:
             import torch  # type: ignore[import-not-found]
@@ -101,7 +116,7 @@ class Zonos3MiniModel(TTSModel):
 
         device, dtype = self._resolve_device_and_dtype(torch, config)
 
-        sig = (model_id, device, str(dtype))
+        sig = self.load_signature(config)
         if self._loaded and self._loaded_signature == sig:
             return
 
@@ -112,7 +127,10 @@ class Zonos3MiniModel(TTSModel):
             device,
             dtype,
         )
-        load_kwargs: dict[str, Any] = {"trust_remote_code": True}
+        load_kwargs: dict[str, Any] = {
+            "trust_remote_code": True,
+            "cache_dir": str(self.models_dir),
+        }
         if dtype is not None:
             load_kwargs["dtype"] = dtype
         model = AutoModel.from_pretrained(model_id, **load_kwargs)

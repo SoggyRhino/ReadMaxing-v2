@@ -26,7 +26,7 @@ _MODEL_ALIASES: dict[str, str] = {
 }
 
 
-def resolve_phonon_model_ref(model_name: str) -> str:
+def resolve_phonon_model_ref(model_name: str, *, models_dir: Path | None = None) -> str:
     cleaned = model_name.strip()
     if not cleaned:
         return DEFAULT_PHONON_MODEL
@@ -38,6 +38,10 @@ def resolve_phonon_model_ref(model_name: str) -> str:
     local_candidate = Path(cleaned).expanduser()
     if local_candidate.exists():
         return str(local_candidate.resolve())
+    if models_dir is not None:
+        under_models_dir = models_dir / cleaned
+        if under_models_dir.exists():
+            return str(under_models_dir.resolve())
     if "/" in cleaned:
         return f"hf://{cleaned}"
     return cleaned
@@ -58,8 +62,11 @@ class PhononModel(TTSModel):
         self._tts: Any = None
         self._loaded_signature: tuple[Any, ...] | None = None
 
-    def load(self, config: dict[str, Any]) -> None:
-        model_ref = resolve_phonon_model_ref(str(config.get("model") or self.model_name))
+    def _parse_load_params(self, config: dict[str, Any]) -> dict[str, Any]:
+        model_ref = resolve_phonon_model_ref(
+            str(config.get("model") or self.model_name),
+            models_dir=self.models_dir,
+        )
         lang = str(config.get("lang") or DEFAULT_LANG).strip()
         quant = str(config.get("quant") or DEFAULT_QUANT).strip()
         device = config.get("device")
@@ -67,8 +74,48 @@ class PhononModel(TTSModel):
         voice = config.get("voice")
         voice_str = str(voice).strip() if isinstance(voice, str) and voice.strip() else DEFAULT_VOICE
         temperature = float(config.get("temperature", DEFAULT_TEMPERATURE))
+        seed = int(config["seed"]) if config.get("seed") is not None else None
+        cfg_coef = float(config["cfg_coef"]) if config.get("cfg_coef") is not None else None
+        rewrites = str(config["rewrites"]) if config.get("rewrites") is not None else None
+        return {
+            "model_ref": model_ref,
+            "lang": lang,
+            "quant": quant,
+            "device": device_str,
+            "voice": voice_str,
+            "temperature": temperature,
+            "seed": seed,
+            "cfg_coef": cfg_coef,
+            "rewrites": rewrites,
+        }
 
-        sig = (model_ref, lang, quant, device_str, voice_str, temperature)
+    def load_signature(self, config: dict[str, Any]) -> tuple[Any, ...]:
+        params = self._parse_load_params(config)
+        return (
+            params["model_ref"],
+            params["lang"],
+            params["quant"],
+            params["device"],
+            params["voice"],
+            params["temperature"],
+            params["seed"],
+            params["cfg_coef"],
+            params["rewrites"],
+        )
+
+    def load(self, config: dict[str, Any]) -> None:
+        params = self._parse_load_params(config)
+        sig = (
+            params["model_ref"],
+            params["lang"],
+            params["quant"],
+            params["device"],
+            params["voice"],
+            params["temperature"],
+            params["seed"],
+            params["cfg_coef"],
+            params["rewrites"],
+        )
         if self._loaded and self._loaded_signature == sig:
             return
 
@@ -80,22 +127,22 @@ class PhononModel(TTSModel):
             ) from exc
 
         kwargs: dict[str, Any] = {
-            "lang": lang,
-            "quant": quant,
-            "voice": voice_str,
-            "temperature": temperature,
+            "lang": params["lang"],
+            "quant": params["quant"],
+            "voice": params["voice"],
+            "temperature": params["temperature"],
         }
-        if device_str is not None:
-            kwargs["device"] = device_str
-        if config.get("seed") is not None:
-            kwargs["seed"] = int(config["seed"])
-        if config.get("cfg_coef") is not None:
-            kwargs["cfg_coef"] = float(config["cfg_coef"])
-        if config.get("rewrites") is not None:
-            kwargs["rewrites"] = str(config["rewrites"])
+        for key in ("device", "seed", "cfg_coef", "rewrites"):
+            if params[key] is not None:
+                kwargs[key] = params[key]
 
-        logger.info("Loading Phonon model=%s lang=%s quant=%s", model_ref, lang, quant)
-        self._tts = ptts.TTS(model_ref, **kwargs)
+        logger.info(
+            "Loading Phonon model=%s lang=%s quant=%s",
+            params["model_ref"],
+            params["lang"],
+            params["quant"],
+        )
+        self._tts = ptts.TTS(params["model_ref"], **kwargs)
         self._loaded_signature = sig
         self._loaded = True
 

@@ -20,6 +20,8 @@ AUDIO_CONTENT_TYPES: dict[str, str] = {
 }
 
 DEFAULT_MAX_CHUNK_CHARS = 450
+FFMPEG_TIMEOUT_S = 120.0
+OPUS_SUPPORTED_SAMPLE_RATES = (8000, 12000, 16000, 24000, 48000)
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
@@ -124,6 +126,14 @@ def float32_to_pcm16_bytes(samples: Sequence[float]) -> bytes:
     return pcm.tobytes()
 
 
+def _resolve_opus_sample_rate(sample_rate_hz: int) -> int:
+    if sample_rate_hz in OPUS_SUPPORTED_SAMPLE_RATES:
+        return sample_rate_hz
+    if sample_rate_hz > 24000:
+        return 48000
+    return min(OPUS_SUPPORTED_SAMPLE_RATES, key=lambda r: abs(r - sample_rate_hz))
+
+
 def encode_pcm16(
     pcm16_bytes: bytes,
     source_sample_rate_hz: int,
@@ -131,10 +141,16 @@ def encode_pcm16(
     audio_format: str,
     sample_rate_hz: int | None,
     bitrate_kbps: int,
+    timeout: float = FFMPEG_TIMEOUT_S,
 ) -> bytes:
     """Encode mono s16le PCM bytes into the requested target audio format."""
+    if not pcm16_bytes:
+        raise ValueError("Cannot encode empty PCM audio")
+
     fmt = audio_format.strip().lower()
     target_rate = sample_rate_hz if sample_rate_hz is not None else source_sample_rate_hz
+    if fmt in ("opus", "ogg"):
+        target_rate = _resolve_opus_sample_rate(target_rate)
 
     if fmt == "wav" and target_rate == source_sample_rate_hz:
         buf = io.BytesIO()
@@ -174,12 +190,32 @@ def encode_pcm16(
         cmd.extend(["-c:a", "libmp3lame", "-b:a", f"{bitrate_kbps}k", "-f", "mp3", "pipe:1"])
     elif fmt == "flac":
         cmd.extend(["-c:a", "flac", "-f", "flac", "pipe:1"])
+    elif fmt == "m4a":
+        cmd.extend([
+            "-c:a", "aac",
+            "-b:a", f"{bitrate_kbps}k",
+            "-movflags", "+frag_keyframe+empty_moov",
+            "-f", "mp4",
+            "pipe:1",
+        ])
+    elif fmt == "aac":
+        cmd.extend(["-c:a", "aac", "-b:a", f"{bitrate_kbps}k", "-f", "adts", "pipe:1"])
     elif fmt == "wav":
         cmd.extend(["-c:a", "pcm_s16le", "-f", "wav", "pipe:1"])
     else:
         raise ValueError(f"Unsupported audio format '{audio_format}'")
 
-    proc = subprocess.run(cmd, input=pcm16_bytes, capture_output=True, check=False)
+    try:
+        proc = subprocess.run(
+            cmd,
+            input=pcm16_bytes,
+            capture_output=True,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f"ffmpeg timed out encoding '{fmt}' after {timeout}s") from exc
+
     if proc.returncode != 0 or not proc.stdout:
         stderr = proc.stderr.decode("utf-8", errors="replace").strip()
         raise RuntimeError(f"ffmpeg failed encoding '{fmt}': {stderr or f'exit {proc.returncode}'}")
@@ -199,6 +235,10 @@ class TTSModel(ABC):
     @property
     def is_loaded(self) -> bool:
         return self._loaded
+
+    def load_signature(self, config: dict[str, Any]) -> tuple[Any, ...]:
+        """Return a hashable key representing config fields that require reloading weights."""
+        return ()
 
     @abstractmethod
     def load(self, config: dict[str, Any]) -> None:

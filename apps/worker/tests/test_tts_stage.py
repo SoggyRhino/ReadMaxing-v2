@@ -1,11 +1,15 @@
 import io
 from pathlib import Path
+import subprocess
+import tempfile
 from typing import Any
 import unittest
+from unittest import mock
 import wave
 from stages.models import ModelManager, TTSModel
 from stages.models.kokoro import KokoroModel, chunk_text
 from stages.models.model import encode_pcm16, float32_to_pcm16_bytes
+from stages.models.phonon import resolve_phonon_model_ref
 from stages.stage import ChapterContext, StageExecutionError
 from stages.tts_stage import TTSStage
 
@@ -178,6 +182,82 @@ class TestTTSStageAndModels(unittest.TestCase):
             stage.run(ctx)
         self.assertEqual(exc_ctx.exception.stage_type, "TTS")
         self.assertTrue(exc_ctx.exception.retryable)
+
+    def test_model_manager_reloads_when_load_signature_changes(self) -> None:
+        events: list[str] = []
+
+        class SigModel(TTSModel):
+            engine_id = "sig"
+
+            def load_signature(self, config: dict[str, Any]) -> tuple[Any, ...]:
+                return (config.get("device", "cpu"),)
+
+            def load(self, config: dict[str, Any]) -> None:
+                events.append(f"load:{self.model_name}:{config.get('device', 'cpu')}")
+                self._loaded = True
+
+            def unload(self) -> None:
+                events.append(f"unload:{self.model_name}")
+                self._loaded = False
+
+            def synthesize(self, text: str, **kwargs: Any) -> bytes:
+                return b""
+
+        manager = ModelManager(registry={"sig": SigModel})
+        m1 = manager.acquire("sig", "m1", config={"device": "cpu"})
+        m1_again = manager.acquire("sig", "m1", config={"device": "cpu"})
+        self.assertIs(m1, m1_again)
+
+        m2 = manager.acquire("sig", "m1", config={"device": "cuda"})
+        self.assertIsNot(m1, m2)
+        self.assertEqual(events, ["load:m1:cpu", "unload:m1", "load:m1:cuda"])
+
+    def test_phonon_resolves_local_path_under_models_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models_dir = Path(tmp)
+            local_model = models_dir / "custom-phonon"
+            local_model.mkdir()
+            self.assertEqual(
+                resolve_phonon_model_ref("custom-phonon", models_dir=models_dir),
+                str(local_model.resolve()),
+            )
+
+    def test_encode_pcm16_empty_guard_formats_opus_resample_and_timeout(self) -> None:
+        with self.assertRaises(ValueError):
+            encode_pcm16(b"", 24000, audio_format="wav", sample_rate_hz=24000, bitrate_kbps=32)
+
+        pcm = float32_to_pcm16_bytes([0.0, 0.25])
+        recorded_cmds: list[list[str]] = []
+
+        def _fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:
+            recorded_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, stdout=b"encoded", stderr=b"")
+
+        with mock.patch("stages.models.model.shutil.which", return_value="/usr/bin/ffmpeg"), mock.patch(
+            "stages.models.model.subprocess.run", side_effect=_fake_run
+        ):
+            encode_pcm16(pcm, 44100, audio_format="opus", sample_rate_hz=44100, bitrate_kbps=32)
+            encode_pcm16(pcm, 24000, audio_format="m4a", sample_rate_hz=24000, bitrate_kbps=64)
+            encode_pcm16(pcm, 24000, audio_format="aac", sample_rate_hz=24000, bitrate_kbps=64)
+
+        self.assertIn("48000", recorded_cmds[0])
+        self.assertIn("mp4", recorded_cmds[1])
+        self.assertIn("+frag_keyframe+empty_moov", recorded_cmds[1])
+        self.assertIn("adts", recorded_cmds[2])
+
+        with mock.patch("stages.models.model.shutil.which", return_value="/usr/bin/ffmpeg"), mock.patch(
+            "stages.models.model.subprocess.run",
+            side_effect=subprocess.TimeoutExpired(cmd="ffmpeg", timeout=1.0),
+        ):
+            with self.assertRaises(RuntimeError):
+                encode_pcm16(
+                    pcm,
+                    24000,
+                    audio_format="mp3",
+                    sample_rate_hz=24000,
+                    bitrate_kbps=64,
+                    timeout=1.0,
+                )
 
 
 if __name__ == "__main__":

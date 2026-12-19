@@ -74,6 +74,9 @@ class KokoroModel(TTSModel):
 
         return model_path, voices_path
 
+    def load_signature(self, config: dict[str, Any]) -> tuple[Any, ...]:
+        return self._resolve_model_paths(config)
+
     def load(self, config: dict[str, Any]) -> None:
         model_path, voices_path = self._resolve_model_paths(config)
         if self._loaded and self._loaded_paths == (model_path, voices_path):
