@@ -19,7 +19,11 @@ class TestWorkerMain(unittest.TestCase):
             self.assertEqual(ctx.exception.code, 2)
 
     def test_missing_config_returns_1(self) -> None:
-        with mock.patch.object(worker_main, "_resolve_setting", return_value=""):
+        with mock.patch.object(
+            worker_main.WorkerClient,
+            "from_env",
+            side_effect=worker_main.WorkerConfigError("WORKER_URL is not set"),
+        ):
             self.assertEqual(worker_main.main(["--once"]), 1)
 
     def test_once_exit_codes(self) -> None:

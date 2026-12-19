@@ -1,9 +1,7 @@
 import argparse
 import logging
-import os
 from pathlib import Path
 import signal
-import sys
 import threading
 from typing import Sequence
 from client import WorkerApiError, WorkerClient, WorkerConfigError
@@ -12,42 +10,6 @@ from stages import ModelManager
 
 MIN_VISIBILITY_TIMEOUT_S = 10
 MAX_VISIBILITY_TIMEOUT_S = 43_200
-
-def _find_env_local() -> Path | None:
-    seen: set[Path] = set()
-    for base in (Path.cwd(), Path(__file__).resolve().parent):
-        resolved_base = base.resolve()
-        for candidate in (resolved_base, *resolved_base.parents):
-            if candidate in seen:
-                continue
-            seen.add(candidate)
-            env_path = candidate / ".env.local"
-            if env_path.is_file():
-                return env_path
-    return None
-
-
-def _read_dotenv_value(path: Path, key: str) -> str:
-    if not path.is_file():
-        return ""
-    for raw_line in path.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        if k.strip() == key:
-            return v.strip().strip('"').strip("'")
-    return ""
-
-
-def _resolve_setting(cli_value: str | None, env_key: str) -> str:
-    if cli_value and cli_value.strip():
-        return cli_value.strip()
-    env_val = os.environ.get(env_key, "").strip()
-    if env_val:
-        return env_val
-    env_path = _find_env_local()
-    return _read_dotenv_value(env_path, env_key) if env_path is not None else ""
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -118,71 +80,72 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     logger = logging.getLogger("worker.main")
 
-    worker_url = _resolve_setting(args.worker_url, "WORKER_URL")
-    worker_token = _resolve_setting(args.token, "WORKER_TOKEN")
-
     try:
-        client = WorkerClient(worker_url, worker_token)
+        client = WorkerClient.from_env(
+            worker_url=args.worker_url,
+            worker_token=args.token,
+        )
     except WorkerConfigError as exc:
         logger.error("%s (pass via CLI flags, environment, or .env.local)", exc)
         return 1
 
-    models_dir = Path(args.models_dir) if args.models_dir else None
-    model_manager = ModelManager(models_dir=models_dir)
+    with client:
+        models_dir = Path(args.models_dir) if args.models_dir else None
+        model_manager = ModelManager(models_dir=models_dir)
 
-    runner = SimpleRunner(
-        client,
-        model_manager=model_manager,
-        poll_interval_s=args.poll_interval,
-        max_poll_interval_s=args.max_poll_interval,
-        visibility_timeout_ms=args.visibility_timeout * 1000,
-    )
+        runner = SimpleRunner(
+            client,
+            model_manager=model_manager,
+            poll_interval_s=args.poll_interval,
+            max_poll_interval_s=args.max_poll_interval,
+            visibility_timeout_ms=args.visibility_timeout * 1000,
+        )
 
-    if args.once:
+        if args.once:
+            try:
+                outcome = runner.run_once()
+            except WorkerApiError as exc:
+                if exc.is_auth_error:
+                    logger.error("Fatal authentication error (%s): %s", exc.status_code, exc)
+                    return 2
+                raise
+            finally:
+                model_manager.unload_all()
+            logger.info("Single run finished (outcome=%s)", outcome.value)
+            return 0 if outcome is not RunOutcome.FAILED else 1
+
+        stop_event = threading.Event()
+        received_signal: list[int] = []
+
+        def _handle_signal(signum: int, _frame: object) -> None:
+            if stop_event.is_set() and signum == signal.SIGINT:
+                signal.signal(signal.SIGINT, signal.SIG_DFL)
+                raise KeyboardInterrupt
+            if not received_signal:
+                received_signal.append(signum)
+            stop_event.set()
+
+        signal.signal(signal.SIGINT, _handle_signal)
+        if hasattr(signal, "SIGTERM"):
+            signal.signal(signal.SIGTERM, _handle_signal)
+
+        # TODO: start dedicated background thread for worker heartbeat / node metrics.
+
+        logger.info("Starting SimpleRunner against %s", client.worker_url)
         try:
-            outcome = runner.run_once()
+            runner.run_forever(stop_event=stop_event)
         except WorkerApiError as exc:
             if exc.is_auth_error:
-                logger.error("Fatal authentication error (%s): %s", exc.status_code, exc)
                 return 2
             raise
-        finally:
-            model_manager.unload_all()
-        logger.info("Single run finished (outcome=%s)", outcome.value)
-        return 0 if outcome is not RunOutcome.FAILED else 1
-
-    stop_event = threading.Event()
-    received_signal: list[int] = []
-
-    def _handle_signal(signum: int, _frame: object) -> None:
-        if stop_event.is_set() and signum == signal.SIGINT:
-            signal.signal(signal.SIGINT, signal.SIG_DFL)
-            raise KeyboardInterrupt
-        if not received_signal:
-            received_signal.append(signum)
-        stop_event.set()
-
-    signal.signal(signal.SIGINT, _handle_signal)
-    if hasattr(signal, "SIGTERM"):
-        signal.signal(signal.SIGTERM, _handle_signal)
-
-    # TODO: start dedicated background thread for worker heartbeat / node metrics.
-
-    logger.info("Starting SimpleRunner against %s", client.worker_url)
-    try:
-        runner.run_forever(stop_event=stop_event)
-    except WorkerApiError as exc:
-        if exc.is_auth_error:
-            return 2
-        raise
-    except KeyboardInterrupt:
-        logger.warning("Forced shutdown requested via second SIGINT.")
-        return 130
-    if received_signal:
-        logger.info("Worker stopped cleanly after signal %s.", received_signal[0])
-    else:
-        logger.info("Worker stopped cleanly.")
-    return 0
+        except KeyboardInterrupt:
+            logger.warning("Forced shutdown requested via second SIGINT.")
+            return 130
+        if received_signal:
+            logger.info("Worker stopped cleanly after signal %s.", received_signal[0])
+        else:
+            logger.info("Worker stopped cleanly.")
+        return 0
 
 
 if __name__ == "__main__":
