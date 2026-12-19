@@ -105,7 +105,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - Add `xmlns:epub` to generated chapters, preserve/resolve cover identity via OPF metadata, rewrite/preserve relative image paths, percent-encode `href`s, guard empty TOC titles, and detect `META-INF/encryption.xml` DRM.
 - [x] **T5.6 `refactor(epub): introduce symmetric lazy EpubMetadata/EpubResource model and slim EpubBuilder`**
   - Replace the 815-line Java-style `packages/epub/src/main/kotlin/com/readmaxing/epub/EpubBuilder.kt` and asymmetric `Novel` with a symmetric `EpubBook : Closeable` + `EpubMetadata` + lazy `EpubResource(href, mediaType, properties, openStream)`.
-- [ ] **T5.7 `fix(epub): simplify HtmlSimplifier, fix whitespace/block bugs, add preserveIds & fragment mode`**
+- [x] **T5.7 `fix(epub): simplify HtmlSimplifier, fix whitespace/block bugs, add preserveIds & fragment mode`**
   - Collapse the 3 duplicated walkers in `packages/epub/src/main/kotlin/com/readmaxing/epub/HtmlSimplifier.kt`, fix `<td>`/`<li>`/`<br>`/`\u3000` spacing bugs, add `preserveIds` (for footnotes & SMIL), and default to body fragments instead of `<html><head></head><body>` boilerplate.
 - [ ] **T5.8 `refactor(epub-cli): migrate to kotlinx.serialization (snake_case) and streaming I/O`**
   - Replace Gson in `tools/epub-cli/src/main/kotlin/com/readmaxing/epub/cli/Main.kt` (removing the 6-field `BuildChapterInput` hack and null-safety crashes), standardize on `snake_case`, stream stdin/output file directly, and skip reading image bytes on `parse`.

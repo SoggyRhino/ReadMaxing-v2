@@ -29,13 +29,20 @@ object HtmlSimplifier {
         "header", "main", "nav", "section", "summary",
     )
 
+    private val ATOMIC_BLOCK_TAGS = setOf(
+        "p", "pre", "blockquote", "ul", "ol", "table", "hr", "img", "svg",
+    )
+
     private val TABLE_SECTION_TAGS = setOf("thead", "tbody", "tfoot")
 
     private val XHTML_DOCTYPE_REGEX = Regex("""<!DOCTYPE\s+html[^>]*XHTML""", RegexOption.IGNORE_CASE)
 
-    @JvmStatic
-    @JvmOverloads
-    fun simplify(html: String, isXhtml: Boolean = looksLikeXhtml(html)): String {
+    fun simplify(
+        html: String,
+        isXhtml: Boolean = looksLikeXhtml(html),
+        preserveIds: Boolean = false,
+        fragment: Boolean = true,
+    ): String {
         if (html.isBlank()) return ""
 
         val sourceRoot: Element = if (isXhtml) {
@@ -50,11 +57,11 @@ object HtmlSimplifier {
         outDoc.outputSettings().prettyPrint(false)
 
         val outBody = outDoc.body()
-        val pendingInline = mutableListOf<Node>()
-        collectBodyChunks(sourceRoot, outBody, pendingInline)
-        flushPendingInline(pendingInline, outBody)
+        val pendingInline = Element("p")
+        collectBlocks(sourceRoot, outBody, pendingInline, preserveIds)
+        flushPendingParagraph(pendingInline, outBody)
 
-        return outDoc.outerHtml()
+        return if (fragment) outBody.html() else outDoc.outerHtml()
     }
 
     internal fun looksLikeXhtml(html: String): Boolean {
@@ -64,80 +71,78 @@ object HtmlSimplifier {
             XHTML_DOCTYPE_REGEX.containsMatchIn(prefix)
     }
 
-    private fun collectBodyChunks(
+    private fun collectBlocks(
         source: Element,
         target: Element,
-        pendingInline: MutableList<Node>,
+        pendingInline: Element,
+        preserveIds: Boolean,
     ) {
         for (child in source.childNodes()) {
             when (child) {
-                is TextNode -> pendingInline.add(TextNode(child.wholeText))
-                is Element -> processBodyChild(child, target, pendingInline)
+                is TextNode -> appendText(pendingInline, child.wholeText, preserveWhitespace = false)
+                is Element -> processBlockChild(child, target, pendingInline, preserveIds)
             }
         }
     }
 
-    private fun processBodyChild(
+    private fun processBlockChild(
         element: Element,
         target: Element,
-        pendingInline: MutableList<Node>,
+        pendingInline: Element,
+        preserveIds: Boolean,
     ) {
-
         val tag = element.normalName()
 
-        // Non-flushing cases (ignored, inline, or transparent wrappers)
-        when (tag) {
-            in IGNORED_TAGS -> return
-            "br" -> {
-                if (pendingInline.isNotEmpty()) pendingInline.add(Element("br"))
-                return
-            }
+        if (tag in IGNORED_TAGS) return
 
-            "a" if element.attr("href").isBlank() -> {
-                collectBodyChunks(element, target, pendingInline)
-                return
-            }
-
-            in INLINE_TAGS -> {
-                simplifyInlineElement(element)?.let { pendingInline.add(it) }
-                return
-            }
-
-            !in HEADING_TAGS if tag !in BLOCK_CONTAINER_TAGS &&
-                    tag !in setOf("p", "pre", "blockquote", "ul", "ol", "table", "hr", "img", "svg") -> {
-                collectBodyChunks(element, target, pendingInline)
-                return
-            }
+        val isBlock = tag in HEADING_TAGS || tag in BLOCK_CONTAINER_TAGS || tag in ATOMIC_BLOCK_TAGS
+        if (!isBlock) {
+            processInlineElement(
+                element = element,
+                target = pendingInline,
+                preserveWhitespace = false,
+                preserveIds = preserveIds,
+                onNestedList = null,
+            )
+            return
         }
 
-        // All remaining tags are block-level: flush pending inline text first
-        flushPendingInline(pendingInline, target)
+        flushPendingParagraph(pendingInline, target)
 
         when (tag) {
             in HEADING_TAGS -> {
-                val heading = buildInlineBlock(tag, element)
-                if (hasMeaningfulContent(heading)) target.appendChild(heading)
+                val heading = buildInlineBlock(tag, element, preserveIds = preserveIds)
+                if (hasMeaningfulContent(heading, preserveIds)) target.appendChild(heading)
             }
-            "p" -> emitParagraphOrImage(buildInlineBlock("p", element), target)
+            "p" -> {
+                val paragraph = buildInlineBlock("p", element, preserveIds = preserveIds)
+                emitParagraphOrImage(paragraph, target, preserveIds)
+            }
             "pre" -> {
-                val pre = buildInlineBlock("pre", element, preserveWhitespace = true, trimBoundary = false)
-                if (hasMeaningfulContent(pre)) target.appendChild(pre)
+                val pre = buildInlineBlock(
+                    tag = "pre",
+                    source = element,
+                    preserveWhitespace = true,
+                    trimBoundary = false,
+                    preserveIds = preserveIds,
+                )
+                if (hasMeaningfulContent(pre, preserveIds)) target.appendChild(pre)
             }
             "blockquote" -> {
-                val blockquote = Element("blockquote")
-                val quoteInline = mutableListOf<Node>()
-                collectBodyChunks(element, blockquote, quoteInline)
-                flushPendingInline(quoteInline, blockquote)
+                val blockquote = Element("blockquote").also { copyIdIfNeeded(element, it, preserveIds) }
+                val quoteInline = Element("p")
+                collectBlocks(element, blockquote, quoteInline, preserveIds)
+                flushPendingParagraph(quoteInline, blockquote)
                 if (blockquote.childNodeSize() > 0) target.appendChild(blockquote)
             }
-            "ul", "ol" -> simplifyList(element)?.let { target.appendChild(it) }
-            "table" -> simplifyTable(element)?.let { target.appendChild(it) }
-            "hr" -> target.appendChild(Element("hr"))
-            "img" -> simplifyImg(element)?.let { target.appendChild(it) }
+            "ul", "ol" -> simplifyList(element, preserveIds)?.let { target.appendChild(it) }
+            "table" -> simplifyTable(element, preserveIds)?.let { target.appendChild(it) }
+            "hr" -> target.appendChild(Element("hr").also { copyIdIfNeeded(element, it, preserveIds) })
+            "img" -> simplifyImg(element, preserveIds)?.let { target.appendChild(it) }
             "svg" -> extractSvgImages(element).forEach { target.appendChild(it) }
             in BLOCK_CONTAINER_TAGS -> {
-                collectBodyChunks(element, target, pendingInline)
-                flushPendingInline(pendingInline, target)
+                collectBlocks(element, target, pendingInline, preserveIds)
+                flushPendingParagraph(pendingInline, target)
             }
         }
     }
@@ -147,16 +152,17 @@ object HtmlSimplifier {
         source: Element,
         preserveWhitespace: Boolean = false,
         trimBoundary: Boolean = true,
+        preserveIds: Boolean = false,
     ): Element {
-        val block = Element(tag)
-        collectInlineNodes(source, block, preserveWhitespace)
+        val block = Element(tag).also { copyIdIfNeeded(source, it, preserveIds) }
+        collectInline(source, block, preserveWhitespace, preserveIds, onNestedList = null)
         if (trimBoundary) trimInlineBoundary(block)
         return block
     }
 
-    private fun simplifyList(listElement: Element): Element? {
+    private fun simplifyList(listElement: Element, preserveIds: Boolean): Element? {
         val tag = listElement.normalName()
-        val list = Element(tag)
+        val list = Element(tag).also { copyIdIfNeeded(listElement, it, preserveIds) }
         if (tag == "ol") {
             val start = listElement.attr("start").trim()
             if (start.isNotEmpty()) list.attr("start", start)
@@ -165,17 +171,15 @@ object HtmlSimplifier {
         fun appendListItemsFrom(container: Element) {
             for (child in container.children()) {
                 when (val childTag = child.normalName()) {
-                    "li" -> simplifyListItem(child)?.let { list.appendChild(it) }
+                    "li" -> simplifyListItem(child, preserveIds)?.let { list.appendChild(it) }
                     "ul", "ol" -> {
-                        simplifyList(child)?.let { nested ->
+                        simplifyList(child, preserveIds)?.let { nested ->
                             val li = Element("li")
                             li.appendChild(nested)
                             list.appendChild(li)
                         }
                     }
-                    else -> if (childTag !in IGNORED_TAGS) {
-                        appendListItemsFrom(child)
-                    }
+                    else -> if (childTag !in IGNORED_TAGS) appendListItemsFrom(child)
                 }
             }
         }
@@ -184,51 +188,37 @@ object HtmlSimplifier {
         return list.takeIf { it.childrenSize() > 0 }
     }
 
-    private fun simplifyListItem(liElement: Element): Element? {
-        val li = Element("li")
-        val pendingInline = mutableListOf<Node>()
+    private fun simplifyListItem(liElement: Element, preserveIds: Boolean): Element? {
+        val li = Element("li").also { copyIdIfNeeded(liElement, it, preserveIds) }
+        val inlineChunk = Element("div")
 
-        fun walk(node: Element) {
-            for (child in node.childNodes()) {
-                when (child) {
-                    is TextNode -> pendingInline.add(TextNode(child.wholeText))
-                    is Element -> {
-                        when (val tag = child.normalName()) {
-                            in IGNORED_TAGS -> Unit
-                            "ul", "ol" -> {
-                                flushPendingNodes(pendingInline, li)
-                                simplifyList(child)?.let { li.appendChild(it) }
-                            }
-                            "br" -> {
-                                if (pendingInline.isNotEmpty()) pendingInline.add(Element("br"))
-                            }
-                            "img" -> simplifyImg(child)?.let { pendingInline.add(it) }
-                            "svg" -> pendingInline.addAll(extractSvgImages(child))
-                            "a" if child.attr("href").isBlank() -> walk(child)
-                            in INLINE_TAGS -> simplifyInlineElement(child)?.let { pendingInline.add(it) }
-                            "p", in BLOCK_CONTAINER_TAGS -> {
-                                if (pendingInline.isNotEmpty() && !endsWithWhitespace(pendingInline)) {
-                                    pendingInline.add(TextNode(" "))
-                                }
-                                walk(child)
-                            }
-                            else -> walk(child)
-                        }
-                    }
-                }
+        fun flushChunk() {
+            if (inlineChunk.childNodeSize() == 0) return
+            trimInlineBoundary(inlineChunk)
+            for (node in inlineChunk.childNodes().toList()) {
+                li.appendChild(node)
             }
         }
 
-        walk(liElement)
-        flushPendingNodes(pendingInline, li)
-        return li.takeIf { hasMeaningfulContent(it) || it.childrenSize() > 0 }
+        collectInline(
+            source = liElement,
+            target = inlineChunk,
+            preserveWhitespace = false,
+            preserveIds = preserveIds,
+            onNestedList = { nestedList ->
+                flushChunk()
+                simplifyList(nestedList, preserveIds)?.let { li.appendChild(it) }
+            },
+        )
+        flushChunk()
+        return li.takeIf { hasMeaningfulContent(it, preserveIds) || it.childrenSize() > 0 }
     }
 
-    private fun simplifyTable(tableElement: Element): Element? {
-        val table = Element("table")
+    private fun simplifyTable(tableElement: Element, preserveIds: Boolean): Element? {
+        val table = Element("table").also { copyIdIfNeeded(tableElement, it, preserveIds) }
 
         fun simplifyCell(cellElement: Element): Element {
-            val cell = buildInlineBlock(cellElement.normalName(), cellElement)
+            val cell = buildInlineBlock(cellElement.normalName(), cellElement, preserveIds = preserveIds)
             val colspan = cellElement.attr("colspan").trim()
             val rowspan = cellElement.attr("rowspan").trim()
             if (colspan.isNotEmpty()) cell.attr("colspan", colspan)
@@ -237,7 +227,7 @@ object HtmlSimplifier {
         }
 
         fun simplifyRow(rowElement: Element): Element? {
-            val tr = Element("tr")
+            val tr = Element("tr").also { copyIdIfNeeded(rowElement, it, preserveIds) }
             for (child in rowElement.children()) {
                 val childTag = child.normalName()
                 if (childTag == "td" || childTag == "th") {
@@ -250,8 +240,8 @@ object HtmlSimplifier {
         for (child in tableElement.children()) {
             when (val tag = child.normalName()) {
                 "caption" -> {
-                    val caption = buildInlineBlock("caption", child)
-                    if (hasMeaningfulContent(caption)) table.appendChild(caption)
+                    val caption = buildInlineBlock("caption", child, preserveIds = preserveIds)
+                    if (hasMeaningfulContent(caption, preserveIds)) table.appendChild(caption)
                 }
                 in TABLE_SECTION_TAGS -> {
                     val section = Element(tag)
@@ -269,57 +259,84 @@ object HtmlSimplifier {
         return table.takeIf { table.selectFirst("tr") != null }
     }
 
-    private fun simplifyInlineElement(
-        element: Element,
-        preserveWhitespace: Boolean = false,
-    ): Element? {
-        val tag = element.normalName()
-        val clean = Element(tag)
-        if (tag == "a") {
-            val href = element.attr("href").trim()
-            if (href.isNotEmpty()) clean.attr("href", href)
-        }
-        collectInlineNodes(element, clean, preserveWhitespace)
-        return clean.takeIf { hasMeaningfulContent(it) }
-    }
-
-    private fun collectInlineNodes(
+    private fun collectInline(
         source: Element,
         target: Element,
-        preserveWhitespace: Boolean = false,
+        preserveWhitespace: Boolean,
+        preserveIds: Boolean,
+        onNestedList: ((Element) -> Unit)?,
     ) {
         for (child in source.childNodes()) {
             when (child) {
                 is TextNode -> appendText(target, child.wholeText, preserveWhitespace)
-                is Element -> {
-                    when (val tag = child.normalName()) {
-                        in IGNORED_TAGS -> Unit
-                        "br" -> target.appendChild(Element("br"))
-                        "img" -> simplifyImg(child)?.let { target.appendChild(it) }
-                        "svg" -> extractSvgImages(child).forEach { target.appendChild(it) }
-                        "a" if child.attr("href").isBlank() -> {
-                            collectInlineNodes(child, target, preserveWhitespace)
-                        }
-                        in INLINE_TAGS -> {
-                            simplifyInlineElement(child, preserveWhitespace)?.let { target.appendChild(it) }
-                        }
-                        else -> {
-                            val isBlock = tag == "p" || tag in BLOCK_CONTAINER_TAGS || tag in HEADING_TAGS
-                            if (!preserveWhitespace && isBlock && target.childNodeSize() > 0 && !endsWithWhitespace(target.childNodes())) {
-                                target.appendChild(TextNode(" "))
-                            }
-                            collectInlineNodes(child, target, preserveWhitespace)
-                        }
-                    }
+                is Element -> processInlineElement(child, target, preserveWhitespace, preserveIds, onNestedList)
+            }
+        }
+    }
+
+    private fun processInlineElement(
+        element: Element,
+        target: Element,
+        preserveWhitespace: Boolean,
+        preserveIds: Boolean,
+        onNestedList: ((Element) -> Unit)?,
+    ) {
+        val tag = element.normalName()
+        when {
+            tag in IGNORED_TAGS -> return
+            onNestedList != null && (tag == "ul" || tag == "ol") -> {
+                onNestedList(element)
+            }
+            tag == "br" -> {
+                if (!preserveWhitespace) trimTrailingAsciiSpace(target)
+                if (target.childNodeSize() > 0 || preserveWhitespace) {
+                    target.appendChild(Element("br"))
+                }
+            }
+            tag == "img" -> simplifyImg(element, preserveIds)?.let { target.appendChild(it) }
+            tag == "svg" -> extractSvgImages(element).forEach { target.appendChild(it) }
+            tag == "a" && element.attr("href").isBlank() -> {
+                val id = if (preserveIds) element.attr("id").trim() else ""
+                if (id.isNotEmpty()) {
+                    val anchor = Element("a").attr("id", id)
+                    collectInline(element, anchor, preserveWhitespace, preserveIds, onNestedList)
+                    target.appendChild(anchor)
+                } else {
+                    collectInline(element, target, preserveWhitespace, preserveIds, onNestedList)
+                }
+            }
+            tag == "span" && preserveIds && element.attr("id").isNotBlank() -> {
+                val span = Element("span").attr("id", element.attr("id").trim())
+                collectInline(element, span, preserveWhitespace, preserveIds, onNestedList)
+                if (hasMeaningfulContent(span, preserveIds = true)) target.appendChild(span)
+            }
+            tag in INLINE_TAGS -> {
+                val clean = Element(tag).also { copyIdIfNeeded(element, it, preserveIds) }
+                if (tag == "a") {
+                    val href = element.attr("href").trim()
+                    if (href.isNotEmpty()) clean.attr("href", href)
+                }
+                collectInline(element, clean, preserveWhitespace, preserveIds, onNestedList)
+                if (hasMeaningfulContent(clean, preserveIds)) target.appendChild(clean)
+            }
+            else -> {
+                val isBlock = tag == "p" || tag in BLOCK_CONTAINER_TAGS || tag in HEADING_TAGS
+                if (!preserveWhitespace && isBlock && target.childNodeSize() > 0 && !endsWithAsciiWhitespaceOrBr(target.childNodes())) {
+                    target.appendChild(TextNode(" "))
+                }
+                val countBefore = target.childNodeSize()
+                collectInline(element, target, preserveWhitespace, preserveIds, onNestedList)
+                if (!preserveWhitespace && isBlock && target.childNodeSize() > countBefore && !endsWithAsciiWhitespaceOrBr(target.childNodes())) {
+                    target.appendChild(TextNode(" "))
                 }
             }
         }
     }
 
-    private fun simplifyImg(imgElement: Element): Element? {
+    private fun simplifyImg(imgElement: Element, preserveIds: Boolean): Element? {
         val src = imgElement.attr("src").trim()
         if (src.isEmpty()) return null
-        val img = Element("img").attr("src", src)
+        val img = Element("img").attr("src", src).also { copyIdIfNeeded(imgElement, it, preserveIds) }
         if (imgElement.hasAttr("alt")) {
             img.attr("alt", imgElement.attr("alt"))
         }
@@ -333,39 +350,28 @@ object HtmlSimplifier {
         }
     }
 
-    private fun flushPendingInline(pendingInline: MutableList<Node>, target: Element) {
-        if (pendingInline.isEmpty()) return
+    private fun flushPendingParagraph(pendingInline: Element, target: Element) {
+        if (pendingInline.childNodeSize() == 0) return
+        trimInlineBoundary(pendingInline)
+        if (pendingInline.childNodeSize() == 0) return
+
         val paragraph = Element("p")
-        flushPendingNodes(pendingInline, paragraph)
-        emitParagraphOrImage(paragraph, target)
+        for (node in pendingInline.childNodes().toList()) {
+            paragraph.appendChild(node)
+        }
+        emitParagraphOrImage(paragraph, target, preserveIds = false)
     }
 
-    private fun flushPendingNodes(pendingInline: MutableList<Node>, target: Element) {
-        if (pendingInline.isEmpty()) return
-        val container = Element("div")
-        for (node in pendingInline) {
-            if (node is TextNode) {
-                appendText(container, node.wholeText, preserveWhitespace = false)
-            } else {
-                container.appendChild(node)
-            }
-        }
-        pendingInline.clear()
-        trimInlineBoundary(container)
-        for (node in container.childNodes().toList()) {
-            target.appendChild(node)
-        }
-    }
-
-    private fun emitParagraphOrImage(paragraph: Element, target: Element) {
+    private fun emitParagraphOrImage(paragraph: Element, target: Element, preserveIds: Boolean) {
         if (paragraph.childrenSize() == 1 &&
             paragraph.child(0).normalName() == "img" &&
-            paragraph.text().isBlank()
+            !paragraph.hasAttr("id") &&
+            paragraph.text().none { !isAsciiWhitespace(it) }
         ) {
             target.appendChild(paragraph.child(0))
             return
         }
-        if (hasMeaningfulContent(paragraph)) {
+        if (hasMeaningfulContent(paragraph, preserveIds)) {
             target.appendChild(paragraph)
         }
     }
@@ -374,11 +380,11 @@ object HtmlSimplifier {
         while (element.childNodeSize() > 0) {
             val first = element.childNode(0)
             if (first is TextNode) {
-                val trimmed = first.wholeText.trimStart()
+                val trimmed = trimAsciiStart(first.wholeText)
                 if (trimmed.isEmpty()) {
                     first.remove()
                 } else {
-                    first.text(trimmed)
+                    if (trimmed != first.wholeText) first.text(trimmed)
                     break
                 }
             } else if (first is Element && first.normalName() == "br") {
@@ -390,15 +396,32 @@ object HtmlSimplifier {
         while (element.childNodeSize() > 0) {
             val last = element.childNode(element.childNodeSize() - 1)
             if (last is TextNode) {
-                val trimmed = last.wholeText.trimEnd()
+                val trimmed = trimAsciiEnd(last.wholeText)
                 if (trimmed.isEmpty()) {
                     last.remove()
                 } else {
-                    last.text(trimmed)
+                    if (trimmed != last.wholeText) last.text(trimmed)
                     break
                 }
             } else if (last is Element && last.normalName() == "br") {
                 last.remove()
+            } else {
+                break
+            }
+        }
+    }
+
+    private fun trimTrailingAsciiSpace(element: Element) {
+        while (element.childNodeSize() > 0) {
+            val last = element.childNode(element.childNodeSize() - 1)
+            if (last is TextNode) {
+                val trimmed = trimAsciiEnd(last.wholeText)
+                if (trimmed.isEmpty()) {
+                    last.remove()
+                } else {
+                    if (trimmed != last.wholeText) last.text(trimmed)
+                    break
+                }
             } else {
                 break
             }
@@ -411,8 +434,8 @@ object HtmlSimplifier {
             target.appendChild(TextNode(text))
             return
         }
-        var collapsed = collapseSpaces(text)
-        if (collapsed.startsWith(' ') && endsWithWhitespace(target.childNodes())) {
+        var collapsed = collapseAsciiSpaces(text)
+        if (collapsed.startsWith(' ') && endsWithAsciiWhitespaceOrBr(target.childNodes())) {
             collapsed = collapsed.substring(1)
         }
         if (collapsed.isNotEmpty()) {
@@ -420,24 +443,48 @@ object HtmlSimplifier {
         }
     }
 
-    private fun hasMeaningfulContent(element: Element): Boolean {
-        return element.text().isNotBlank() || element.selectFirst("img") != null
+    private fun copyIdIfNeeded(source: Element, target: Element, preserveIds: Boolean) {
+        if (!preserveIds) return
+        val id = source.attr("id").trim()
+        if (id.isNotEmpty()) target.attr("id", id)
     }
 
-    private fun endsWithWhitespace(nodes: List<Node>): Boolean {
+    private fun hasMeaningfulContent(element: Element, preserveIds: Boolean = false): Boolean {
+        if (element.text().any { !isAsciiWhitespace(it) }) return true
+        if (element.selectFirst("img") != null) return true
+        if (preserveIds && element.selectFirst("[id]") != null) return true
+        return false
+    }
+
+    private fun endsWithAsciiWhitespaceOrBr(nodes: List<Node>): Boolean {
         return when (val last = nodes.lastOrNull()) {
-            is TextNode -> last.wholeText.lastOrNull()?.isWhitespace() == true
-            is Element -> endsWithWhitespace(last.childNodes())
+            is TextNode -> last.wholeText.lastOrNull()?.let(::isAsciiWhitespace) == true
+            is Element -> last.normalName() == "br" || endsWithAsciiWhitespaceOrBr(last.childNodes())
             else -> false
         }
     }
 
-    private fun collapseSpaces(text: String): String {
+    private fun isAsciiWhitespace(ch: Char): Boolean =
+        ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\u000C'
+
+    private fun trimAsciiStart(text: String): String {
+        var start = 0
+        while (start < text.length && isAsciiWhitespace(text[start])) start++
+        return if (start == 0) text else text.substring(start)
+    }
+
+    private fun trimAsciiEnd(text: String): String {
+        var end = text.length
+        while (end > 0 && isAsciiWhitespace(text[end - 1])) end--
+        return if (end == text.length) text else text.substring(0, end)
+    }
+
+    private fun collapseAsciiSpaces(text: String): String {
         if (text.isEmpty()) return text
         val sb = StringBuilder(text.length)
         var lastWasSpace = false
         for (ch in text) {
-            if (ch.isWhitespace()) {
+            if (isAsciiWhitespace(ch)) {
                 if (!lastWasSpace) {
                     sb.append(' ')
                     lastWasSpace = true

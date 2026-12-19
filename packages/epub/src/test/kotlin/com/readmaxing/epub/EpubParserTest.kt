@@ -476,8 +476,8 @@ class EpubParserTest {
         val raw = EpubParser.fromBytes(epubBytes).parse()
         assertEquals(chapterHtml, raw.chapters[0].content)
 
-        val simplified = EpubParser.fromBytes(epubBytes, simplifyHtml = true).parse()
-        assertEquals("<html><head></head><body><p>Deep Text</p></body></html>", simplified.chapters[0].content)
+        val simplified = Epub.fromBytes(epubBytes, simplifyHtml = true).use { it.chapters[0].content }
+        assertEquals("<p>Deep Text</p>", simplified)
     }
 
     @Test
