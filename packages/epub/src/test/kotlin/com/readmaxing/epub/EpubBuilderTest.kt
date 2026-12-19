@@ -257,14 +257,21 @@ class EpubBuilderTest {
     }
 
     @Test
-    fun `preserves blank chapter title verbatim without fabricating fallback title`() {
-        val bytes = EpubBuilder("No Fallback Test")
+    fun `guards blank chapter title with fallback TOC label`() {
+        val bytes = EpubBuilder("Fallback Test")
             .addChapter("", "<p>Untitled intro</p>")
             .build()
 
-        val parsed = EpubParser.fromBytes(bytes).parse()
+        ZipDecoder.fromBytes(bytes).use { decoder ->
+            val navText = decoder.readText("OEBPS/nav.xhtml")!!
+            val ncxText = decoder.readText("OEBPS/toc.ncx")!!
+            assertTrue(">Chapter 1</a>" in navText)
+            assertTrue("<text>Chapter 1</text>" in ncxText)
+        }
+
+        val parsed = EpubParser.fromBytes(bytes).use { it.parse() }
         assertEquals(1, parsed.chapters.size)
-        assertEquals("", parsed.chapters[0].title)
+        assertEquals("Chapter 1", parsed.chapters[0].title)
     }
 
     @Test
@@ -377,6 +384,107 @@ class EpubBuilderTest {
         for ((path, time) in timesByPath) {
             assertEquals(expectedTime, time, "Expected fixed timestamp for $path")
         }
+    }
+
+    @Test
+    fun `emits xmlns epub on chapters and percent-encodes hrefs with spaces and Unicode`() {
+        val bytes = epub("Href & Namespace Test") {
+            addImage("illustrations/café map.png", samplePng)
+            addChapter(
+                title = "Chapter 1",
+                content = """<p>See <a epub:type="noteref" href="#fn1">1</a></p><img src="illustrations/café map.png" alt="Map"/>""",
+                fileName = "Text/chapter 1.xhtml",
+            )
+        }
+
+        ZipDecoder.fromBytes(bytes).use { decoder ->
+            val chapterXml = decoder.readText("OEBPS/Text/chapter 1.xhtml")!!
+            assertTrue("""xmlns:epub="http://www.idpf.org/2007/ops"""" in chapterXml)
+            parseStrictXml(decoder.findBytes("OEBPS/Text/chapter 1.xhtml")!!)
+
+            val opfText = decoder.readText("OEBPS/content.opf")!!
+            assertTrue("""href="Text/chapter%201.xhtml"""" in opfText)
+            assertTrue("""href="illustrations/caf%C3%A9%20map.png"""" in opfText)
+
+            val navText = decoder.readText("OEBPS/nav.xhtml")!!
+            assertTrue("""href="Text/chapter%201.xhtml"""" in navText)
+
+            assertTrue("""src="../illustrations/caf%C3%A9%20map.png"""" in chapterXml)
+        }
+
+        val reparsed = EpubParser.fromBytes(bytes).use { it.parse() }
+        assertEquals(1, reparsed.chapters.size)
+        assertEquals("Chapter 1", reparsed.chapters[0].title)
+        assertTrue("OEBPS/illustrations/café map.png" in reparsed.images)
+    }
+
+    @Test
+    fun `round-trips nested chapters with relative image paths and arbitrary cover ID via fromNovel`() {
+        val original = buildRawEpub(
+            "META-INF/container.xml" to """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles>
+                    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+                  </rootfiles>
+                </container>
+            """.trimIndent().toByteArray(),
+            "OEBPS/content.opf" to """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <package version="3.0" xmlns="http://www.idpf.org/2007/opf">
+                  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                    <dc:title>Nested Roundtrip</dc:title>
+                  </metadata>
+                  <manifest>
+                    <item id="img-hero" href="art/hero.png" media-type="image/png" properties="cover-image"/>
+                    <item id="img-map" href="Images/world%20map.jpg" media-type="image/jpeg"/>
+                    <item id="ch1" href="Text/ch1.xhtml" media-type="application/xhtml+xml"/>
+                  </manifest>
+                  <spine>
+                    <itemref idref="ch1"/>
+                  </spine>
+                </package>
+            """.trimIndent().toByteArray(),
+            "OEBPS/Text/ch1.xhtml" to """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+                  <body>
+                    <p><a epub:type="noteref" href="#n1">note</a></p>
+                    <img src="../Images/world%20map.jpg" alt="World Map"/>
+                  </body>
+                </html>
+            """.trimIndent().toByteArray(),
+            "OEBPS/art/hero.png" to samplePng,
+            "OEBPS/Images/world map.jpg" to sampleJpeg,
+        )
+
+        val parsed = EpubParser.fromBytes(original).use { it.parse() }
+        assertTrue(parsed.images["OEBPS/art/hero.png"]?.isCover == true)
+        assertTrue(parsed.images["OEBPS/Images/world map.jpg"]?.isCover == false)
+
+        val rebuilt = EpubBuilder.fromNovel(parsed).build()
+        ZipDecoder.fromBytes(rebuilt).use { decoder ->
+            val ch1Xml = decoder.readText("OEBPS/chapter-001.xhtml")!!
+            parseStrictXml(decoder.findBytes("OEBPS/chapter-001.xhtml")!!)
+            assertTrue("""src="Images/world%20map.jpg"""" in ch1Xml)
+        }
+
+        val reparsed = EpubParser.fromBytes(rebuilt).use { it.parse() }
+        assertTrue(reparsed.images["OEBPS/art/hero.png"]?.isCover == true)
+        assertArrayEquals(samplePng, reparsed.images["OEBPS/art/hero.png"]?.bytes)
+        assertArrayEquals(sampleJpeg, reparsed.images["OEBPS/Images/world map.jpg"]?.bytes)
+    }
+
+    private fun buildRawEpub(vararg entries: Pair<String, ByteArray>): ByteArray {
+        val baos = ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(baos).use { zip ->
+            for ((path, content) in entries) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(content)
+                zip.closeEntry()
+            }
+        }
+        return baos.toByteArray()
     }
 
     private fun parseStrictXml(bytes: ByteArray): DomDocument {

@@ -35,6 +35,7 @@ class EpubBuilder @JvmOverloads constructor(
     private var coverImage: ImageEntry? = null
     private val images = linkedMapOf<String, ImageEntry>()
     private val chapters = mutableListOf<ChapterEntry>()
+    private val imageHrefRemap = mutableMapOf<String, String>()
 
     fun setTitle(title: String): EpubBuilder {
         this.title = title.trim()
@@ -209,11 +210,21 @@ class EpubBuilder @JvmOverloads constructor(
         chapter: Chapter,
         fileName: String? = null,
     ): EpubBuilder {
-        return addChapter(
-            title = chapter.title,
-            content = chapter.content,
-            fileName = fileName,
+        val normalizedHref = fileName?.let(::normalizeChapterHref)
+        if (normalizedHref != null) {
+            checkNotReserved(normalizedHref)
+            checkNoImageCollision(normalizedHref, includeCover = true)
+            checkNoExplicitChapterCollision(normalizedHref)
+        }
+        chapters.add(
+            ChapterEntry(
+                title = chapter.title.trim(),
+                content = chapter.content,
+                explicitHref = normalizedHref,
+                sourceHref = chapter.href.ifBlank { null },
+            ),
         )
+        return this
     }
 
     fun addChapters(chapters: Iterable<Chapter>): EpubBuilder {
@@ -279,10 +290,11 @@ class EpubBuilder @JvmOverloads constructor(
             writeTextEntry(zip, "$CONTENT_DIR/$STYLESHEET_HREF", css)
         }
 
-        for (chapter in resolvedChapters) {
+        val imageTargetsByLowerPath = buildImageTargetLookup(resolvedImages)
+        for ((index, chapter) in resolvedChapters.withIndex()) {
             val fullPath = "$CONTENT_DIR/${chapter.href}"
             ensureParentDir(zip, createdDirs, fullPath)
-            writeTextEntry(zip, fullPath, renderChapterXhtml(chapter))
+            writeTextEntry(zip, fullPath, renderChapterXhtml(chapter, index + 1, imageTargetsByLowerPath))
         }
 
         val cover = coverImage
@@ -330,6 +342,7 @@ class EpubBuilder @JvmOverloads constructor(
                 href = href,
                 title = chapter.title,
                 content = chapter.content,
+                sourceHref = chapter.sourceHref,
             )
         }
     }
@@ -380,17 +393,17 @@ class EpubBuilder @JvmOverloads constructor(
         }
         coverImage?.let { cover ->
             appendLine(
-                """    <item id="$COVER_IMAGE_ID" href="${escapeXmlAttr(cover.href)}" media-type="${escapeXmlAttr(cover.mediaType)}" properties="cover-image"/>""",
+                """    <item id="$COVER_IMAGE_ID" href="${escapeXmlAttr(percentEncodePath(cover.href))}" media-type="${escapeXmlAttr(cover.mediaType)}" properties="cover-image"/>""",
             )
         }
         for (chapter in resolvedChapters) {
             appendLine(
-                """    <item id="${chapter.id}" href="${escapeXmlAttr(chapter.href)}" media-type="application/xhtml+xml"/>""",
+                """    <item id="${chapter.id}" href="${escapeXmlAttr(percentEncodePath(chapter.href))}" media-type="application/xhtml+xml"/>""",
             )
         }
         for (image in resolvedImages) {
             appendLine(
-                """    <item id="${image.id}" href="${escapeXmlAttr(image.href)}" media-type="${escapeXmlAttr(image.mediaType)}"/>""",
+                """    <item id="${image.id}" href="${escapeXmlAttr(percentEncodePath(image.href))}" media-type="${escapeXmlAttr(image.mediaType)}"/>""",
             )
         }
         appendLine("""  </manifest>""")
@@ -415,9 +428,10 @@ class EpubBuilder @JvmOverloads constructor(
         appendLine("""    <nav epub:type="toc" id="toc">""")
         appendLine("""      <h1>${escapeXml(title)}</h1>""")
         appendLine("""      <ol>""")
-        for (chapter in resolvedChapters) {
+        resolvedChapters.forEachIndexed { index, chapter ->
+            val tocTitle = chapter.title.ifBlank { "Chapter ${index + 1}" }
             appendLine(
-                """        <li><a href="${escapeXmlAttr(chapter.href)}">${escapeXml(chapter.title)}</a></li>""",
+                """        <li><a href="${escapeXmlAttr(percentEncodePath(chapter.href))}">${escapeXml(tocTitle)}</a></li>""",
             )
         }
         appendLine("""      </ol>""")
@@ -441,28 +455,34 @@ class EpubBuilder @JvmOverloads constructor(
         appendLine("""  <navMap>""")
         resolvedChapters.forEachIndexed { index, chapter ->
             val playOrder = index + 1
+            val tocTitle = chapter.title.ifBlank { "Chapter $playOrder" }
             appendLine("""    <navPoint id="navPoint-$playOrder" playOrder="$playOrder">""")
-            appendLine("""      <navLabel><text>${escapeXml(chapter.title)}</text></navLabel>""")
-            appendLine("""      <content src="${escapeXmlAttr(chapter.href)}"/>""")
+            appendLine("""      <navLabel><text>${escapeXml(tocTitle)}</text></navLabel>""")
+            appendLine("""      <content src="${escapeXmlAttr(percentEncodePath(chapter.href))}"/>""")
             appendLine("""    </navPoint>""")
         }
         appendLine("""  </navMap>""")
         append("""</ncx>""")
     }
 
-    private fun renderChapterXhtml(chapter: ResolvedChapter): String = buildString {
+    private fun renderChapterXhtml(
+        chapter: ResolvedChapter,
+        chapterNumber: Int,
+        imageTargetsByLowerPath: Map<String, String>,
+    ): String = buildString {
         val langAttr = escapeXmlAttr(language)
-        val bodyHtml = normalizeChapterBody(chapter.content)
+        val pageTitle = chapter.title.ifBlank { "Chapter $chapterNumber" }
+        val bodyHtml = normalizeChapterBody(chapter, imageTargetsByLowerPath)
         appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
         appendLine("""<!DOCTYPE html>""")
-        appendLine("""<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="$langAttr" lang="$langAttr">""")
+        appendLine("""<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="$langAttr" lang="$langAttr">""")
         appendLine("""  <head>""")
         appendLine("""    <meta charset="UTF-8"/>""")
-        appendLine("""    <title>${escapeXml(chapter.title)}</title>""")
+        appendLine("""    <title>${escapeXml(pageTitle)}</title>""")
         if (stylesheet != null) {
             val depth = chapter.href.count { it == '/' }
             val cssHref = "../".repeat(depth) + STYLESHEET_HREF
-            appendLine("""    <link rel="stylesheet" type="text/css" href="${escapeXmlAttr(cssHref)}"/>""")
+            appendLine("""    <link rel="stylesheet" type="text/css" href="${escapeXmlAttr(percentEncodePath(cssHref))}"/>""")
         }
         appendLine("""  </head>""")
         appendLine("""  <body>""")
@@ -473,8 +493,19 @@ class EpubBuilder @JvmOverloads constructor(
         append("""</html>""")
     }
 
-    private fun normalizeChapterBody(content: String): String {
-        val sanitized = stripIllegalXmlChars(content)
+    private fun buildImageTargetLookup(resolvedImages: List<ResolvedImage>): Map<String, String> = buildMap {
+        coverImage?.let { put(it.href.lowercase(), it.href) }
+        for (image in resolvedImages) {
+            put(image.href.lowercase(), image.href)
+        }
+        putAll(imageHrefRemap)
+    }
+
+    private fun normalizeChapterBody(
+        chapter: ResolvedChapter,
+        imageTargetsByLowerPath: Map<String, String>,
+    ): String {
+        val sanitized = stripIllegalXmlChars(chapter.content)
         if (sanitized.isBlank()) return ""
 
         val sourceNodes = if (HtmlSimplifier.looksLikeXhtml(sanitized)) {
@@ -500,7 +531,48 @@ class EpubBuilder @JvmOverloads constructor(
         for (node in sourceNodes) {
             outBody.appendChild(node)
         }
+
+        if (imageTargetsByLowerPath.isNotEmpty()) {
+            rewriteImageReferences(
+                outBody = outBody,
+                sourceDir = parentDir(chapter.sourceHref ?: chapter.href),
+                targetDir = parentDir(chapter.href),
+                imageTargetsByLowerPath = imageTargetsByLowerPath,
+            )
+        }
+
         return outBody.html()
+    }
+
+    private fun rewriteImageReferences(
+        outBody: org.jsoup.nodes.Element,
+        sourceDir: String,
+        targetDir: String,
+        imageTargetsByLowerPath: Map<String, String>,
+    ) {
+        fun rewriteAttr(element: org.jsoup.nodes.Element, attrName: String) {
+            if (!element.hasAttr(attrName)) return
+            val raw = element.attr(attrName).trim()
+            if (raw.isEmpty() || raw.startsWith("#") || isExternalOrDataUri(raw)) return
+
+            val fragment = if ('#' in raw) "#${raw.substringAfter('#')}" else ""
+            val pathPart = raw.substringBefore('#').substringBefore('?')
+            val decodedPath = percentDecodePath(pathPart)
+            val resolvedOriginal = resolveRelativePath(sourceDir, decodedPath)
+            val targetHref = imageTargetsByLowerPath[resolvedOriginal.lowercase()]
+                ?: imageTargetsByLowerPath[resolveRelativePath("", decodedPath).lowercase()]
+                ?: return
+            val relativeTarget = computeRelativePath(targetDir, targetHref)
+            element.attr(attrName, percentEncodePath(relativeTarget) + fragment)
+        }
+
+        for (img in outBody.select("img[src]")) {
+            rewriteAttr(img, "src")
+        }
+        for (svgImage in outBody.select("image")) {
+            rewriteAttr(svgImage, "href")
+            rewriteAttr(svgImage, "xlink:href")
+        }
     }
 
     private fun ensureParentDir(zip: ZipOutputStream, createdDirs: MutableSet<String>, fullPath: String) {
@@ -634,6 +706,7 @@ class EpubBuilder @JvmOverloads constructor(
         val title: String,
         val content: String,
         val explicitHref: String?,
+        val sourceHref: String? = null,
     )
 
     private data class ResolvedChapter(
@@ -641,6 +714,7 @@ class EpubBuilder @JvmOverloads constructor(
         val href: String,
         val title: String,
         val content: String,
+        val sourceHref: String? = null,
     )
 
     companion object {
@@ -699,27 +773,39 @@ class EpubBuilder @JvmOverloads constructor(
             novel.tags.filter { it.isNotBlank() }.forEach(builder::addTag)
             novel.chapters.forEach { builder.addChapter(it) }
 
+            val explicitCover = novel.images.values.firstOrNull { it.isCover }
             var coverAssigned = false
             for ((resolvedPath, image) in novel.images) {
-                val path = image.href.ifBlank { resolvedPath }
+                val rawPath = image.href.ifBlank { resolvedPath }
+                val path = percentDecodePath(rawPath)
                 val mediaType = image.mediaType.ifBlank { null }
-                val isCover = !coverAssigned && (
-                    image.id.equals(COVER_IMAGE_ID, ignoreCase = true) ||
-                        image.id.equals("cover", ignoreCase = true)
-                    )
-                if (isCover) {
+                val isCover = if (explicitCover != null) {
+                    image === explicitCover
+                } else {
+                    !coverAssigned && (
+                        image.id.equals(COVER_IMAGE_ID, ignoreCase = true) ||
+                            image.id.equals("cover", ignoreCase = true)
+                        )
+                }
+                val targetHref = if (isCover) {
                     builder.setCoverImage(
                         bytes = image.bytes,
                         mediaType = mediaType,
                         fileName = path,
                     )
                     coverAssigned = true
+                    builder.coverImage!!.href
                 } else {
                     builder.addImage(
                         path = path,
                         bytes = image.bytes,
                         mediaType = mediaType,
                     )
+                    builder.images.values.last().href
+                }
+                val normalizedOriginal = resolveRelativePath("", percentDecodePath(path))
+                if (normalizedOriginal.isNotEmpty()) {
+                    builder.imageHrefRemap[normalizedOriginal.lowercase()] = targetHref
                 }
             }
             return builder
@@ -844,6 +930,101 @@ class EpubBuilder @JvmOverloads constructor(
                 (code in 0x0E..0x1F) ||
                 code == 0xFFFE ||
                 code == 0xFFFF
+        }
+
+        private fun isExternalOrDataUri(uri: String): Boolean {
+            val lower = uri.lowercase()
+            return lower.startsWith("http://") ||
+                lower.startsWith("https://") ||
+                lower.startsWith("data:") ||
+                lower.startsWith("mailto:")
+        }
+
+        private fun parentDir(path: String): String {
+            val normalized = path.replace('\\', '/').trimStart('/')
+            return if ('/' in normalized) normalized.substringBeforeLast('/') else ""
+        }
+
+        private fun resolveRelativePath(baseDir: String, relativePath: String): String {
+            val cleaned = relativePath.replace('\\', '/')
+            val combined = if (cleaned.startsWith('/') || baseDir.isBlank()) cleaned else "$baseDir/$cleaned"
+            val stack = ArrayDeque<String>()
+            for (part in combined.split('/')) {
+                when (part) {
+                    "", "." -> Unit
+                    ".." -> if (stack.isNotEmpty()) stack.removeLast()
+                    else -> stack.addLast(part)
+                }
+            }
+            return stack.joinToString("/")
+        }
+
+        private fun computeRelativePath(fromDir: String, toPath: String): String {
+            val fromParts = fromDir.split('/').filter { it.isNotEmpty() }
+            val toParts = toPath.split('/').filter { it.isNotEmpty() }
+            var common = 0
+            while (common < fromParts.size && common < toParts.size && fromParts[common] == toParts[common]) {
+                common++
+            }
+            val up = List(fromParts.size - common) { ".." }
+            val down = toParts.subList(common, toParts.size)
+            return (up + down).joinToString("/")
+        }
+
+        private fun percentEncodePath(path: String): String {
+            return path.split('/').joinToString("/") { segment ->
+                buildString(segment.length) {
+                    for (byte in segment.toByteArray(Charsets.UTF_8)) {
+                        val b = byte.toInt() and 0xFF
+                        val isUnreserved = (b in 'A'.code..'Z'.code) ||
+                            (b in 'a'.code..'z'.code) ||
+                            (b in '0'.code..'9'.code) ||
+                            b == '-'.code || b == '.'.code || b == '_'.code || b == '~'.code
+                        if (isUnreserved) {
+                            append(b.toChar())
+                        } else {
+                            append('%')
+                            append("0123456789ABCDEF"[b ushr 4])
+                            append("0123456789ABCDEF"[b and 0x0F])
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun percentDecodePath(input: String): String {
+            if ('%' !in input) return input
+            val result = StringBuilder(input.length)
+            val byteBuffer = ByteArrayOutputStream()
+            var i = 0
+            while (i < input.length) {
+                if (input[i] == '%' && i + 2 < input.length) {
+                    val hi = hexDigit(input[i + 1])
+                    val lo = hexDigit(input[i + 2])
+                    if (hi >= 0 && lo >= 0) {
+                        byteBuffer.reset()
+                        while (i + 2 < input.length && input[i] == '%') {
+                            val h = hexDigit(input[i + 1])
+                            val l = hexDigit(input[i + 2])
+                            if (h < 0 || l < 0) break
+                            byteBuffer.write((h shl 4) or l)
+                            i += 3
+                        }
+                        result.append(String(byteBuffer.toByteArray(), Charsets.UTF_8))
+                        continue
+                    }
+                }
+                result.append(input[i])
+                i += 1
+            }
+            return result.toString()
+        }
+
+        private fun hexDigit(ch: Char): Int = when (ch) {
+            in '0'..'9' -> ch - '0'
+            in 'a'..'f' -> ch - 'a' + 10
+            in 'A'..'F' -> ch - 'A' + 10
+            else -> -1
         }
 
         private fun escapeXml(input: String): String {

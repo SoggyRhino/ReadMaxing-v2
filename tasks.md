@@ -101,7 +101,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - Remove `packages/epub/src/main/kotlin/com/readmaxing/epub/zip/ZipEncoder.kt` and write directly to `ZipOutputStream` with fixed timestamps, `STORED` media entries, and `zip.finish()`.
 - [x] **T5.4 `refactor(epub): replace XmlDocument with Jsoup XML parser`**
   - Delete `packages/epub/src/main/kotlin/com/readmaxing/epub/XmlDocument.kt` and parse `container.xml`, OPF, nav, and NCX via Jsoup's `Parser.xmlParser()` (XXE-safe, handles EPUB 2 `&nbsp;` entities, identical on JVM 17 & Android).
-- [ ] **T5.5 `fix(epub): fix EPUB 3 round-trip (xmlns:epub, image paths, cover detection, href encoding)`**
+- [x] **T5.5 `fix(epub): fix EPUB 3 round-trip (xmlns:epub, image paths, cover detection, href encoding)`**
   - Add `xmlns:epub` to generated chapters, preserve/resolve cover identity via OPF metadata, rewrite/preserve relative image paths, percent-encode `href`s, guard empty TOC titles, and detect `META-INF/encryption.xml` DRM.
 - [ ] **T5.6 `refactor(epub): introduce symmetric lazy EpubMetadata/EpubResource model and slim EpubBuilder`**
   - Replace the 815-line Java-style `packages/epub/src/main/kotlin/com/readmaxing/epub/EpubBuilder.kt` and asymmetric `Novel` with a symmetric `EpubBook : Closeable` + `EpubMetadata` + lazy `EpubResource(href, mediaType, properties, openStream)`.

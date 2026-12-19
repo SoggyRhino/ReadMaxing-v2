@@ -549,6 +549,69 @@ class EpubParserTest {
         assertTrue(novel.chapters[1].content.contains("Naïve"))
     }
 
+    @Test
+    fun `detects EPUB 2 cover metadata with arbitrary ID and rejects DRM encryption while allowing font obfuscation`() {
+        val baseEntries = arrayOf(
+            "META-INF/container.xml" to """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles>
+                    <rootfile full-path="content.opf" media-type="application/oebps-package+xml"/>
+                  </rootfiles>
+                </container>
+            """.trimIndent().toByteArray(),
+            "content.opf" to """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <package version="2.0" xmlns="http://www.idpf.org/2007/opf">
+                  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                    <dc:title>Cover &amp; Encryption Test</dc:title>
+                    <meta name="cover" content="img-99"/>
+                  </metadata>
+                  <manifest>
+                    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="img-99" href="artwork.jpg" media-type="image/jpeg"/>
+                  </manifest>
+                  <spine>
+                    <itemref idref="ch1"/>
+                  </spine>
+                </package>
+            """.trimIndent().toByteArray(),
+            "ch1.xhtml" to "<html><body><p>Hello</p></body></html>".toByteArray(),
+            "artwork.jpg" to byteArrayOf(1, 2, 3),
+        )
+
+        val fontObfuscationXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"
+                        xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+              <enc:EncryptedData>
+                <enc:EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>
+                <enc:CipherData><enc:CipherReference URI="Fonts/serif.otf"/></enc:CipherData>
+              </enc:EncryptedData>
+            </encryption>
+        """.trimIndent().toByteArray()
+
+        val drmXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"
+                        xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+              <enc:EncryptedData>
+                <enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/>
+                <enc:CipherData><enc:CipherReference URI="ch1.xhtml"/></enc:CipherData>
+              </enc:EncryptedData>
+            </encryption>
+        """.trimIndent().toByteArray()
+
+        val withFonts = buildEpub(*baseEntries, "META-INF/encryption.xml" to fontObfuscationXml)
+        val parsed = EpubParser.fromBytes(withFonts).use { it.parse() }
+        assertTrue(parsed.images["artwork.jpg"]?.isCover == true)
+
+        val withDrm = buildEpub(*baseEntries, "META-INF/encryption.xml" to drmXml)
+        assertThrows(DrmProtectedEpubException::class.java) {
+            EpubParser.fromBytes(withDrm).use { it.parse() }
+        }
+    }
+
     private fun buildEpub(vararg entries: Pair<String, ByteArray>): ByteArray {
         val baos = ByteArrayOutputStream()
         ZipOutputStream(baos).use { zip ->

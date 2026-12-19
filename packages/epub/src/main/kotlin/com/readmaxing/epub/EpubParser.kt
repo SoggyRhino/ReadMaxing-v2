@@ -25,10 +25,15 @@ class EpubParser @JvmOverloads constructor(
 
     companion object {
         private const val CONTAINER_FILE_PATH = "META-INF/container.xml"
+        private const val ENCRYPTION_FILE_PATH = "META-INF/encryption.xml"
         private const val DC_NAMESPACE = "http://purl.org/dc/elements/1.1/"
         private const val EPUB_OPS_NAMESPACE = "http://www.idpf.org/2007/ops"
         private const val NCX_MEDIA_TYPE = "application/x-dtbncx+xml"
         private val WHITESPACE_REGEX = Regex("\\s+")
+        private val FONT_OBFUSCATION_ALGORITHMS = setOf(
+            "http://www.idpf.org/2008/embedding",
+            "http://ns.adobe.com/pdf/enc#RC",
+        )
 
         @JvmStatic
         @JvmOverloads
@@ -85,6 +90,8 @@ class EpubParser @JvmOverloads constructor(
     }
 
     fun parse(): Novel {
+        checkForDrm()
+
         val rootFilePath = parseRootFilePath()
         val baseDirectory = archive.parentDirectory(rootFilePath)
 
@@ -97,6 +104,7 @@ class EpubParser @JvmOverloads constructor(
 
         val metadata = parseMetadata(packageElement)
         val manifest = parseManifest(packageElement, baseDirectory)
+        val coverItemId = resolveCoverItemId(packageElement, manifest)
         val spineSections = parseSpine(packageElement, manifest)
         val sections = resolveChapters(packageElement, manifest, spineSections)
 
@@ -111,6 +119,7 @@ class EpubParser @JvmOverloads constructor(
                         href = href,
                         mediaType = mediaType,
                         bytes = data,
+                        isCover = id == coverItemId,
                     ),
                 )
             }
@@ -121,6 +130,7 @@ class EpubParser @JvmOverloads constructor(
                 title = section.title.orEmpty(),
                 content = parseChapterContent(section.item),
                 imagesRefs = emptyList(),
+                href = section.item.href,
             )
         }
 
@@ -132,6 +142,39 @@ class EpubParser @JvmOverloads constructor(
             chapters = chapters,
             images = images,
         )
+    }
+
+    private fun checkForDrm() {
+        val encryptionXml = archive.readText(ENCRYPTION_FILE_PATH) ?: return
+        val doc = parseXml(encryptionXml)
+        val encryptedEntries = doc.allElements.filter { it.localName() == "EncryptedData" }
+        for (encryptedData in encryptedEntries) {
+            val algorithm = encryptedData.firstDescendantByLocalName("EncryptionMethod")
+                ?.attrOrNull("Algorithm")
+            if (algorithm == null || algorithm !in FONT_OBFUSCATION_ALGORITHMS) {
+                throw DrmProtectedEpubException(
+                    "EPUB is DRM-protected (encrypted via ${algorithm ?: "unknown algorithm"}).",
+                )
+            }
+        }
+    }
+
+    private fun resolveCoverItemId(
+        packageElement: Element,
+        manifest: Manifest,
+    ): String? {
+        manifest.items.firstOrNull { "cover-image" in it.properties }?.let { return it.id }
+
+        val metadataElement = packageElement.firstChildByLocalName("metadata") ?: return null
+        for (meta in metadataElement.childrenByLocalName("meta")) {
+            if (meta.attrOrNull("name").equals("cover", ignoreCase = true)) {
+                val contentId = meta.attrOrNull("content")
+                if (contentId != null && contentId in manifest.byId) {
+                    return contentId
+                }
+            }
+        }
+        return null
     }
 
     private fun parseChapterContent(item: ManifestItem): String {
@@ -430,6 +473,8 @@ class EpubParser @JvmOverloads constructor(
     )
 }
 
+class DrmProtectedEpubException(message: String) : IllegalStateException(message)
+
 data class Novel(
     val title: String,
     val authors: List<String>,
@@ -443,6 +488,7 @@ data class Chapter(
     val title: String,
     val content: String,
     val imagesRefs: List<String>,
+    val href: String = "",
 )
 
 data class Image(
@@ -450,6 +496,7 @@ data class Image(
     val href: String = "",
     val mediaType: String = "",
     val bytes: ByteArray = ByteArray(0),
+    val isCover: Boolean = false,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -457,6 +504,7 @@ data class Image(
         return id == other.id &&
             href == other.href &&
             mediaType == other.mediaType &&
+            isCover == other.isCover &&
             bytes.contentEquals(other.bytes)
     }
 
@@ -464,6 +512,7 @@ data class Image(
         var result = id.hashCode()
         result = 31 * result + href.hashCode()
         result = 31 * result + mediaType.hashCode()
+        result = 31 * result + isCover.hashCode()
         result = 31 * result + bytes.contentHashCode()
         return result
     }
