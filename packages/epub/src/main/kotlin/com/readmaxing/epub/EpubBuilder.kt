@@ -1,6 +1,5 @@
 package com.readmaxing.epub
 
-import com.readmaxing.epub.zip.ZipEncoder
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.DocumentType
@@ -11,10 +10,14 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.OutputStream
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class EpubBuilder @JvmOverloads constructor(
     title: String = "",
@@ -247,16 +250,6 @@ class EpubBuilder @JvmOverloads constructor(
     }
 
     fun buildTo(outputStream: OutputStream) {
-        val encoder = buildEncoder()
-        encoder.writeTo(outputStream)
-    }
-
-    fun buildToFile(file: File) {
-        val encoder = buildEncoder()
-        encoder.writeToFile(file)
-    }
-
-    private fun buildEncoder(): ZipEncoder {
         check(title.isNotBlank()) { "EPUB title must not be blank." }
         check(chapters.isNotEmpty()) { "EPUB must contain at least one chapter." }
 
@@ -270,49 +263,48 @@ class EpubBuilder @JvmOverloads constructor(
             )
         }
 
-        val zip = ZipEncoder()
-            .addFile(MIMETYPE_PATH, MIMETYPE_BYTES, ZipEncoder.Compression.STORED)
-            .mkdir("META-INF")
-            .addTextFile(CONTAINER_PATH, renderContainerXml())
-            .mkdir(CONTENT_DIR)
-            .addTextFile(
-                "$CONTENT_DIR/$OPF_HREF",
-                renderContentOpf(resolvedChapters, resolvedImages),
-            )
-            .addTextFile(
-                "$CONTENT_DIR/$NAV_HREF",
-                renderNavXhtml(resolvedChapters),
-            )
-            .addTextFile(
-                "$CONTENT_DIR/$NCX_HREF",
-                renderTocNcx(resolvedChapters),
-            )
+        val zip = ZipOutputStream(outputStream)
+        val createdDirs = HashSet<String>()
+
+        writeStoredEntry(zip, MIMETYPE_PATH, MIMETYPE_BYTES)
+        ensureDirs(zip, createdDirs, "META-INF")
+        writeTextEntry(zip, CONTAINER_PATH, renderContainerXml())
+        ensureDirs(zip, createdDirs, CONTENT_DIR)
+        writeTextEntry(zip, "$CONTENT_DIR/$OPF_HREF", renderContentOpf(resolvedChapters, resolvedImages))
+        writeTextEntry(zip, "$CONTENT_DIR/$NAV_HREF", renderNavXhtml(resolvedChapters))
+        writeTextEntry(zip, "$CONTENT_DIR/$NCX_HREF", renderTocNcx(resolvedChapters))
 
         val css = stylesheet
         if (css != null) {
-            zip.addTextFile("$CONTENT_DIR/$STYLESHEET_HREF", css)
+            writeTextEntry(zip, "$CONTENT_DIR/$STYLESHEET_HREF", css)
         }
 
         for (chapter in resolvedChapters) {
             val fullPath = "$CONTENT_DIR/${chapter.href}"
-            ensureParentDir(zip, fullPath)
-            zip.addTextFile(fullPath, renderChapterXhtml(chapter))
+            ensureParentDir(zip, createdDirs, fullPath)
+            writeTextEntry(zip, fullPath, renderChapterXhtml(chapter))
         }
 
         val cover = coverImage
         if (cover != null) {
             val fullPath = "$CONTENT_DIR/${cover.href}"
-            ensureParentDir(zip, fullPath)
-            zip.addFile(fullPath, cover.bytes)
+            ensureParentDir(zip, createdDirs, fullPath)
+            writeMediaEntry(zip, fullPath, cover.bytes, cover.mediaType)
         }
 
         for (image in resolvedImages) {
             val fullPath = "$CONTENT_DIR/${image.href}"
-            ensureParentDir(zip, fullPath)
-            zip.addFile(fullPath, image.bytes)
+            ensureParentDir(zip, createdDirs, fullPath)
+            writeMediaEntry(zip, fullPath, image.bytes, image.mediaType)
         }
 
-        return zip
+        zip.finish()
+        zip.flush()
+    }
+
+    fun buildToFile(file: File) {
+        file.parentFile?.mkdirs()
+        file.outputStream().buffered().use { buildTo(it) }
     }
 
     private fun resolveChapters(): List<ResolvedChapter> {
@@ -511,10 +503,68 @@ class EpubBuilder @JvmOverloads constructor(
         return outBody.html()
     }
 
-    private fun ensureParentDir(zip: ZipEncoder, fullPath: String) {
+    private fun ensureParentDir(zip: ZipOutputStream, createdDirs: MutableSet<String>, fullPath: String) {
         val slash = fullPath.lastIndexOf('/')
         if (slash > 0) {
-            zip.mkdir(fullPath.substring(0, slash))
+            ensureDirs(zip, createdDirs, fullPath.substring(0, slash))
+        }
+    }
+
+    private fun ensureDirs(zip: ZipOutputStream, createdDirs: MutableSet<String>, dirPath: String) {
+        val prefix = StringBuilder()
+        for (segment in dirPath.split('/')) {
+            if (segment.isEmpty()) continue
+            prefix.append(segment).append('/')
+            val entryName = prefix.toString()
+            if (createdDirs.add(entryName)) {
+                val entry = ZipEntry(entryName).apply {
+                    method = ZipEntry.STORED
+                    size = 0L
+                    compressedSize = 0L
+                    crc = 0L
+                    timeLocal = FIXED_ZIP_TIME
+                    extra = null
+                }
+                zip.putNextEntry(entry)
+                zip.closeEntry()
+            }
+        }
+    }
+
+    private fun writeStoredEntry(zip: ZipOutputStream, path: String, bytes: ByteArray) {
+        val crc = CRC32().apply { update(bytes) }.value
+        val entry = ZipEntry(path).apply {
+            method = ZipEntry.STORED
+            size = bytes.size.toLong()
+            compressedSize = bytes.size.toLong()
+            this.crc = crc
+            timeLocal = FIXED_ZIP_TIME
+            extra = null
+        }
+        zip.putNextEntry(entry)
+        zip.write(bytes)
+        zip.closeEntry()
+    }
+
+    private fun writeDeflatedEntry(zip: ZipOutputStream, path: String, bytes: ByteArray) {
+        val entry = ZipEntry(path).apply {
+            method = ZipEntry.DEFLATED
+            timeLocal = FIXED_ZIP_TIME
+        }
+        zip.putNextEntry(entry)
+        zip.write(bytes)
+        zip.closeEntry()
+    }
+
+    private fun writeTextEntry(zip: ZipOutputStream, path: String, content: String) {
+        writeDeflatedEntry(zip, path, content.toByteArray(Charsets.UTF_8))
+    }
+
+    private fun writeMediaEntry(zip: ZipOutputStream, path: String, bytes: ByteArray, mediaType: String) {
+        if (isPrecompressedMediaType(mediaType)) {
+            writeStoredEntry(zip, path, bytes)
+        } else {
+            writeDeflatedEntry(zip, path, bytes)
         }
     }
 
@@ -618,6 +668,23 @@ class EpubBuilder @JvmOverloads constructor(
 
         private val MODIFIED_FORMATTER: DateTimeFormatter =
             DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss'Z'")
+
+        private val FIXED_ZIP_TIME: LocalDateTime = LocalDateTime.of(2000, 1, 1, 0, 0)
+
+        private val STORED_IMAGE_MEDIA_TYPES = setOf(
+            "image/jpeg",
+            "image/png",
+            "image/gif",
+            "image/webp",
+            "image/avif",
+        )
+
+        private fun isPrecompressedMediaType(mediaType: String): Boolean {
+            val lower = mediaType.lowercase()
+            return lower in STORED_IMAGE_MEDIA_TYPES ||
+                lower.startsWith("audio/") ||
+                lower.startsWith("video/")
+        }
 
         private val BLANK_LINE_REGEX = Regex("""\n\s*\n+""")
 

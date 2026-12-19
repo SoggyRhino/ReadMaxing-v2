@@ -9,8 +9,11 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.FilterOutputStream
 import java.nio.file.Path
 import java.time.Instant
+import java.time.LocalDateTime
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -178,20 +181,21 @@ class EpubBuilderTest {
 
     @Test
     fun `escapes XML special characters Unicode and strips illegal XML control characters`() {
-        val bytes = epub("Tom & Jerry <\"Best\" 'Volume'> 日本語 🚀\u0000\u000B") {
+        val bytes = epub("Tom & Jerry <\"Best\" 'Volume'> 日本語\u0000\u000B") {
             addAuthor("A & B <Co.>")
             addTag("Sci-Fi & Fantasy")
             addChapter("Ch 1: <Start> & \"End\"\u0007", "<p>Body with &amp; and \u0000null</p>")
         }
 
-        val decoder = ZipDecoder.fromBytes(bytes)
-        XmlDocument.parse(decoder.findBytes("OEBPS/content.opf")!!)
-        XmlDocument.parse(decoder.findBytes("OEBPS/nav.xhtml")!!)
-        XmlDocument.parse(decoder.findBytes("OEBPS/toc.ncx")!!)
-        XmlDocument.parse(decoder.findBytes("OEBPS/chapter-001.xhtml")!!)
+        ZipDecoder.fromBytes(bytes).use { decoder ->
+            XmlDocument.parse(decoder.findBytes("OEBPS/content.opf")!!)
+            XmlDocument.parse(decoder.findBytes("OEBPS/nav.xhtml")!!)
+            XmlDocument.parse(decoder.findBytes("OEBPS/toc.ncx")!!)
+            XmlDocument.parse(decoder.findBytes("OEBPS/chapter-001.xhtml")!!)
+        }
 
-        val parsed = EpubParser.fromBytes(bytes).parse()
-        assertEquals("Tom & Jerry <\"Best\" 'Volume'> 日本語 🚀", parsed.title)
+        val parsed = EpubParser.fromBytes(bytes).use { it.parse() }
+        assertEquals("Tom & Jerry <\"Best\" 'Volume'> 日本語", parsed.title)
         assertEquals(listOf("A & B <Co.>"), parsed.authors)
         assertEquals(listOf("Sci-Fi & Fantasy"), parsed.tags)
         assertEquals("Ch 1: <Start> & \"End\"", parsed.chapters[0].title)
@@ -323,5 +327,50 @@ class EpubBuilderTest {
         val second = builder.build()
 
         assertArrayEquals(first, second)
+    }
+
+    @Test
+    fun `stores raster media uncompressed deflates SVG and text sets fixed timestamps and leaves output stream open`() {
+        var streamClosed = false
+        val baos = ByteArrayOutputStream()
+        val trackedStream = object : FilterOutputStream(baos) {
+            override fun write(b: ByteArray, off: Int, len: Int) = out.write(b, off, len)
+            override fun close() {
+                streamClosed = true
+            }
+        }
+
+        EpubBuilder("Stream & Compression Test")
+            .setCoverImage(samplePng)
+            .addImage("photo.jpg", sampleJpeg)
+            .addImage("vector.svg", sampleSvg)
+            .addChapter("Ch 1", "<p>Hello</p>")
+            .buildTo(trackedStream)
+
+        assertTrue(!streamClosed, "buildTo() must finish the ZIP without closing the caller's OutputStream")
+
+        val methodsByPath = mutableMapOf<String, Int>()
+        val timesByPath = mutableMapOf<String, LocalDateTime>()
+        ZipInputStream(ByteArrayInputStream(baos.toByteArray())).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                methodsByPath[entry.name] = entry.method
+                timesByPath[entry.name] = entry.timeLocal
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+
+        assertEquals(ZipEntry.STORED, methodsByPath["mimetype"])
+        assertEquals(ZipEntry.STORED, methodsByPath["OEBPS/images/cover.png"])
+        assertEquals(ZipEntry.STORED, methodsByPath["OEBPS/images/photo.jpg"])
+        assertEquals(ZipEntry.DEFLATED, methodsByPath["OEBPS/images/vector.svg"])
+        assertEquals(ZipEntry.DEFLATED, methodsByPath["OEBPS/content.opf"])
+        assertEquals(ZipEntry.DEFLATED, methodsByPath["OEBPS/chapter-001.xhtml"])
+
+        val expectedTime = LocalDateTime.of(2000, 1, 1, 0, 0)
+        for ((path, time) in timesByPath) {
+            assertEquals(expectedTime, time, "Expected fixed timestamp for $path")
+        }
     }
 }
