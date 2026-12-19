@@ -109,6 +109,14 @@ gen-bootstrap:
 cli-install:
     uv --directory apps/cli sync
 
+# Run Python CLI unit tests
+cli-test:
+    uv --directory apps/cli run --extra dev pytest -v
+
+# Run shared Python edge-client unit tests
+edge-client-test:
+    uv --directory packages/edge-client run --extra dev pytest -v
+
 # Run the Python worker node
 worker *args:
     uv --directory apps/worker run python main.py {{args}}

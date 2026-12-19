@@ -22,3 +22,7 @@ package = false
 
 [tool.uv.sources]
 readmaxing-edge-client = { path = "../../packages/edge-client", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

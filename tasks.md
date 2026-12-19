@@ -86,7 +86,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - Move `epub-cli` orchestration out of `apps/cli/api/novels.py` into `integrations/epub_cli.py` with source-mtime rebuild check; replace hand-rolled QR renderer with `segno.terminal(compact=True)`; use `questionary` `validate=` callbacks + `Rich` tables.
 - [x] **T4.5 `feat(cli): expose missing Edge endpoints (auth, ai, chapters, audio, failures) & drop AI stub`**
   - Add `auth tokens/revoke/me`, `ai generate/run/cache-clear`, `novel chapters/audio/delete`, `stage list --type`, and `work failures`.
-- [ ] **T4.6 `test(cli): add Typer CliRunner unit test suite and just cli-test recipe`**
+- [x] **T4.6 `test(cli): add Typer CliRunner unit test suite and just cli-test recipe`**
   - Test non-TTY flags (`--help`, `--yes`, `--json`), pagination across pages, `epub-cli` fixtures, and error paths.
 
 ---
