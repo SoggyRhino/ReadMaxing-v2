@@ -76,7 +76,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 
 ## Track 4 — Shared Python Client & CLI Rewrite (`packages/edge-client` + `apps/cli`)
 
-- [ ] **T4.1 `feat(python): extract shared Edge HTTP client and dotenv config package`**
+- [x] **T4.1 `feat(python): extract shared Edge HTTP client and dotenv config package`**
   - Create a small `packages/edge-client/` (`httpx` + `python-dotenv`) supporting JSON + binary streaming, `TimeoutError` wrapping, `429 Retry-After`, URL encoding, and `paginate()`.
 - [ ] **T4.2 `refactor(worker): switch apps/worker to shared edge-client`**
   - Delete duplicate `urllib` & `.env.local` parsing from `apps/worker/client.py` and `apps/worker/main.py`.
