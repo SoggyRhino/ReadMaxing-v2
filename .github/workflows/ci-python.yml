@@ -1,0 +1,50 @@
+name: Python CI
+
+on:
+  pull_request:
+    paths:
+      - "packages/edge-client/**"
+      - "apps/worker/**"
+      - "apps/cli/**"
+      - "infra/oracle/*.py"
+      - ".github/workflows/ci-python.yml"
+  push:
+    branches: [master, main]
+    paths:
+      - "packages/edge-client/**"
+      - "apps/worker/**"
+      - "apps/cli/**"
+      - "infra/oracle/*.py"
+      - ".github/workflows/ci-python.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-python-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "**/pyproject.toml"
+
+      - name: Test edge-client
+        run: uv --directory packages/edge-client run --extra dev pytest -v
+
+      - name: Test worker
+        run: uv --directory apps/worker run python -m unittest discover -s tests -v
+
+      - name: Test CLI
+        run: uv --directory apps/cli run --extra dev pytest -v
+
+      - name: Test Oracle deploy scripts
+        run: python3 -m unittest discover -s infra/oracle -p "test_*.py" -v

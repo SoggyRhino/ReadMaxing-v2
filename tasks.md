@@ -122,7 +122,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - Run worker as dedicated non-sudo `readmaxing` user with `NoNewPrivileges=true`, `ProtectSystem=strict`, `PrivateTmp=true`, `TimeoutStopSec=600`, `StartLimitBurst`, and journald size caps; fix `sudo tee` → `chmod 600` secret race, validate `--service-name`, and stop silently reusing VM #1's token from `.env.local`.
 - [x] **T6.3 `refactor(infra): move OS/systemd provisioning into cloud-init and shrink deploy_worker.py`**
   - Make deploys atomic (stage release dir → test → symlink swap → restart); drop dead `dnf`/`yum` branches; clean up `.justfile`'s 500-char inline `python -c` recipes (`ssh` key support, remove dead `tf-env`).
-- [ ] **T6.4 `ci: add GitHub Actions workflow for Edge, Worker, CLI, Gradle, and Terraform`**
+- [x] **T6.4 `ci: add GitHub Actions workflow for Edge, Worker, CLI, Gradle, and Terraform`**
   - Run `edge check/test`, `worker-test`, `cli-test`, `gradlew test`, and `terraform fmt/validate` on PRs.
 
 ---

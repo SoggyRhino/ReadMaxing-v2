@@ -1,0 +1,39 @@
+name: Edge CI
+
+on:
+  pull_request:
+    paths:
+      - "apps/edge/**"
+      - ".github/workflows/ci-edge.yml"
+  push:
+    branches: [master, main]
+    paths:
+      - "apps/edge/**"
+      - ".github/workflows/ci-edge.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-edge-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  edge:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/edge
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/edge/package-lock.json
+
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
