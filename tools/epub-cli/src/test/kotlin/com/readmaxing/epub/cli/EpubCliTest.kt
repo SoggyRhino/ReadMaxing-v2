@@ -22,19 +22,20 @@ class EpubCliTest {
     @Test
     fun `build subcommand creates EPUB from stdin JSON and parse subcommand reads it back`(@TempDir tempDir: Path) {
         val outEpub = tempDir.resolve("built.epub").toFile()
+        val parsedJsonFile = tempDir.resolve("parsed.json").toFile()
         val coverB64 = Base64.getEncoder().encodeToString(samplePng)
         val inputJson = """
             {
               "title": "CLI Built Novel",
               "authors": ["Author A", "Author B"],
               "tags": ["Fantasy", "Action"],
-              "coverImage": {
-                "bytesBase64": "$coverB64",
-                "mediaType": "image/png"
+              "cover_image": {
+                "bytes_base64": "$coverB64",
+                "media_type": "image/png"
               },
               "chapters": [
-                { "chapterTitle": "Prologue", "content": "<p>HTML intro</p>" },
-                { "chapterTitle": "Chapter 1", "content": "First plain para.\n\nSecond plain para.", "plainText": true }
+                { "chapter_title": "Prologue", "content": "<p>HTML intro</p>" },
+                { "chapter_title": "Chapter 1", "content": "First plain para.\n\nSecond plain para.", "plain_text": true }
               ]
             }
         """.trimIndent()
@@ -45,16 +46,19 @@ class EpubCliTest {
         val buildResult = buildCli.test(listOf("build", "--out", outEpub.absolutePath))
         assertEquals(0, buildResult.statusCode, buildResult.stderr)
         assertTrue(outEpub.isFile)
+        assertTrue("\"size_bytes\"" in buildResult.stdout)
 
-        val buildOutput = createGson().fromJson(buildResult.stdout, BuildOutput::class.java)
+        val buildOutput = cliJson.decodeFromString<BuildOutput>(buildResult.stdout)
         assertEquals("CLI Built Novel", buildOutput.title)
         assertEquals(2, buildOutput.chapterCount)
         assertTrue(buildOutput.sizeBytes > 0)
 
-        // Parse back via `parse` subcommand
+        // Parse back via `parse` subcommand to stdout
         val parseResult = EpubCliCommand().test(listOf("parse", outEpub.absolutePath))
         assertEquals(0, parseResult.statusCode, parseResult.stderr)
-        val parsedOutput = createGson().fromJson(parseResult.stdout, NovelOutput::class.java)
+        assertTrue("\"chapter_number\"" in parseResult.stdout)
+        assertTrue("\"raw_content\"" in parseResult.stdout)
+        val parsedOutput = cliJson.decodeFromString<NovelOutput>(parseResult.stdout)
         assertEquals("CLI Built Novel", parsedOutput.title)
         assertEquals(listOf("Author A", "Author B"), parsedOutput.authors)
         assertEquals(listOf("Fantasy", "Action"), parsedOutput.tags)
@@ -64,6 +68,14 @@ class EpubCliTest {
         assertEquals("Chapter 1", parsedOutput.chapters[1].chapterTitle)
         assertTrue(parsedOutput.chapters[1].rawContent.contains("<p>First plain para.</p>"))
         assertTrue(parsedOutput.chapters[1].rawContent.contains("<p>Second plain para.</p>"))
+
+        // Parse back via `parse --out` (streamed directly to file)
+        val parseToFileResult = EpubCliCommand().test(
+            listOf("parse", outEpub.absolutePath, "--out", parsedJsonFile.absolutePath),
+        )
+        assertEquals(0, parseToFileResult.statusCode, parseToFileResult.stderr)
+        val fromFile = cliJson.decodeFromString<NovelOutput>(parsedJsonFile.readText(StandardCharsets.UTF_8))
+        assertEquals(parsedOutput, fromFile)
 
         // Verify cover image round-tripped
         Epub.open(outEpub).use { book ->
@@ -83,7 +95,7 @@ class EpubCliTest {
             listOf("build", "--input", jsonFile.absolutePath, "--out", outEpub.absolutePath),
         )
         assertEquals(1, result.statusCode)
-        val err = createGson().fromJson(result.stderr, ErrorOutput::class.java)
+        val err = cliJson.decodeFromString<ErrorOutput>(result.stderr)
         assertTrue(err.error.contains("at least one chapter"))
     }
 

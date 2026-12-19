@@ -103,14 +103,14 @@ def test_novel_create_and_download_with_epub_cli_fixtures(
                         "authors": ["Alice"],
                         "tags": ["sci-fi"],
                         "hash": "abc123",
-                        "chapters": [{"chapterNumber": 1, "chapterTitle": "Chapter One", "rawContent": "<p>Hello</p>"}],
+                        "chapters": [{"chapter_number": 1, "chapter_title": "Chapter One", "raw_content": "<p>Hello</p>"}],
                     },
                 )
                 return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
             case "build":
                 out_idx = cmd.index("--out") + 1
                 Path(cmd[out_idx]).write_bytes(b"EPUB-BYTES")
-                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"sizeBytes": 10}), stderr="")
+                return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps({"size_bytes": 10}), stderr="")
             case _:
                 return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="unknown")
 

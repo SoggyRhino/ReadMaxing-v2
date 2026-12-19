@@ -235,9 +235,9 @@ def build_epub_payload_from_download(
         is_plain = plain_text if plain_text is not None else (not _looks_like_html(content))
         chapters_out.append(
             {
-                "chapterTitle": ch_title,
+                "chapter_title": ch_title,
                 "content": content,
-                "plainText": is_plain,
+                "plain_text": is_plain,
             },
         )
 

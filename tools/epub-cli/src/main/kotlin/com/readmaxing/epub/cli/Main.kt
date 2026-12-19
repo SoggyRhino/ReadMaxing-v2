@@ -10,21 +10,27 @@ import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.required
 import com.github.ajalt.clikt.parameters.types.file
-import com.google.gson.Gson
-import com.google.gson.GsonBuilder
 import com.readmaxing.epub.Epub
 import com.readmaxing.epub.EpubBuilder
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 import java.io.File
 import java.io.InputStream
-import java.nio.charset.StandardCharsets
 import java.util.Base64
 
+@Serializable
 data class ChapterOutput(
-    val chapterNumber: Int,
-    val chapterTitle: String?,
-    val rawContent: String,
+    @SerialName("chapter_number") val chapterNumber: Int,
+    @SerialName("chapter_title") val chapterTitle: String? = null,
+    @SerialName("raw_content") val rawContent: String,
 )
 
+@Serializable
 data class NovelOutput(
     val title: String,
     val authors: List<String>,
@@ -33,60 +39,64 @@ data class NovelOutput(
     val chapters: List<ChapterOutput>,
 )
 
+@Serializable
 data class BuildCoverInput(
-    val bytesBase64: String? = null,
-    val filePath: String? = null,
-    val mediaType: String? = null,
-    val fileName: String? = null,
+    @SerialName("bytes_base64") val bytesBase64: String? = null,
+    @SerialName("file_path") val filePath: String? = null,
+    @SerialName("media_type") val mediaType: String? = null,
+    @SerialName("file_name") val fileName: String? = null,
 )
 
+@Serializable
 data class BuildImageInput(
     val path: String? = null,
-    val bytesBase64: String? = null,
-    val filePath: String? = null,
-    val mediaType: String? = null,
+    @SerialName("bytes_base64") val bytesBase64: String? = null,
+    @SerialName("file_path") val filePath: String? = null,
+    @SerialName("media_type") val mediaType: String? = null,
 )
 
+@Serializable
 data class BuildChapterInput(
-    val title: String? = null,
-    val chapterTitle: String? = null,
-    val chapter_title: String? = null,
-    val content: String? = null,
-    val rawContent: String? = null,
-    val raw_content: String? = null,
-    val fileName: String? = null,
-    val plainText: Boolean = false,
+    @SerialName("chapter_title") val chapterTitle: String = "",
+    val content: String,
+    @SerialName("file_name") val fileName: String? = null,
+    @SerialName("plain_text") val plainText: Boolean = false,
 )
 
+@Serializable
 data class BuildNovelInput(
-    val title: String? = null,
-    val authors: List<String>? = null,
-    val tags: List<String>? = null,
+    val title: String,
+    val authors: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
     val language: String? = null,
     val identifier: String? = null,
     val description: String? = null,
     val publisher: String? = null,
     val stylesheet: String? = null,
-    val coverImage: BuildCoverInput? = null,
-    val images: List<BuildImageInput>? = null,
-    val chapters: List<BuildChapterInput>? = null,
+    @SerialName("cover_image") val coverImage: BuildCoverInput? = null,
+    val images: List<BuildImageInput> = emptyList(),
+    val chapters: List<BuildChapterInput> = emptyList(),
 )
 
+@Serializable
 data class BuildOutput(
-    val outputPath: String,
+    @SerialName("output_path") val outputPath: String,
     val title: String,
-    val chapterCount: Int,
-    val sizeBytes: Long,
+    @SerialName("chapter_count") val chapterCount: Int,
+    @SerialName("size_bytes") val sizeBytes: Long,
 )
 
+@Serializable
 data class ErrorOutput(
     val error: String,
 )
 
-internal fun createGson(): Gson = GsonBuilder()
-    .disableHtmlEscaping()
-    .serializeNulls()
-    .create()
+@OptIn(ExperimentalSerializationApi::class)
+internal val cliJson: Json = Json {
+    encodeDefaults = true
+    explicitNulls = true
+    ignoreUnknownKeys = true
+}
 
 class EpubCliCommand(
     stdinProvider: () -> InputStream = { System.`in` },
@@ -115,10 +125,10 @@ class ParseCommand : CliktCommand(name = "parse") {
         help = "Write parsed JSON to this file instead of stdout",
     ).file(canBeDir = false)
 
-    private val gson = createGson()
-
+    @OptIn(ExperimentalSerializationApi::class)
     override fun run() {
         val payload = try {
+            // Epub.open() keeps resources lazy, so image bytes are never read during `parse`.
             Epub.open(epubFile, simplifyHtml = simplifyHtml).use { book ->
                 NovelOutput(
                     title = book.title,
@@ -136,23 +146,24 @@ class ParseCommand : CliktCommand(name = "parse") {
             }
         } catch (err: Exception) {
             val message = err.message?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
-            echo(gson.toJson(ErrorOutput(error = message)), err = true)
+            echo(cliJson.encodeToString(ErrorOutput(error = message)), err = true)
             throw ProgramResult(1)
         }
 
-        val json = gson.toJson(payload)
         val destination = outFile
         if (destination != null) {
             try {
                 destination.parentFile?.mkdirs()
-                destination.writeText(json, StandardCharsets.UTF_8)
+                destination.outputStream().buffered().use { out ->
+                    cliJson.encodeToStream(payload, out)
+                }
             } catch (err: Exception) {
                 val message = err.message?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
-                echo(gson.toJson(ErrorOutput(error = "Failed to write output file: $message")), err = true)
+                echo(cliJson.encodeToString(ErrorOutput(error = "Failed to write output file: $message")), err = true)
                 throw ProgramResult(1)
             }
         } else {
-            echo(json)
+            echo(cliJson.encodeToString(payload))
         }
     }
 }
@@ -172,38 +183,37 @@ class BuildCommand(
         help = "Destination path for the generated .epub file",
     ).file(canBeDir = false).required()
 
-    private val gson = createGson()
-
+    @OptIn(ExperimentalSerializationApi::class)
     override fun run() {
         val result = try {
-            val rawJson = readInputJson()
-            val input = gson.fromJson(rawJson, BuildNovelInput::class.java)
-                ?: throw IllegalArgumentException("Input JSON payload must be an object.")
+            val input = openInputStream().buffered().use { stream ->
+                cliJson.decodeFromStream<BuildNovelInput>(stream)
+            }
             buildEpubFromInput(input, outFile)
         } catch (err: Exception) {
             val message = err.message?.takeIf { it.isNotBlank() } ?: err.javaClass.simpleName
-            echo(gson.toJson(ErrorOutput(error = message)), err = true)
+            echo(cliJson.encodeToString(ErrorOutput(error = message)), err = true)
             throw ProgramResult(1)
         }
 
-        echo(gson.toJson(result))
+        echo(cliJson.encodeToString(result))
     }
 
-    private fun readInputJson(): String {
+    private fun openInputStream(): InputStream {
         val path = inputPath?.trim()
         if (path.isNullOrEmpty() || path == "-") {
-            return stdinProvider().bufferedReader(StandardCharsets.UTF_8).readText()
+            return stdinProvider()
         }
         val file = File(path)
         if (!file.isFile) {
             throw IllegalArgumentException("Input JSON file not found: ${file.absolutePath}")
         }
-        return file.readText(StandardCharsets.UTF_8)
+        return file.inputStream()
     }
 }
 
 internal fun buildEpubFromInput(input: BuildNovelInput, outFile: File): BuildOutput {
-    val title = input.title?.trim().orEmpty()
+    val title = input.title.trim()
     val builder = EpubBuilder(title).apply {
         input.identifier?.takeIf { it.isNotBlank() }?.let { identifier = it }
         input.language?.takeIf { it.isNotBlank() }?.let { language = it }
@@ -212,18 +222,18 @@ internal fun buildEpubFromInput(input: BuildNovelInput, outFile: File): BuildOut
         input.stylesheet?.let { stylesheet = it }
     }
 
-    input.authors.orEmpty()
+    input.authors
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .forEach(builder::author)
 
-    input.tags.orEmpty()
+    input.tags
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .forEach(builder::tag)
 
     input.coverImage?.let { cover ->
-        val coverBytes = resolveBinaryBytes(cover.bytesBase64, cover.filePath, "coverImage")
+        val coverBytes = resolveBinaryBytes(cover.bytesBase64, cover.filePath, "cover_image")
         val fileName = cover.fileName?.takeIf { it.isNotBlank() }
             ?: cover.filePath?.let { File(it).name }
         builder.cover(
@@ -233,11 +243,11 @@ internal fun buildEpubFromInput(input: BuildNovelInput, outFile: File): BuildOut
         )
     }
 
-    input.images.orEmpty().forEach { img ->
+    input.images.forEach { img ->
         val imgBytes = resolveBinaryBytes(img.bytesBase64, img.filePath, "image")
         val path = img.path?.takeIf { it.isNotBlank() }
             ?: img.filePath?.let { File(it).name }
-            ?: throw IllegalArgumentException("Each image must specify 'path' or 'filePath'.")
+            ?: throw IllegalArgumentException("Each image must specify 'path' or 'file_path'.")
         builder.image(
             path = path,
             bytes = imgBytes,
@@ -245,16 +255,12 @@ internal fun buildEpubFromInput(input: BuildNovelInput, outFile: File): BuildOut
         )
     }
 
-    val chapters = input.chapters.orEmpty()
-    chapters.forEach { ch ->
-        val chTitle = ch.title ?: ch.chapterTitle ?: ch.chapter_title ?: ""
-        val chContent = ch.content ?: ch.rawContent ?: ch.raw_content
-            ?: throw IllegalArgumentException("Each chapter must provide 'content' or 'rawContent'.")
+    input.chapters.forEach { ch ->
         val fileName = ch.fileName?.takeIf { it.isNotBlank() }
         if (ch.plainText) {
-            builder.textChapter(title = chTitle, plainText = chContent, fileName = fileName)
+            builder.textChapter(title = ch.chapterTitle, plainText = ch.content, fileName = fileName)
         } else {
-            builder.chapter(title = chTitle, content = chContent, fileName = fileName)
+            builder.chapter(title = ch.chapterTitle, content = ch.content, fileName = fileName)
         }
     }
 
@@ -263,7 +269,7 @@ internal fun buildEpubFromInput(input: BuildNovelInput, outFile: File): BuildOut
     return BuildOutput(
         outputPath = outFile.absolutePath,
         title = title,
-        chapterCount = chapters.size,
+        chapterCount = input.chapters.size,
         sizeBytes = outFile.length(),
     )
 }
@@ -283,7 +289,7 @@ private fun resolveBinaryBytes(
         }
         return file.readBytes()
     }
-    throw IllegalArgumentException("$label must provide 'bytesBase64' or 'filePath'.")
+    throw IllegalArgumentException("$label must provide 'bytes_base64' or 'file_path'.")
 }
 
 internal fun normalizeCliArgs(args: Array<String>): Array<String> {

@@ -280,7 +280,7 @@ def download_cmd(
             destination,
             on_build_start=lambda: state.err_console.print("Building :tools:epub-cli (installDist)..."),
         )
-        size_bytes = int(result.get("sizeBytes") or destination.stat().st_size)
+        size_bytes = int(result.get("size_bytes") or result.get("sizeBytes") or destination.stat().st_size)
 
     if state.as_json:
         state.print_json(

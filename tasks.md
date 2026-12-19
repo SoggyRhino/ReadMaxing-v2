@@ -107,7 +107,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
   - Replace the 815-line Java-style `packages/epub/src/main/kotlin/com/readmaxing/epub/EpubBuilder.kt` and asymmetric `Novel` with a symmetric `EpubBook : Closeable` + `EpubMetadata` + lazy `EpubResource(href, mediaType, properties, openStream)`.
 - [x] **T5.7 `fix(epub): simplify HtmlSimplifier, fix whitespace/block bugs, add preserveIds & fragment mode`**
   - Collapse the 3 duplicated walkers in `packages/epub/src/main/kotlin/com/readmaxing/epub/HtmlSimplifier.kt`, fix `<td>`/`<li>`/`<br>`/`\u3000` spacing bugs, add `preserveIds` (for footnotes & SMIL), and default to body fragments instead of `<html><head></head><body>` boilerplate.
-- [ ] **T5.8 `refactor(epub-cli): migrate to kotlinx.serialization (snake_case) and streaming I/O`**
+- [x] **T5.8 `refactor(epub-cli): migrate to kotlinx.serialization (snake_case) and streaming I/O`**
   - Replace Gson in `tools/epub-cli/src/main/kotlin/com/readmaxing/epub/cli/Main.kt` (removing the 6-field `BuildChapterInput` hack and null-safety crashes), standardize on `snake_case`, stream stdin/output file directly, and skip reading image bytes on `parse`.
 - [ ] **T5.9 `feat(epub): add EPUB 3 Media Overlays (SMIL) and audio resource support`**
   - Leverage `EpubResource` + preserved `id`s to read/write `application/smil+xml` and audio tracks cleanly for Android audiobook sync.
