@@ -3,13 +3,69 @@ package_update: true
 packages:
   - ca-certificates
   - curl
+  - ffmpeg
   - git
   - jq
   - unzip
 
+write_files:
+  - path: /etc/systemd/journald.conf.d/readmaxing.conf
+    permissions: "0644"
+    content: |
+      [Journal]
+      SystemMaxUse=200M
+      MaxRetentionSec=14day
+
+  - path: /etc/systemd/system/readmaxing-worker.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=ReadMaxing Worker Node
+      After=network-online.target
+      Wants=network-online.target
+      StartLimitIntervalSec=300
+      StartLimitBurst=5
+
+      [Service]
+      Type=simple
+      User=readmaxing
+      Group=readmaxing
+      WorkingDirectory=/opt/readmaxing-worker/current
+      Environment=HOME=/var/lib/readmaxing
+      EnvironmentFile=/etc/readmaxing-worker.env
+      ExecStart=/opt/readmaxing-worker/current/.venv/bin/python /opt/readmaxing-worker/current/main.py --models-dir /opt/readmaxing-worker/models --poll-interval 5.0 --visibility-timeout 300
+      Restart=always
+      RestartSec=5
+      TimeoutStopSec=600
+      NoNewPrivileges=true
+      ProtectSystem=strict
+      ProtectHome=true
+      PrivateTmp=true
+      ReadWritePaths=/opt/readmaxing-worker/models /var/lib/readmaxing
+      StandardOutput=journal
+      StandardError=journal
+
+      [Install]
+      WantedBy=multi-user.target
+
 runcmd:
   - |
     set -euo pipefail
+    # Create dedicated non-sudo system user and worker directories
+    if ! id -u readmaxing >/dev/null 2>&1; then
+      useradd --system --home-dir /var/lib/readmaxing --create-home --shell /usr/sbin/nologin readmaxing
+    fi
+    mkdir -p /opt/readmaxing-worker/releases /opt/readmaxing-worker/models /var/lib/readmaxing
+    chown -R readmaxing:readmaxing /opt/readmaxing-worker /var/lib/readmaxing
+
+    # Install uv system-wide for worker deployments
+    if ! command -v uv >/dev/null 2>&1; then
+      env UV_INSTALL_DIR=/usr/local/bin curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+    fi
+
+    systemctl restart systemd-journald || true
+    systemctl daemon-reload
+
     # Create a 2G swapfile if none exists (helpful on small/free-tier shapes)
     if ! swapon --show | grep -q '/swapfile'; then
       fallocate -l 2G /swapfile
