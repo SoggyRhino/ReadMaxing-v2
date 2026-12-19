@@ -93,7 +93,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 
 ## Track 5 — Kotlin EPUB Android-Ready Refactor (`packages/epub` & `tools/epub-cli`)
 
-- [ ] **T5.1 `chore(gradle): centralize Maven repos, drop unused kotlin-test & no-op JDK flags, add .justfile recipes`**
+- [x] **T5.1 `chore(gradle): centralize Maven repos, drop unused kotlin-test & no-op JDK flags, add .justfile recipes`**
   - Clean up `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml`, and add `just epub-test` / `just epub-cli-build`.
 - [ ] **T5.2 `refactor(epub): replace eager ZipDecoder with lazy Closeable ZipFile reader`**
   - Eliminate full-archive RAM decompression and ZIP-bomb exposure in `packages/epub/src/main/kotlin/com/readmaxing/epub/zip/ZipDecoder.kt`; stream SHA-256 via `HexFormat`; fix URI resolution (`?query`, root-relative, `%` escaping) and `<meta charset>` sniffing.

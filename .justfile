@@ -3,6 +3,7 @@ set dotenv-filename := ".env.local"
 set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]
 
 tf_dir := "infra/oracle"
+gradlew := if os_family() == "windows" { "./gradlew.bat" } else { "./gradlew" }
 
 # List available recipes
 default:
@@ -132,3 +133,11 @@ worker-bench *args:
 # Initialize Python worker virtual environment in apps/worker/.venv
 worker-install:
     uv --directory apps/worker sync
+
+# Run Kotlin EPUB library and CLI unit tests
+epub-test:
+    {{gradlew}} :packages:epub:test :tools:epub-cli:test
+
+# Build and install the epub-cli distribution
+epub-cli-build:
+    {{gradlew}} :tools:epub-cli:installDist
