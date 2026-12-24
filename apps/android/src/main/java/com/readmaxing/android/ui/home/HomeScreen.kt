@@ -14,21 +14,33 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.PauseCircleOutline
+import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -39,6 +51,7 @@ import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,10 +66,14 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,12 +83,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.readmaxing.android.ui.theme.PitchBlack
 import com.readmaxing.android.ui.theme.ReadMaxingTheme
+import com.readmaxing.android.ui.theme.SageGreen
+import com.readmaxing.android.ui.theme.SubtleDivider
 import com.readmaxing.core.InstanceStatus
 import com.readmaxing.core.InstanceSummary
 import com.readmaxing.core.NovelSummary
@@ -208,12 +231,29 @@ fun HomeScreen(
     onConsumeMessage: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
+    var isSearching by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     var showAddSheet by remember { mutableStateOf(false) }
+    var showCloudSheet by remember { mutableStateOf(false) }
     var showAddServerInstanceDialog by remember { mutableStateOf(false) }
     var showCreatePipelineDialog by remember { mutableStateOf(false) }
     var showCreateStageDialog by remember { mutableStateOf(false) }
+    var actionSheetTarget by remember { mutableStateOf<InstanceSummary?>(null) }
     var removeTarget by remember { mutableStateOf<InstanceSummary?>(null) }
     var deleteNovelTarget by remember { mutableStateOf<InstanceSummary?>(null) }
+
+    val filteredInstances = remember(state.instances, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            state.instances
+        } else {
+            state.instances.filter { inst ->
+                inst.novelTitle.contains(q, ignoreCase = true) ||
+                    (inst.novelAuthor?.contains(q, ignoreCase = true) == true) ||
+                    inst.displayPipelineName.contains(q, ignoreCase = true)
+            }
+        }
+    }
 
     LaunchedEffect(state.userMessage) {
         val msg = state.userMessage
@@ -224,23 +264,69 @@ fun HomeScreen(
     }
 
     Scaffold(
+        containerColor = PitchBlack,
         topBar = {
-            TopAppBar(
-                title = { Text("ReadMaxing") },
-                actions = {
-                    IconButton(onClick = onRefresh, enabled = !state.isRefreshing) {
-                        Icon(Icons.Outlined.Sync, contentDescription = "Sync from Edge")
-                    }
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Outlined.Settings, contentDescription = "Settings")
-                    }
-                },
-            )
-        },
-        floatingActionButton = {
-            FloatingActionButton(onClick = { showAddSheet = true }) {
-                Icon(Icons.Default.Add, contentDescription = "Add novel or instance")
+            if (isSearching) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                    navigationIcon = {
+                        IconButton(
+                            onClick = {
+                                isSearching = false
+                                searchQuery = ""
+                            },
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close search")
+                        }
+                    },
+                    title = {
+                        TextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search novels...") },
+                            singleLine = true,
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                            ),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    },
+                    actions = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                )
+            } else {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                    title = {
+                        Text(
+                            text = "ReadMaxing",
+                            fontWeight = FontWeight.Bold,
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = { isSearching = true }) {
+                            Icon(Icons.Default.Search, contentDescription = "Search novels")
+                        }
+                    },
+                )
             }
+        },
+        bottomBar = {
+            HomeBottomBar(
+                onLibraryClick = {},
+                onCloudClick = { showCloudSheet = true },
+                onAddClick = { showAddSheet = true },
+                onSettingsClick = onOpenSettings,
+                onAccountClick = onOpenSettings,
+            )
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     ) { innerPadding ->
@@ -251,8 +337,9 @@ fun HomeScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            if (state.instances.isEmpty() && !state.isRefreshing) {
+            if (filteredInstances.isEmpty() && !state.isRefreshing) {
                 EmptyLibraryState(
+                    isSearchFiltered = searchQuery.isNotBlank(),
                     hasServerNovels = state.novels.isNotEmpty(),
                     onImportEpub = onRequestImportEpub,
                     onAddFromServer = { showAddServerInstanceDialog = true },
@@ -261,30 +348,141 @@ fun HomeScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 8.dp,
-                        bottom = 88.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(bottom = 24.dp),
                 ) {
                     items(
-                        items = state.instances,
+                        items = filteredInstances,
                         key = { it.instanceKey },
                     ) { instance ->
-                        InstanceCard(
+                        InstanceRow(
                             instance = instance,
                             onClick = { onOpenInstance(instance.instanceKey) },
-                            onExportEpub = { onExportInstance(instance) },
-                            onSetCover = { onSetCover(instance) },
-                            onStartOrResumeCursor = { onStartOrResumeCursor(instance.instanceKey) },
-                            onStopCursor = { onStopCursor(instance.instanceKey) },
-                            onRemoveInstance = { removeTarget = instance },
-                            onDeleteNovelFromServer = { deleteNovelTarget = instance },
+                            onLongClick = { actionSheetTarget = instance },
+                        )
+                        HorizontalDivider(
+                            color = SubtleDivider,
+                            modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
                 }
+            }
+        }
+    }
+
+    val longPressed = actionSheetTarget
+    if (longPressed != null) {
+        ModalBottomSheet(onDismissRequest = { actionSheetTarget = null }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 24.dp),
+            ) {
+                Text(
+                    text = longPressed.novelTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+                ListItem(
+                    headlineContent = { Text("Export EPUB") },
+                    leadingContent = { Icon(Icons.Outlined.Download, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        actionSheetTarget = null
+                        onExportInstance(longPressed)
+                    },
+                )
+                ListItem(
+                    headlineContent = { Text("Set Cover Image") },
+                    leadingContent = { Icon(Icons.Outlined.Image, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        actionSheetTarget = null
+                        onSetCover(longPressed)
+                    },
+                )
+                if (!longPressed.isRaw) {
+                    if (longPressed.status == InstanceStatus.ACTIVE) {
+                        ListItem(
+                            headlineContent = { Text("Stop Processing") },
+                            leadingContent = { Icon(Icons.Outlined.PauseCircleOutline, contentDescription = null) },
+                            modifier = Modifier.clickable {
+                                actionSheetTarget = null
+                                onStopCursor(longPressed.instanceKey)
+                            },
+                        )
+                    } else {
+                        ListItem(
+                            headlineContent = {
+                                Text(if (longPressed.cursorId == null) "Re-create Cursor" else "Start Processing")
+                            },
+                            leadingContent = { Icon(Icons.Outlined.PlayCircleOutline, contentDescription = null) },
+                            modifier = Modifier.clickable {
+                                actionSheetTarget = null
+                                onStartOrResumeCursor(longPressed.instanceKey)
+                            },
+                        )
+                    }
+                }
+                HorizontalDivider()
+                ListItem(
+                    headlineContent = { Text("Remove Instance") },
+                    leadingContent = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        actionSheetTarget = null
+                        removeTarget = longPressed
+                    },
+                )
+                ListItem(
+                    headlineContent = {
+                        Text("Delete Novel on Server", color = MaterialTheme.colorScheme.error)
+                    },
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteForever,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    },
+                    modifier = Modifier.clickable {
+                        actionSheetTarget = null
+                        deleteNovelTarget = longPressed
+                    },
+                )
+            }
+        }
+    }
+
+    if (showCloudSheet) {
+        val activeCount = state.instances.count { it.status == InstanceStatus.ACTIVE }
+        val queuedCount = state.instances.count { it.status == InstanceStatus.PENDING }
+        val inFlightTotal = state.instances.sumOf { it.edgeInFlightChapters }
+        ModalBottomSheet(onDismissRequest = { showCloudSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Cloudflare Edge Status", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Active cursors: $activeCount · Queued: $queuedCount · In-flight chapters: $inFlightTotal",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Novels: ${state.novels.size} · Pipelines: ${state.pipelines.size}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Button(
+                    onClick = {
+                        showCloudSheet = false
+                        onRefresh()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Sync from Edge now")
+                }
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
@@ -448,7 +646,97 @@ fun HomeScreen(
 }
 
 @Composable
+private fun HomeBottomBar(
+    onLibraryClick: () -> Unit,
+    onCloudClick: () -> Unit,
+    onAddClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+    onAccountClick: () -> Unit,
+) {
+    Surface(
+        color = Color(0xFF0A0A0C),
+        tonalElevation = 0.dp,
+    ) {
+        Column {
+            HorizontalDivider(color = SubtleDivider)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceAround,
+            ) {
+                BottomNavItem(
+                    label = "Library",
+                    icon = Icons.AutoMirrored.Outlined.LibraryBooks,
+                    selected = true,
+                    onClick = onLibraryClick,
+                )
+                BottomNavItem(
+                    label = "Cloud",
+                    icon = Icons.Outlined.Cloud,
+                    selected = false,
+                    onClick = onCloudClick,
+                )
+                FloatingActionButton(
+                    onClick = onAddClick,
+                    shape = CircleShape,
+                    containerColor = SageGreen,
+                    contentColor = Color(0xFF062109),
+                    modifier = Modifier.size(52.dp),
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Add novel, instance, pipeline, or stage")
+                }
+                BottomNavItem(
+                    label = "Settings",
+                    icon = Icons.Outlined.Settings,
+                    selected = false,
+                    onClick = onSettingsClick,
+                )
+                BottomNavItem(
+                    label = "Account",
+                    icon = Icons.Outlined.AccountCircle,
+                    selected = false,
+                    onClick = onAccountClick,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BottomNavItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val tint = if (selected) SageGreen else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = tint,
+        )
+    }
+}
+
+@Composable
 private fun EmptyLibraryState(
+    isSearchFiltered: Boolean,
     hasServerNovels: Boolean,
     onImportEpub: () -> Unit,
     onAddFromServer: () -> Unit,
@@ -467,31 +755,33 @@ private fun EmptyLibraryState(
             Icon(
                 imageVector = Icons.Outlined.AutoStories,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = SageGreen,
                 modifier = Modifier.size(56.dp),
             )
             Text(
-                text = "No novel instances yet",
+                text = if (isSearchFiltered) "No matching novels" else "No novel instances yet",
                 style = MaterialTheme.typography.titleLarge,
                 textAlign = TextAlign.Center,
             )
-            Text(
-                text = "Import an EPUB from your device or attach an existing Cloudflare Edge novel to a pipeline.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Button(onClick = onImportEpub) {
-                Text("Import EPUB")
-            }
-            if (hasServerNovels) {
-                OutlinedButton(onClick = onAddFromServer) {
-                    Text("Add Instance from Server")
+            if (!isSearchFiltered) {
+                Text(
+                    text = "Import an EPUB from your device or attach an existing Cloudflare Edge novel to a pipeline.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Button(onClick = onImportEpub) {
+                    Text("Import EPUB")
                 }
-            } else {
-                TextButton(onClick = onRefresh) {
-                    Text("Sync from Edge")
+                if (hasServerNovels) {
+                    OutlinedButton(onClick = onAddFromServer) {
+                        Text("Add Instance from Server")
+                    }
+                } else {
+                    TextButton(onClick = onRefresh) {
+                        Text("Sync from Edge")
+                    }
                 }
             }
         }
@@ -740,9 +1030,6 @@ private fun CreatePipelineDialog(
     var stageMenuExpanded by remember { mutableStateOf(false) }
 
     val hasTts = selectedSteps.any { it.type == StageType.TTS }
-    val selectableStages = availableStages.filter { stage ->
-        if (hasTts) false else true
-    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -808,7 +1095,7 @@ private fun CreatePipelineDialog(
                     }
                     availableStages.isEmpty() -> {
                         Text(
-                            text = "No stages found on Edge. Create Regex, AI, or TTS stages in the CLI first.",
+                            text = "No stages found on Edge. Create a Regex, AI, or TTS stage first.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -840,7 +1127,7 @@ private fun CreatePipelineDialog(
                                 expanded = stageMenuExpanded,
                                 onDismissRequest = { stageMenuExpanded = false },
                             ) {
-                                selectableStages.forEach { stage ->
+                                availableStages.forEach { stage ->
                                     DropdownMenuItem(
                                         text = { Text("[${stage.type.name}] ${stage.name}") },
                                         onClick = {
@@ -882,18 +1169,15 @@ private fun CreateStageDialog(
     var stageType by remember { mutableStateOf(StageType.REGEX) }
     var name by remember { mutableStateOf("") }
 
-    // Regex fields
     var pattern by remember { mutableStateOf("") }
     var replacement by remember { mutableStateOf("") }
     var flags by remember { mutableStateOf("m") }
 
-    // AI fields
     var provider by remember { mutableStateOf("gemini") }
     var aiModelName by remember { mutableStateOf("gemini-2.5-flash") }
     var systemPrompt by remember { mutableStateOf("") }
     var userPromptTemplate by remember { mutableStateOf("{{text}}") }
 
-    // TTS fields
     var engineId by remember { mutableStateOf("kokoro") }
     var ttsModelName by remember { mutableStateOf("kokoro-v1.0") }
     var audioFormat by remember { mutableStateOf("opus") }
@@ -1095,10 +1379,10 @@ private fun buildExportFileName(instance: InstanceSummary): String {
     return "$safeTitle - $safePipe.epub"
 }
 
-@Preview(name = "Home Screen Populated", showBackground = true)
+@Preview(name = "Home Screen Pitch Black", showBackground = true, backgroundColor = 0xFF000000)
 @Composable
 private fun HomeScreenPreview() {
-    ReadMaxingTheme(dynamicColor = false) {
+    ReadMaxingTheme {
         HomeScreen(
             state = HomeUiState(
                 instances = listOf(
@@ -1110,7 +1394,7 @@ private fun HomeScreenPreview() {
                         totalChapters = 12,
                         localCoverPath = null,
                         pipelineId = "p1",
-                        pipelineName = "Clean + Kokoro Narrator",
+                        pipelineName = "Alice Audiobook",
                         cursorId = "c1",
                         status = InstanceStatus.ACTIVE,
                         seekChapter = 1,
@@ -1123,6 +1407,28 @@ private fun HomeScreenPreview() {
                         lastMode = ReadingMode.TEXT,
                         lastOpenedAt = 100L,
                         updatedAt = 200L,
+                    ),
+                    InstanceSummary(
+                        instanceKey = "n3::p2",
+                        novelId = "n3",
+                        novelTitle = "The Count of Monte Cristo",
+                        novelAuthor = "Alexandre Dumas",
+                        totalChapters = 117,
+                        localCoverPath = null,
+                        pipelineId = "p2",
+                        pipelineName = "Clean + Kokoro Narrator",
+                        cursorId = null,
+                        status = InstanceStatus.COMPLETED,
+                        seekChapter = 1,
+                        edgeCompletedChapters = 117,
+                        edgeInFlightChapters = 0,
+                        cachedTextChapters = 117,
+                        cachedAudioChapters = 117,
+                        lastReadChapter = 32,
+                        lastAudioChapter = null,
+                        lastMode = ReadingMode.TEXT,
+                        lastOpenedAt = 90L,
+                        updatedAt = 180L,
                     ),
                     InstanceSummary(
                         instanceKey = "n2::RAW",
@@ -1140,7 +1446,7 @@ private fun HomeScreenPreview() {
                         edgeInFlightChapters = 0,
                         cachedTextChapters = 48,
                         cachedAudioChapters = 0,
-                        lastReadChapter = null,
+                        lastReadChapter = 12,
                         lastAudioChapter = null,
                         lastMode = ReadingMode.TEXT,
                         lastOpenedAt = null,

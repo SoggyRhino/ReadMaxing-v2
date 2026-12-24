@@ -1,9 +1,13 @@
 package com.readmaxing.android.ui.home
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,210 +17,275 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.outlined.DeleteForever
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.PauseCircleOutline
-import androidx.compose.material.icons.outlined.PlayCircleOutline
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.readmaxing.android.ui.theme.ProcessCyan
 import com.readmaxing.android.ui.theme.ReadMaxingTheme
+import com.readmaxing.android.ui.theme.SageGreen
 import com.readmaxing.core.InstanceStatus
 import com.readmaxing.core.InstanceSummary
 import com.readmaxing.core.ReadingMode
 import java.io.File
 import kotlin.math.abs
 
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-fun InstanceCard(
+fun InstanceRow(
     instance: InstanceSummary,
     onClick: () -> Unit,
-    onExportEpub: () -> Unit,
-    onSetCover: () -> Unit,
-    onStartOrResumeCursor: () -> Unit,
-    onStopCursor: () -> Unit,
-    onRemoveInstance: () -> Unit,
-    onDeleteNovelFromServer: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
+    val hasActiveCursor = !instance.isRaw && instance.cursorId != null
+    val isCompletedWithoutCursor = !hasActiveCursor && (
+        instance.status == InstanceStatus.COMPLETED ||
+            (!instance.isRaw && instance.totalChapters > 0 && instance.cachedTextChapters >= instance.totalChapters)
+        )
 
-    ElevatedCard(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .width(104.dp)
+                .height(154.dp)
+                .clip(RoundedCornerShape(12.dp)),
         ) {
             CoverThumbnail(
                 title = instance.novelTitle,
                 localCoverPath = instance.localCoverPath,
                 modifier = Modifier
-                    .width(56.dp)
-                    .height(84.dp),
+                    .width(104.dp)
+                    .height(154.dp),
             )
 
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Surface(
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 6.dp, bottom = 10.dp),
             ) {
                 Text(
-                    text = instance.novelTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    text = formatPercent(instance.readingProgressFraction),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                 )
+            }
 
-                Text(
-                    text = instance.displayPipelineName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            LinearProgressIndicator(
+                progress = { visualProgress(instance.readingProgressFraction) },
+                color = SageGreen,
+                trackColor = Color.White.copy(alpha = 0.25f),
+                strokeCap = StrokeCap.Butt,
+                drawStopIndicator = {},
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .height(4.dp),
+            )
+        }
 
+        Spacer(modifier = Modifier.width(16.dp))
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .height(154.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = buildReadingSummary(instance),
-                        style = MaterialTheme.typography.labelMedium,
+                        text = instance.novelTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (isCompletedWithoutCursor) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Completed",
+                            tint = SageGreen,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .size(18.dp),
+                        )
+                    }
+                }
+
+                if (!instance.isRaw) {
+                    Text(
+                        text = instance.displayPipelineName,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    StatusBadge(instance = instance)
-                }
 
-                val progress = if (instance.readingProgressFraction > 0f) {
-                    instance.readingProgressFraction
-                } else {
-                    instance.processingProgressFraction
-                }
-
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
-                )
-            }
-
-            Box {
-                IconButton(onClick = { menuExpanded = true }) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "Instance actions",
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Export EPUB") },
-                        leadingIcon = { Icon(Icons.Outlined.Download, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onExportEpub()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Set Cover Image") },
-                        leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onSetCover()
-                        },
-                    )
-                    if (!instance.isRaw) {
-                        if (instance.status == InstanceStatus.ACTIVE) {
-                            DropdownMenuItem(
-                                text = { Text("Stop Processing") },
-                                leadingIcon = {
-                                    Icon(Icons.Outlined.PauseCircleOutline, contentDescription = null)
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onStopCursor()
-                                },
-                            )
-                        } else {
-                            DropdownMenuItem(
-                                text = {
-                                    Text(if (instance.cursorId == null) "Re-create Cursor" else "Start Processing")
-                                },
-                                leadingIcon = {
-                                    Icon(Icons.Outlined.PlayCircleOutline, contentDescription = null)
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onStartOrResumeCursor()
-                                },
-                            )
+                    val tags = remember(instance) { buildPipelineTags(instance) }
+                    if (tags.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(top = 2.dp),
+                        ) {
+                            tags.forEach { tag ->
+                                PipelineTagPill(label = tag.label, icon = tag.icon)
+                            }
                         }
                     }
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text("Remove Instance") },
-                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onRemoveInstance()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "Delete Novel on Server",
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteForever,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onDeleteNovelFromServer()
-                        },
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = buildReadingLabel(instance),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                if (hasActiveCursor) {
+                    AlignedProgressRow(
+                        label = "Process",
+                        valueText = "${instance.edgeCompletedChapters} / ${instance.totalChapters}",
+                        progress = instance.processingProgressFraction,
+                        indicatorColor = ProcessCyan,
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AlignedProgressRow(
+    label: String,
+    valueText: String,
+    progress: Float,
+    indicatorColor: Color,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(54.dp),
+            )
+            LinearProgressIndicator(
+                progress = { visualProgress(progress) },
+                color = indicatorColor,
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                strokeCap = StrokeCap.Round,
+                drawStopIndicator = {},
+                modifier = Modifier
+                    .weight(1f)
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(3.dp)),
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(64.dp),
+            )
+        }
+    }
+}
+
+private data class PipelineTag(
+    val label: String,
+    val icon: ImageVector? = null,
+)
+
+private fun buildPipelineTags(instance: InstanceSummary): List<PipelineTag> {
+    val tags = mutableListOf<PipelineTag>()
+    if (instance.cachedAudioChapters > 0) {
+        tags.add(PipelineTag("Audio (${instance.cachedAudioChapters})", Icons.Outlined.Headphones))
+    }
+    when (instance.status) {
+        InstanceStatus.ACTIVE -> tags.add(PipelineTag("Active"))
+        InstanceStatus.PENDING -> tags.add(PipelineTag("Queued"))
+        InstanceStatus.STOPPED -> tags.add(PipelineTag("Stopped"))
+        InstanceStatus.LOCAL_ONLY -> tags.add(PipelineTag("Local Only"))
+        InstanceStatus.COMPLETED -> if (instance.cachedTextChapters > 0) {
+            tags.add(PipelineTag("Cached"))
+        }
+        InstanceStatus.RAW -> Unit
+    }
+    return tags
+}
+
+@Composable
+private fun PipelineTagPill(
+    label: String,
+    icon: ImageVector? = null,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(999.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -230,7 +299,7 @@ fun CoverThumbnail(
     val coverFile = remember(localCoverPath) {
         localCoverPath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
     }
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(12.dp)
 
     if (coverFile != null) {
         AsyncImage(
@@ -243,14 +312,14 @@ fun CoverThumbnail(
         val initials = remember(title) { buildMonogram(title) }
         val paletteIndex = remember(title) { abs(title.hashCode()) % 3 }
         val containerColor = when (paletteIndex) {
-            0 -> MaterialTheme.colorScheme.primaryContainer
-            1 -> MaterialTheme.colorScheme.secondaryContainer
-            else -> MaterialTheme.colorScheme.tertiaryContainer
+            0 -> Color(0xFF1A241C)
+            1 -> Color(0xFF17222B)
+            else -> Color(0xFF231D29)
         }
         val contentColor = when (paletteIndex) {
-            0 -> MaterialTheme.colorScheme.onPrimaryContainer
-            1 -> MaterialTheme.colorScheme.onSecondaryContainer
-            else -> MaterialTheme.colorScheme.onTertiaryContainer
+            0 -> Color(0xFFA5D6A7)
+            1 -> Color(0xFF81D4FA)
+            else -> Color(0xFFCE93D8)
         }
 
         Box(
@@ -261,7 +330,7 @@ fun CoverThumbnail(
         ) {
             Text(
                 text = initials,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = contentColor,
             )
@@ -269,68 +338,31 @@ fun CoverThumbnail(
     }
 }
 
-@Composable
-private fun StatusBadge(instance: InstanceSummary) {
-    val (label, containerColor, contentColor) = when (instance.status) {
-        InstanceStatus.ACTIVE -> Triple(
-            "Active · ${instance.edgeCompletedChapters}/${instance.totalChapters}",
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.onPrimaryContainer,
-        )
-        InstanceStatus.PENDING -> Triple(
-            "Queued · ${instance.edgeCompletedChapters}/${instance.totalChapters}",
-            MaterialTheme.colorScheme.secondaryContainer,
-            MaterialTheme.colorScheme.onSecondaryContainer,
-        )
-        InstanceStatus.STOPPED -> Triple(
-            "Stopped · ${instance.edgeCompletedChapters}/${instance.totalChapters}",
-            MaterialTheme.colorScheme.surfaceVariant,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        InstanceStatus.COMPLETED -> Triple(
-            "Completed",
-            MaterialTheme.colorScheme.tertiaryContainer,
-            MaterialTheme.colorScheme.onTertiaryContainer,
-        )
-        InstanceStatus.LOCAL_ONLY -> Triple(
-            if (instance.cachedTextChapters > 0) "Cached (${instance.cachedTextChapters})" else "Local",
-            MaterialTheme.colorScheme.surfaceVariant,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        InstanceStatus.RAW -> Triple(
-            "Raw",
-            MaterialTheme.colorScheme.surfaceVariant,
-            MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-
-    Surface(
-        color = containerColor,
-        shape = RoundedCornerShape(6.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = contentColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-        )
-    }
-}
-
-private fun buildReadingSummary(instance: InstanceSummary): String {
+private fun buildReadingLabel(instance: InstanceSummary): String {
     val current = when (instance.lastMode) {
         ReadingMode.AUDIO -> instance.lastAudioChapter ?: instance.lastReadChapter
         ReadingMode.TEXT -> instance.lastReadChapter ?: instance.lastAudioChapter
-    }
-    return if (current != null && instance.totalChapters > 0) {
-        "Ch. $current / ${instance.totalChapters}"
-    } else if (instance.totalChapters > 0) {
-        "${instance.totalChapters} ch"
+    } ?: 0
+    return if (instance.totalChapters > 0) {
+        "$current / ${instance.totalChapters}"
     } else {
-        "No chapters"
+        "—"
     }
+}
+
+private fun formatPercent(fraction: Float): String {
+    val pct = (fraction.coerceIn(0f, 1f) * 100f)
+    return when {
+        pct <= 0f -> "0%"
+        pct < 1f -> "${"%.1f".format(pct)}%"
+        else -> "${pct.toInt()}%"
+    }
+}
+
+private fun visualProgress(fraction: Float): Float = when {
+    fraction <= 0f -> 0f
+    fraction >= 1f -> 1f
+    else -> 0.10f + fraction * 0.80f
 }
 
 private fun buildMonogram(title: String): String {
@@ -342,15 +374,12 @@ private fun buildMonogram(title: String): String {
     }
 }
 
-@Preview(name = "Instance Card Active", showBackground = true)
+@Preview(name = "Instance Rows Dark", showBackground = true, backgroundColor = 0xFF000000)
 @Composable
-private fun InstanceCardPreview() {
-    ReadMaxingTheme(dynamicColor = false) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            InstanceCard(
+private fun InstanceRowPreview() {
+    ReadMaxingTheme {
+        Column(modifier = Modifier.background(Color.Black)) {
+            InstanceRow(
                 instance = InstanceSummary(
                     instanceKey = "n1::p1",
                     novelId = "n1",
@@ -359,7 +388,7 @@ private fun InstanceCardPreview() {
                     totalChapters = 12,
                     localCoverPath = null,
                     pipelineId = "p1",
-                    pipelineName = "Clean + Kokoro Narrator",
+                    pipelineName = "Alice Audiobook",
                     cursorId = "c1",
                     status = InstanceStatus.ACTIVE,
                     seekChapter = 1,
@@ -374,12 +403,33 @@ private fun InstanceCardPreview() {
                     updatedAt = 200L,
                 ),
                 onClick = {},
-                onExportEpub = {},
-                onSetCover = {},
-                onStartOrResumeCursor = {},
-                onStopCursor = {},
-                onRemoveInstance = {},
-                onDeleteNovelFromServer = {},
+                onLongClick = {},
+            )
+            InstanceRow(
+                instance = InstanceSummary(
+                    instanceKey = "n2::RAW",
+                    novelId = "n2",
+                    novelTitle = "Dune",
+                    novelAuthor = "Frank Herbert",
+                    totalChapters = 48,
+                    localCoverPath = null,
+                    pipelineId = null,
+                    pipelineName = null,
+                    cursorId = null,
+                    status = InstanceStatus.RAW,
+                    seekChapter = 1,
+                    edgeCompletedChapters = 0,
+                    edgeInFlightChapters = 0,
+                    cachedTextChapters = 48,
+                    cachedAudioChapters = 0,
+                    lastReadChapter = 12,
+                    lastAudioChapter = null,
+                    lastMode = ReadingMode.TEXT,
+                    lastOpenedAt = null,
+                    updatedAt = 150L,
+                ),
+                onClick = {},
+                onLongClick = {},
             )
         }
     }
