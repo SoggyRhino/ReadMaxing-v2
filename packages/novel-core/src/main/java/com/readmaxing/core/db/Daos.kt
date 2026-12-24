@@ -190,24 +190,116 @@ interface InstanceDao {
     @Query("UPDATE instances SET last_opened_at = :openedAt, updated_at = :openedAt WHERE instance_key = :instanceKey")
     suspend fun markOpened(instanceKey: String, openedAt: Long)
 
+    @Query(
+        """
+        UPDATE instances
+        SET last_read_chapter = :chapterNumber,
+            last_read_scroll_offset = :scrollOffset,
+            last_mode = :mode,
+            updated_at = :updatedAt
+        WHERE instance_key = :instanceKey
+        """,
+    )
+    suspend fun updateReadingProgress(
+        instanceKey: String,
+        chapterNumber: Int,
+        scrollOffset: Int,
+        mode: String,
+        updatedAt: Long,
+    )
+
     @Query("DELETE FROM instances WHERE instance_key = :instanceKey")
     suspend fun deleteByKey(instanceKey: String)
 }
 
 @Dao
 interface ChapterDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertRawIgnore(chapter: ChapterEntity): Long
+
+    @Query(
+        """
+        UPDATE chapters
+        SET edge_chapter_id = COALESCE(:edgeChapterId, edge_chapter_id),
+            chapter_title = COALESCE(:chapterTitle, chapter_title),
+            created_at = CASE WHEN :createdAt > 0 THEN :createdAt ELSE created_at END
+        WHERE novel_id = :novelId AND chapter_number = :chapterNumber
+        """,
+    )
+    suspend fun updateChapterMetadataPreservingContent(
+        novelId: String,
+        chapterNumber: Int,
+        edgeChapterId: String?,
+        chapterTitle: String?,
+        createdAt: Long,
+    )
+
+    @Transaction
+    suspend fun upsertMetadataPreservingContent(chapters: List<ChapterEntity>) {
+        for (ch in chapters) {
+            val inserted = insertRawIgnore(ch)
+            if (inserted == -1L) {
+                updateChapterMetadataPreservingContent(
+                    novelId = ch.novelId,
+                    chapterNumber = ch.chapterNumber,
+                    edgeChapterId = ch.edgeChapterId,
+                    chapterTitle = ch.chapterTitle,
+                    createdAt = ch.createdAt,
+                )
+            }
+        }
+    }
+
     @Upsert
     suspend fun upsertRawChapters(chapters: List<ChapterEntity>)
+
+    @Upsert
+    suspend fun upsertRawChapter(chapter: ChapterEntity)
 
     @Query("SELECT * FROM chapters WHERE novel_id = :novelId ORDER BY chapter_number ASC")
     suspend fun getRawChapters(novelId: String): List<ChapterEntity>
 
+    @Query("SELECT * FROM chapters WHERE novel_id = :novelId AND chapter_number = :chapterNumber LIMIT 1")
+    suspend fun getRawChapter(novelId: String, chapterNumber: Int): ChapterEntity?
+
     @Upsert
     suspend fun upsertVariants(variants: List<ChapterVariantEntity>)
+
+    @Upsert
+    suspend fun upsertVariant(variant: ChapterVariantEntity)
 
     @Query("SELECT * FROM chapter_variants WHERE instance_key = :instanceKey ORDER BY chapter_number ASC")
     suspend fun getVariants(instanceKey: String): List<ChapterVariantEntity>
 
+    @Query("SELECT * FROM chapter_variants WHERE instance_key = :instanceKey AND chapter_number = :chapterNumber LIMIT 1")
+    suspend fun getVariant(instanceKey: String, chapterNumber: Int): ChapterVariantEntity?
+
     @Query("SELECT COUNT(*) FROM chapter_variants WHERE instance_key = :instanceKey AND is_processed = 1")
     suspend fun countProcessedVariants(instanceKey: String): Int
+
+    @Query(
+        """
+        SELECT
+            c.chapter_number,
+            COALESCE(cv.chapter_title, c.chapter_title) AS chapter_title,
+            CASE
+                WHEN :isRaw = 1 THEN (c.raw_content IS NOT NULL)
+                ELSE (cv.content IS NOT NULL)
+            END AS is_cached,
+            CASE
+                WHEN :isRaw = 1 THEN (c.raw_content IS NOT NULL)
+                ELSE COALESCE(cv.is_processed, 0)
+            END AS is_processed
+        FROM chapters c
+        LEFT JOIN chapter_variants cv
+            ON cv.instance_key = :instanceKey AND cv.chapter_number = c.chapter_number
+        WHERE c.novel_id = :novelId
+        ORDER BY c.chapter_number ASC
+        """,
+    )
+    fun observeChapterList(
+        novelId: String,
+        instanceKey: String,
+        isRaw: Boolean,
+    ): Flow<List<ChapterListRow>>
 }

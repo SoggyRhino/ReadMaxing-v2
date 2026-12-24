@@ -1,6 +1,8 @@
 package com.readmaxing.android
 
 import com.readmaxing.android.ui.home.HomeViewModel
+import com.readmaxing.core.ChapterContent
+import com.readmaxing.core.ChapterListItem
 import com.readmaxing.core.ConnectionTestResult
 import com.readmaxing.core.ExportResult
 import com.readmaxing.core.ImportResult
@@ -137,6 +139,8 @@ private class FakeReadMaxingLibrary : ReadMaxingLibrary {
 
     override fun observeNovels(): Flow<List<NovelSummary>> = novelsFlow
     override fun observePipelines(): Flow<List<PipelineSummary>> = pipelinesFlow
+    override fun observeChapterList(instanceKey: String): Flow<List<ChapterListItem>> =
+        MutableStateFlow(emptyList())
 
     override suspend fun redeemPairingCode(
         serverUrl: String,
@@ -154,6 +158,21 @@ private class FakeReadMaxingLibrary : ReadMaxingLibrary {
     override suspend fun syncFromEdge() {
         syncError?.let { throw it }
     }
+
+    override suspend fun syncChapterList(instanceKey: String) = Unit
+
+    override suspend fun getChapterContent(
+        instanceKey: String,
+        chapterNumber: Int,
+        forceRefresh: Boolean,
+    ): ChapterContent = ChapterContent(chapterNumber, "Ch $chapterNumber", "Body", true, listOf("Body"))
+
+    override suspend fun saveReadingProgress(
+        instanceKey: String,
+        chapterNumber: Int,
+        scrollOffset: Int,
+        mode: ReadingMode,
+    ) = Unit
 
     override suspend fun importEpub(
         inputStream: InputStream,

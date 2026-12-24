@@ -21,9 +21,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.readmaxing.android.ui.home.HomeRoute
 import com.readmaxing.android.ui.home.HomeViewModel
-import com.readmaxing.android.ui.instance.OpenInstancePlaceholderRoute
+import com.readmaxing.android.ui.instance.OpenInstanceRoute
 import com.readmaxing.android.ui.pairing.PairingRoute
 import com.readmaxing.android.ui.pairing.PairingViewModel
+import com.readmaxing.android.ui.reader.TextReaderRoute
+import com.readmaxing.android.ui.reader.TextReaderViewModel
 import com.readmaxing.android.ui.settings.SettingsRoute
 import com.readmaxing.android.ui.settings.SettingsViewModel
 import com.readmaxing.core.ReadMaxingLibrary
@@ -46,6 +48,11 @@ data object SettingsDestination
 
 @Serializable
 data class OpenInstanceDestination(
+    val instanceKey: String,
+)
+
+@Serializable
+data class TextReaderDestination(
     val instanceKey: String,
 )
 
@@ -179,7 +186,7 @@ fun ReadMaxingApp(
 
         composable<OpenInstanceDestination> { backStackEntry ->
             val dest = backStackEntry.toRoute<OpenInstanceDestination>()
-            OpenInstancePlaceholderRoute(
+            OpenInstanceRoute(
                 instanceKey = dest.instanceKey,
                 library = library,
                 onNavigateBackToHome = {
@@ -189,6 +196,23 @@ fun ReadMaxingApp(
                         }
                     }
                 },
+                onOpenTextReader = { key ->
+                    navController.navigate(TextReaderDestination(instanceKey = key))
+                },
+            )
+        }
+
+        composable<TextReaderDestination> { backStackEntry ->
+            val dest = backStackEntry.toRoute<TextReaderDestination>()
+            val vm: TextReaderViewModel = viewModel(
+                factory = TextReaderViewModel.factory(
+                    instanceKey = dest.instanceKey,
+                    library = library,
+                ),
+            )
+            TextReaderRoute(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() },
             )
         }
     }

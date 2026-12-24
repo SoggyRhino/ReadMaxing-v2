@@ -121,6 +121,21 @@ data class ConnectionTestResult(
     val role: String,
 )
 
+data class ChapterListItem(
+    val chapterNumber: Int,
+    val title: String?,
+    val isCached: Boolean,
+    val isProcessed: Boolean,
+)
+
+data class ChapterContent(
+    val chapterNumber: Int,
+    val title: String?,
+    val content: String,
+    val isProcessed: Boolean,
+    val paragraphs: List<String>,
+)
+
 interface ReadMaxingLibrary {
     val authState: Flow<AuthState>
     val activeInstanceKey: Flow<String?>
@@ -129,6 +144,7 @@ interface ReadMaxingLibrary {
     fun observeInstance(instanceKey: String): Flow<InstanceSummary?>
     fun observeNovels(): Flow<List<NovelSummary>>
     fun observePipelines(): Flow<List<PipelineSummary>>
+    fun observeChapterList(instanceKey: String): Flow<List<ChapterListItem>>
 
     suspend fun redeemPairingCode(
         serverUrl: String,
@@ -141,6 +157,21 @@ interface ReadMaxingLibrary {
     suspend fun signOut(clearLocalCache: Boolean)
 
     suspend fun syncFromEdge()
+
+    suspend fun syncChapterList(instanceKey: String)
+
+    suspend fun getChapterContent(
+        instanceKey: String,
+        chapterNumber: Int,
+        forceRefresh: Boolean = false,
+    ): ChapterContent
+
+    suspend fun saveReadingProgress(
+        instanceKey: String,
+        chapterNumber: Int,
+        scrollOffset: Int = 0,
+        mode: ReadingMode = ReadingMode.TEXT,
+    )
 
     suspend fun importEpub(
         inputStream: InputStream,

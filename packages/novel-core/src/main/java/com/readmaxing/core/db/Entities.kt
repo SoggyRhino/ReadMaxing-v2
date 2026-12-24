@@ -259,3 +259,14 @@ data class InstanceCardRow(
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long,
 )
+
+data class ChapterListRow(
+    @ColumnInfo(name = "chapter_number")
+    val chapterNumber: Int,
+    @ColumnInfo(name = "chapter_title")
+    val chapterTitle: String?,
+    @ColumnInfo(name = "is_cached")
+    val isCached: Boolean,
+    @ColumnInfo(name = "is_processed")
+    val isProcessed: Boolean,
+)

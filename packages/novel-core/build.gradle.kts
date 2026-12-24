@@ -35,6 +35,7 @@ ksp {
 dependencies {
     api(project(":packages:epub"))
 
+    implementation(libs.jsoup)
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)

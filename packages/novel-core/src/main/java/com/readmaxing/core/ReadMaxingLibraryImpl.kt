@@ -23,12 +23,16 @@ import com.readmaxing.core.db.ReadMaxingDatabase
 import com.readmaxing.core.epub.EpubTransferService
 import com.readmaxing.core.epub.ExportChapterData
 import com.readmaxing.core.storage.CoverStore
+import com.readmaxing.core.text.HtmlTextExtractor
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -64,6 +68,29 @@ class ReadMaxingLibraryImpl(
 
     override fun observePipelines(): Flow<List<PipelineSummary>> =
         database.pipelineDao().observeAll().map { list -> list.map { it.toSummary() } }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun observeChapterList(instanceKey: String): Flow<List<ChapterListItem>> =
+        database.instanceDao().observeInstanceCard(instanceKey).flatMapLatest { card ->
+            if (card == null) {
+                flowOf(emptyList())
+            } else {
+                database.chapterDao().observeChapterList(
+                    novelId = card.novelId,
+                    instanceKey = instanceKey,
+                    isRaw = card.pipelineId == null,
+                ).map { rows ->
+                    rows.map { row ->
+                        ChapterListItem(
+                            chapterNumber = row.chapterNumber,
+                            title = row.chapterTitle,
+                            isCached = row.isCached,
+                            isProcessed = row.isProcessed,
+                        )
+                    }
+                }
+            }
+        }
 
     override suspend fun redeemPairingCode(
         serverUrl: String,
@@ -134,6 +161,158 @@ class ReadMaxingLibraryImpl(
             remotePipelines = pipelines,
             remoteCursors = cursorsResp.cursors,
             syncedAt = now,
+        )
+    }
+
+    override suspend fun syncChapterList(instanceKey: String) {
+        val instance = database.instanceDao().getByKey(instanceKey)
+            ?: throw IllegalArgumentException("Instance not found")
+        val allChapters = mutableListOf<ChapterEntity>()
+        var page = 1
+        while (true) {
+            val resp = apiClient.listChapters(
+                novelId = instance.novelId,
+                page = page,
+                limit = 100,
+                includeContent = false,
+            )
+            allChapters.addAll(
+                resp.chapters.map { ch ->
+                    ChapterEntity(
+                        novelId = instance.novelId,
+                        chapterNumber = ch.chapterNumber,
+                        edgeChapterId = ch.id,
+                        chapterTitle = ch.chapterTitle,
+                        rawContent = null,
+                        createdAt = ch.createdAt,
+                    )
+                },
+            )
+            if (!resp.pagination.hasNext) break
+            page++
+        }
+        if (allChapters.isNotEmpty()) {
+            database.chapterDao().upsertMetadataPreservingContent(allChapters)
+        }
+    }
+
+    override suspend fun getChapterContent(
+        instanceKey: String,
+        chapterNumber: Int,
+        forceRefresh: Boolean,
+    ): ChapterContent {
+        val instance = database.instanceDao().getByKey(instanceKey)
+            ?: throw IllegalArgumentException("Instance not found")
+        val now = clockSeconds()
+
+        if (instance.pipelineId == null) {
+            if (!forceRefresh) {
+                val cached = database.chapterDao().getRawChapter(instance.novelId, chapterNumber)
+                if (cached?.rawContent != null) {
+                    return ChapterContent(
+                        chapterNumber = cached.chapterNumber,
+                        title = cached.chapterTitle,
+                        content = cached.rawContent,
+                        isProcessed = true,
+                        paragraphs = HtmlTextExtractor.extractParagraphs(cached.rawContent),
+                    )
+                }
+            }
+            val downloaded = apiClient.downloadChapter(
+                novelId = instance.novelId,
+                chapterNumber = chapterNumber,
+                pipelineId = null,
+            ).chapter
+            database.chapterDao().upsertRawChapter(
+                ChapterEntity(
+                    novelId = instance.novelId,
+                    chapterNumber = downloaded.chapterNumber,
+                    edgeChapterId = downloaded.id,
+                    chapterTitle = downloaded.chapterTitle,
+                    rawContent = downloaded.content,
+                    createdAt = downloaded.createdAt,
+                ),
+            )
+            return ChapterContent(
+                chapterNumber = downloaded.chapterNumber,
+                title = downloaded.chapterTitle,
+                content = downloaded.content,
+                isProcessed = true,
+                paragraphs = HtmlTextExtractor.extractParagraphs(downloaded.content),
+            )
+        }
+
+        val cachedVariant = if (!forceRefresh) {
+            database.chapterDao().getVariant(instanceKey, chapterNumber)
+        } else {
+            null
+        }
+        if (cachedVariant != null && cachedVariant.isProcessed) {
+            return ChapterContent(
+                chapterNumber = cachedVariant.chapterNumber,
+                title = cachedVariant.chapterTitle,
+                content = cachedVariant.content,
+                isProcessed = true,
+                paragraphs = HtmlTextExtractor.extractParagraphs(cachedVariant.content),
+            )
+        }
+
+        val remoteResult = runCatching {
+            apiClient.downloadChapter(
+                novelId = instance.novelId,
+                chapterNumber = chapterNumber,
+                pipelineId = instance.pipelineId,
+            ).chapter
+        }
+
+        if (remoteResult.isSuccess) {
+            val ch = remoteResult.getOrThrow()
+            database.chapterDao().upsertVariant(
+                ChapterVariantEntity(
+                    instanceKey = instanceKey,
+                    chapterNumber = ch.chapterNumber,
+                    chapterTitle = ch.chapterTitle,
+                    content = ch.content,
+                    isProcessed = ch.processed,
+                    missingAiStageId = ch.missingAiStageId,
+                    cachedAt = now,
+                ),
+            )
+            return ChapterContent(
+                chapterNumber = ch.chapterNumber,
+                title = ch.chapterTitle,
+                content = ch.content,
+                isProcessed = ch.processed,
+                paragraphs = HtmlTextExtractor.extractParagraphs(ch.content),
+            )
+        }
+
+        if (cachedVariant != null) {
+            return ChapterContent(
+                chapterNumber = cachedVariant.chapterNumber,
+                title = cachedVariant.chapterTitle,
+                content = cachedVariant.content,
+                isProcessed = cachedVariant.isProcessed,
+                paragraphs = HtmlTextExtractor.extractParagraphs(cachedVariant.content),
+            )
+        }
+
+        throw remoteResult.exceptionOrNull()
+            ?: IllegalStateException("Chapter $chapterNumber not available")
+    }
+
+    override suspend fun saveReadingProgress(
+        instanceKey: String,
+        chapterNumber: Int,
+        scrollOffset: Int,
+        mode: ReadingMode,
+    ) {
+        database.instanceDao().updateReadingProgress(
+            instanceKey = instanceKey,
+            chapterNumber = chapterNumber,
+            scrollOffset = scrollOffset,
+            mode = mode.name,
+            updatedAt = clockSeconds(),
         )
     }
 
