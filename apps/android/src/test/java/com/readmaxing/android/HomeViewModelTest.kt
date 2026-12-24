@@ -1,0 +1,189 @@
+package com.readmaxing.android
+
+import com.readmaxing.android.ui.home.HomeViewModel
+import com.readmaxing.core.ConnectionTestResult
+import com.readmaxing.core.ExportResult
+import com.readmaxing.core.ImportResult
+import com.readmaxing.core.InstanceStatus
+import com.readmaxing.core.InstanceSummary
+import com.readmaxing.core.NovelSummary
+import com.readmaxing.core.PipelineSummary
+import com.readmaxing.core.ReadMaxingLibrary
+import com.readmaxing.core.ReadingMode
+import com.readmaxing.core.TransferProgress
+import com.readmaxing.core.auth.AuthState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import java.io.InputStream
+import java.io.OutputStream
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class HomeViewModelTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+
+    @BeforeEach
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+    }
+
+    @AfterEach
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `observes instances and sets active instance on open`() = runTest(testDispatcher) {
+        val fakeLibrary = FakeReadMaxingLibrary()
+        val sample = sampleInstance("n1::p1", "Dune")
+        fakeLibrary.instancesFlow.value = listOf(sample)
+
+        val vm = HomeViewModel(fakeLibrary, autoSyncOnInit = false)
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.uiState.collect()
+        }
+
+        advanceUntilIdle()
+        assertEquals(1, vm.uiState.value.instances.size)
+        assertEquals("Dune", vm.uiState.value.instances.first().novelTitle)
+
+        var openedKey: String? = null
+        vm.openInstance("n1::p1") { openedKey = it }
+        advanceUntilIdle()
+
+        assertEquals("n1::p1", openedKey)
+        assertEquals("n1::p1", fakeLibrary.activeInstanceKey.value)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun `refresh surfaces error message when showError is true`() = runTest(testDispatcher) {
+        val fakeLibrary = FakeReadMaxingLibrary().apply {
+            syncError = IllegalStateException("Network unreachable")
+        }
+        val vm = HomeViewModel(fakeLibrary, autoSyncOnInit = false)
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.uiState.collect()
+        }
+
+        vm.refresh(showError = true)
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isRefreshing)
+        assertEquals("Network unreachable", vm.uiState.value.userMessage)
+
+        vm.consumeMessage()
+        advanceUntilIdle()
+        assertEquals(null, vm.uiState.value.userMessage)
+
+        collector.cancel()
+    }
+
+    private fun sampleInstance(key: String, title: String) = InstanceSummary(
+        instanceKey = key,
+        novelId = "n1",
+        novelTitle = title,
+        novelAuthor = "Author",
+        totalChapters = 20,
+        localCoverPath = null,
+        pipelineId = "p1",
+        pipelineName = "Kokoro",
+        cursorId = "c1",
+        status = InstanceStatus.ACTIVE,
+        seekChapter = 1,
+        edgeCompletedChapters = 10,
+        edgeInFlightChapters = 2,
+        cachedTextChapters = 10,
+        cachedAudioChapters = 0,
+        lastReadChapter = 3,
+        lastAudioChapter = null,
+        lastMode = ReadingMode.TEXT,
+        lastOpenedAt = null,
+        updatedAt = 100L,
+    )
+}
+
+private class FakeReadMaxingLibrary : ReadMaxingLibrary {
+    override val authState = MutableStateFlow<AuthState>(
+        AuthState.Paired("https://example.workers.dev", "Test", "ADMIN", "tok-1"),
+    )
+    override val activeInstanceKey = MutableStateFlow<String?>(null)
+    val instancesFlow = MutableStateFlow<List<InstanceSummary>>(emptyList())
+    val novelsFlow = MutableStateFlow<List<NovelSummary>>(emptyList())
+    val pipelinesFlow = MutableStateFlow<List<PipelineSummary>>(emptyList())
+
+    var syncError: Throwable? = null
+
+    override fun observeInstances(): Flow<List<InstanceSummary>> = instancesFlow
+    override fun observeInstance(instanceKey: String): Flow<InstanceSummary?> =
+        instancesFlow.map { list -> list.firstOrNull { it.instanceKey == instanceKey } }
+
+    override fun observeNovels(): Flow<List<NovelSummary>> = novelsFlow
+    override fun observePipelines(): Flow<List<PipelineSummary>> = pipelinesFlow
+
+    override suspend fun redeemPairingCode(
+        serverUrl: String,
+        pairingCode: String,
+        deviceName: String,
+    ): AuthState.Paired = AuthState.Paired(serverUrl, deviceName, "ADMIN", "tok-1")
+
+    override suspend fun testConnection(): ConnectionTestResult =
+        ConnectionTestResult(true, "readmaxing-edge", "Test", "ADMIN")
+
+    override suspend fun signOut(clearLocalCache: Boolean) {
+        authState.value = AuthState.Unpaired
+    }
+
+    override suspend fun syncFromEdge() {
+        syncError?.let { throw it }
+    }
+
+    override suspend fun importEpub(
+        inputStream: InputStream,
+        simplifyHtml: Boolean,
+        pipelineId: String?,
+        startCursorImmediately: Boolean,
+        onProgress: (TransferProgress) -> Unit,
+    ): ImportResult = ImportResult("n1", "n1::RAW", "Book", 1, false)
+
+    override suspend fun createInstance(
+        novelId: String,
+        pipelineId: String?,
+        startImmediately: Boolean,
+        seekChapter: Int?,
+    ): String = "$novelId::${pipelineId ?: "RAW"}"
+
+    override suspend fun setActiveInstance(instanceKey: String?) {
+        activeInstanceKey.value = instanceKey
+    }
+
+    override suspend fun setNovelCover(novelId: String, inputStream: InputStream, mediaType: String?) = Unit
+    override suspend fun clearNovelCover(novelId: String) = Unit
+    override suspend fun startOrResumeCursor(instanceKey: String) = Unit
+    override suspend fun stopCursor(instanceKey: String) = Unit
+    override suspend fun removeInstance(instanceKey: String, deleteEdgeCursor: Boolean) = Unit
+    override suspend fun deleteNovelFromServer(novelId: String) = Unit
+
+    override suspend fun exportInstanceAsEpub(
+        instanceKey: String,
+        outputStream: OutputStream,
+        onProgress: (TransferProgress) -> Unit,
+    ): ExportResult = ExportResult("Book", "Kokoro", 1, 1, 0)
+}

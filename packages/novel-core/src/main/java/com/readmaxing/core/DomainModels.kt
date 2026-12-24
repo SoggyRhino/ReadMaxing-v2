@@ -1,0 +1,186 @@
+package com.readmaxing.core
+
+import com.readmaxing.core.auth.AuthState
+import kotlinx.coroutines.flow.Flow
+import java.io.InputStream
+import java.io.OutputStream
+
+enum class InstanceStatus {
+    ACTIVE,
+    PENDING,
+    STOPPED,
+    COMPLETED,
+    LOCAL_ONLY,
+    RAW;
+
+    companion object {
+        fun fromRaw(raw: String?): InstanceStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: LOCAL_ONLY
+    }
+}
+
+enum class ReadingMode {
+    TEXT,
+    AUDIO;
+
+    companion object {
+        fun fromRaw(raw: String?): ReadingMode =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: TEXT
+    }
+}
+
+data class NovelSummary(
+    val id: String,
+    val title: String,
+    val author: String?,
+    val chapterCount: Int,
+    val localCoverPath: String?,
+    val createdAt: Long,
+)
+
+data class PipelineSummary(
+    val id: String,
+    val name: String,
+    val description: String?,
+    val stepCount: Int,
+    val createdAt: Long,
+)
+
+data class InstanceSummary(
+    val instanceKey: String,
+    val novelId: String,
+    val novelTitle: String,
+    val novelAuthor: String?,
+    val totalChapters: Int,
+    val localCoverPath: String?,
+    val pipelineId: String?,
+    val pipelineName: String?,
+    val cursorId: String?,
+    val status: InstanceStatus,
+    val seekChapter: Int,
+    val edgeCompletedChapters: Int,
+    val edgeInFlightChapters: Int,
+    val cachedTextChapters: Int,
+    val cachedAudioChapters: Int,
+    val lastReadChapter: Int?,
+    val lastAudioChapter: Int?,
+    val lastMode: ReadingMode,
+    val lastOpenedAt: Long?,
+    val updatedAt: Long,
+) {
+    val isRaw: Boolean get() = pipelineId == null
+    val displayPipelineName: String get() = pipelineName ?: if (isRaw) "Raw text" else "Archived pipeline"
+
+    val readingProgressFraction: Float
+        get() {
+            if (totalChapters <= 0) return 0f
+            val current = when (lastMode) {
+                ReadingMode.AUDIO -> lastAudioChapter ?: lastReadChapter
+                ReadingMode.TEXT -> lastReadChapter ?: lastAudioChapter
+            } ?: return 0f
+            return (current.toFloat() / totalChapters.toFloat()).coerceIn(0f, 1f)
+        }
+
+    val processingProgressFraction: Float
+        get() {
+            if (totalChapters <= 0) return 0f
+            val count = if (isRaw) cachedTextChapters else maxOf(edgeCompletedChapters, cachedTextChapters)
+            return (count.toFloat() / totalChapters.toFloat()).coerceIn(0f, 1f)
+        }
+}
+
+data class TransferProgress(
+    val message: String,
+    val current: Int = 0,
+    val total: Int = 0,
+) {
+    val fraction: Float?
+        get() = if (total > 0) (current.toFloat() / total.toFloat()).coerceIn(0f, 1f) else null
+}
+
+data class ImportResult(
+    val novelId: String,
+    val instanceKey: String,
+    val title: String,
+    val chapterCount: Int,
+    val coverSaved: Boolean,
+)
+
+data class ExportResult(
+    val title: String,
+    val pipelineName: String?,
+    val totalChapters: Int,
+    val processedChapters: Int,
+    val fallbackChapters: Int,
+)
+
+data class ConnectionTestResult(
+    val healthy: Boolean,
+    val serviceName: String,
+    val deviceName: String,
+    val role: String,
+)
+
+interface ReadMaxingLibrary {
+    val authState: Flow<AuthState>
+    val activeInstanceKey: Flow<String?>
+
+    fun observeInstances(): Flow<List<InstanceSummary>>
+    fun observeInstance(instanceKey: String): Flow<InstanceSummary?>
+    fun observeNovels(): Flow<List<NovelSummary>>
+    fun observePipelines(): Flow<List<PipelineSummary>>
+
+    suspend fun redeemPairingCode(
+        serverUrl: String,
+        pairingCode: String,
+        deviceName: String,
+    ): AuthState.Paired
+
+    suspend fun testConnection(): ConnectionTestResult
+
+    suspend fun signOut(clearLocalCache: Boolean)
+
+    suspend fun syncFromEdge()
+
+    suspend fun importEpub(
+        inputStream: InputStream,
+        simplifyHtml: Boolean = true,
+        pipelineId: String? = null,
+        startCursorImmediately: Boolean = true,
+        onProgress: (TransferProgress) -> Unit = {},
+    ): ImportResult
+
+    suspend fun createInstance(
+        novelId: String,
+        pipelineId: String? = null,
+        startImmediately: Boolean = true,
+        seekChapter: Int? = null,
+    ): String
+
+    suspend fun setActiveInstance(instanceKey: String?)
+
+    suspend fun setNovelCover(
+        novelId: String,
+        inputStream: InputStream,
+        mediaType: String?,
+    )
+
+    suspend fun clearNovelCover(novelId: String)
+
+    suspend fun startOrResumeCursor(instanceKey: String)
+
+    suspend fun stopCursor(instanceKey: String)
+
+    suspend fun removeInstance(
+        instanceKey: String,
+        deleteEdgeCursor: Boolean,
+    )
+
+    suspend fun deleteNovelFromServer(novelId: String)
+
+    suspend fun exportInstanceAsEpub(
+        instanceKey: String,
+        outputStream: OutputStream,
+        onProgress: (TransferProgress) -> Unit = {},
+    ): ExportResult
+}

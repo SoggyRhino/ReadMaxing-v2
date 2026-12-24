@@ -1,0 +1,556 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 1,
+    "identityHash": "b75a8cc68e35f2ba750016972793e9ce",
+    "entities": [
+      {
+        "tableName": "novels",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `title` TEXT NOT NULL, `author` TEXT, `metadata_json` TEXT, `chapter_count` INTEGER NOT NULL, `local_cover_path` TEXT, `created_at` INTEGER NOT NULL, `synced_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "author",
+            "columnName": "author",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "metadataJson",
+            "columnName": "metadata_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "chapterCount",
+            "columnName": "chapter_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "localCoverPath",
+            "columnName": "local_cover_path",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "syncedAt",
+            "columnName": "synced_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "pipelines",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `description` TEXT, `step_count` INTEGER NOT NULL, `has_tts` INTEGER NOT NULL, `steps_json` TEXT, `created_at` INTEGER NOT NULL, `synced_at` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "name",
+            "columnName": "name",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "description",
+            "columnName": "description",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "stepCount",
+            "columnName": "step_count",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hasTts",
+            "columnName": "has_tts",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "stepsJson",
+            "columnName": "steps_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "syncedAt",
+            "columnName": "synced_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
+      },
+      {
+        "tableName": "instances",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`instance_key` TEXT NOT NULL, `novel_id` TEXT NOT NULL, `pipeline_id` TEXT, `pipeline_name_snapshot` TEXT, `cursor_id` TEXT, `cursor_status` TEXT NOT NULL, `cursor_priority` INTEGER NOT NULL, `seek_chapter` INTEGER NOT NULL, `loop_to_start` INTEGER NOT NULL, `auto_advance` INTEGER NOT NULL, `window_size` INTEGER, `edge_completed_chapters` INTEGER NOT NULL, `edge_in_flight_chapters` INTEGER NOT NULL, `last_read_chapter` INTEGER, `last_read_scroll_offset` INTEGER NOT NULL, `last_audio_chapter` INTEGER, `last_audio_position_ms` INTEGER NOT NULL, `last_mode` TEXT NOT NULL, `last_opened_at` INTEGER, `created_at` INTEGER NOT NULL, `updated_at` INTEGER NOT NULL, PRIMARY KEY(`instance_key`), FOREIGN KEY(`novel_id`) REFERENCES `novels`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "instanceKey",
+            "columnName": "instance_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "novelId",
+            "columnName": "novel_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pipelineId",
+            "columnName": "pipeline_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "pipelineNameSnapshot",
+            "columnName": "pipeline_name_snapshot",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "cursorId",
+            "columnName": "cursor_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "cursorStatus",
+            "columnName": "cursor_status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cursorPriority",
+            "columnName": "cursor_priority",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seekChapter",
+            "columnName": "seek_chapter",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "loopToStart",
+            "columnName": "loop_to_start",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "autoAdvance",
+            "columnName": "auto_advance",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "windowSize",
+            "columnName": "window_size",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "edgeCompletedChapters",
+            "columnName": "edge_completed_chapters",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "edgeInFlightChapters",
+            "columnName": "edge_in_flight_chapters",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastReadChapter",
+            "columnName": "last_read_chapter",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastReadScrollOffset",
+            "columnName": "last_read_scroll_offset",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastAudioChapter",
+            "columnName": "last_audio_chapter",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lastAudioPositionMs",
+            "columnName": "last_audio_position_ms",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastMode",
+            "columnName": "last_mode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastOpenedAt",
+            "columnName": "last_opened_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updated_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "instance_key"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_instances_novel_id",
+            "unique": false,
+            "columnNames": [
+              "novel_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_instances_novel_id` ON `${TABLE_NAME}` (`novel_id`)"
+          },
+          {
+            "name": "index_instances_pipeline_id",
+            "unique": false,
+            "columnNames": [
+              "pipeline_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_instances_pipeline_id` ON `${TABLE_NAME}` (`pipeline_id`)"
+          },
+          {
+            "name": "index_instances_cursor_id",
+            "unique": false,
+            "columnNames": [
+              "cursor_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_instances_cursor_id` ON `${TABLE_NAME}` (`cursor_id`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "novels",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "novel_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "chapters",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`novel_id` TEXT NOT NULL, `chapter_number` INTEGER NOT NULL, `edge_chapter_id` TEXT, `chapter_title` TEXT, `raw_content` TEXT, `created_at` INTEGER NOT NULL, PRIMARY KEY(`novel_id`, `chapter_number`), FOREIGN KEY(`novel_id`) REFERENCES `novels`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "novelId",
+            "columnName": "novel_id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapterNumber",
+            "columnName": "chapter_number",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "edgeChapterId",
+            "columnName": "edge_chapter_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "chapterTitle",
+            "columnName": "chapter_title",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "rawContent",
+            "columnName": "raw_content",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "created_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "novel_id",
+            "chapter_number"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_chapters_novel_id",
+            "unique": false,
+            "columnNames": [
+              "novel_id"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_chapters_novel_id` ON `${TABLE_NAME}` (`novel_id`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "novels",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "novel_id"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "chapter_variants",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`instance_key` TEXT NOT NULL, `chapter_number` INTEGER NOT NULL, `chapter_title` TEXT, `content` TEXT NOT NULL, `is_processed` INTEGER NOT NULL, `missing_ai_stage_id` TEXT, `cached_at` INTEGER NOT NULL, PRIMARY KEY(`instance_key`, `chapter_number`), FOREIGN KEY(`instance_key`) REFERENCES `instances`(`instance_key`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "instanceKey",
+            "columnName": "instance_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapterNumber",
+            "columnName": "chapter_number",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapterTitle",
+            "columnName": "chapter_title",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "content",
+            "columnName": "content",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isProcessed",
+            "columnName": "is_processed",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "missingAiStageId",
+            "columnName": "missing_ai_stage_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "cachedAt",
+            "columnName": "cached_at",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "instance_key",
+            "chapter_number"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_chapter_variants_instance_key",
+            "unique": false,
+            "columnNames": [
+              "instance_key"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_chapter_variants_instance_key` ON `${TABLE_NAME}` (`instance_key`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "instances",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "instance_key"
+            ],
+            "referencedColumns": [
+              "instance_key"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "chapter_audio_cache",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`instance_key` TEXT NOT NULL, `chapter_number` INTEGER NOT NULL, `edge_audio_id` TEXT, `sha256_hash` TEXT, `audio_format` TEXT NOT NULL, `sample_rate_hz` INTEGER NOT NULL, `bitrate_kbps` INTEGER NOT NULL, `size_bytes` INTEGER NOT NULL, `edge_expires_at` INTEGER, `local_file_path` TEXT, `duration_ms` INTEGER, `alignment_json` TEXT, `downloaded_at` INTEGER, PRIMARY KEY(`instance_key`, `chapter_number`), FOREIGN KEY(`instance_key`) REFERENCES `instances`(`instance_key`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "instanceKey",
+            "columnName": "instance_key",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "chapterNumber",
+            "columnName": "chapter_number",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "edgeAudioId",
+            "columnName": "edge_audio_id",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "sha256Hash",
+            "columnName": "sha256_hash",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "audioFormat",
+            "columnName": "audio_format",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sampleRateHz",
+            "columnName": "sample_rate_hz",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bitrateKbps",
+            "columnName": "bitrate_kbps",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sizeBytes",
+            "columnName": "size_bytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "edgeExpiresAt",
+            "columnName": "edge_expires_at",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "localFilePath",
+            "columnName": "local_file_path",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "durationMs",
+            "columnName": "duration_ms",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "alignmentJson",
+            "columnName": "alignment_json",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "downloadedAt",
+            "columnName": "downloaded_at",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "instance_key",
+            "chapter_number"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_chapter_audio_cache_instance_key",
+            "unique": false,
+            "columnNames": [
+              "instance_key"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_chapter_audio_cache_instance_key` ON `${TABLE_NAME}` (`instance_key`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "instances",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "instance_key"
+            ],
+            "referencedColumns": [
+              "instance_key"
+            ]
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'b75a8cc68e35f2ba750016972793e9ce')"
+    ]
+  }
+}

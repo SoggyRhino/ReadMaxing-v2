@@ -1,0 +1,289 @@
+package com.readmaxing.android.ui.home
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.readmaxing.core.InstanceSummary
+import com.readmaxing.core.NovelSummary
+import com.readmaxing.core.PipelineSummary
+import com.readmaxing.core.ReadMaxingLibrary
+import com.readmaxing.core.TransferProgress
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.InputStream
+import java.io.OutputStream
+
+data class HomeUiState(
+    val instances: List<InstanceSummary> = emptyList(),
+    val novels: List<NovelSummary> = emptyList(),
+    val pipelines: List<PipelineSummary> = emptyList(),
+    val isRefreshing: Boolean = false,
+    val activeTransfer: TransferProgress? = null,
+    val userMessage: String? = null,
+)
+
+private data class HomeTransientState(
+    val isRefreshing: Boolean = false,
+    val activeTransfer: TransferProgress? = null,
+    val userMessage: String? = null,
+)
+
+class HomeViewModel(
+    private val library: ReadMaxingLibrary,
+    autoSyncOnInit: Boolean = true,
+) : ViewModel() {
+
+    private val transientState = MutableStateFlow(HomeTransientState())
+
+    val uiState: StateFlow<HomeUiState> = combine(
+        library.observeInstances(),
+        library.observeNovels(),
+        library.observePipelines(),
+        transientState,
+    ) { instances, novels, pipelines, transient ->
+        HomeUiState(
+            instances = instances,
+            novels = novels,
+            pipelines = pipelines,
+            isRefreshing = transient.isRefreshing,
+            activeTransfer = transient.activeTransfer,
+            userMessage = transient.userMessage,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = HomeUiState(),
+    )
+
+    init {
+        if (autoSyncOnInit) {
+            refresh(showError = false)
+        }
+    }
+
+    fun refresh(showError: Boolean = true) {
+        if (transientState.value.isRefreshing) return
+        transientState.update { it.copy(isRefreshing = true) }
+        viewModelScope.launch {
+            runCatching { library.syncFromEdge() }
+                .onSuccess {
+                    transientState.update { it.copy(isRefreshing = false) }
+                }
+                .onFailure { err ->
+                    transientState.update {
+                        it.copy(
+                            isRefreshing = false,
+                            userMessage = if (showError) err.message ?: "Sync failed" else it.userMessage,
+                        )
+                    }
+                }
+        }
+    }
+
+    fun openInstance(instanceKey: String, onOpened: (String) -> Unit) {
+        viewModelScope.launch {
+            runCatching { library.setActiveInstance(instanceKey) }
+            onOpened(instanceKey)
+        }
+    }
+
+    fun importEpub(
+        openInputStream: () -> InputStream?,
+        simplifyHtml: Boolean,
+        pipelineId: String?,
+        startCursorImmediately: Boolean,
+    ) {
+        if (transientState.value.activeTransfer != null) return
+        transientState.update {
+            it.copy(activeTransfer = TransferProgress(message = "Opening EPUB..."))
+        }
+        viewModelScope.launch {
+            runCatching {
+                val stream = openInputStream()
+                    ?: throw IllegalStateException("Could not open selected EPUB file")
+                stream.use { input ->
+                    library.importEpub(
+                        inputStream = input,
+                        simplifyHtml = simplifyHtml,
+                        pipelineId = pipelineId,
+                        startCursorImmediately = startCursorImmediately,
+                        onProgress = { progress ->
+                            transientState.update { it.copy(activeTransfer = progress) }
+                        },
+                    )
+                }
+            }.onSuccess { result ->
+                transientState.update {
+                    it.copy(
+                        activeTransfer = null,
+                        userMessage = "Imported \"${result.title}\" (${result.chapterCount} chapters)",
+                    )
+                }
+            }.onFailure { err ->
+                transientState.update {
+                    it.copy(
+                        activeTransfer = null,
+                        userMessage = err.message ?: "Failed to import EPUB",
+                    )
+                }
+            }
+        }
+    }
+
+    fun createInstance(
+        novelId: String,
+        pipelineId: String?,
+        startImmediately: Boolean,
+        seekChapter: Int? = null,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                library.createInstance(
+                    novelId = novelId,
+                    pipelineId = pipelineId,
+                    startImmediately = startImmediately,
+                    seekChapter = seekChapter,
+                )
+            }.onSuccess {
+                transientState.update { it.copy(userMessage = "Instance added") }
+            }.onFailure { err ->
+                transientState.update {
+                    it.copy(userMessage = err.message ?: "Failed to create instance")
+                }
+            }
+        }
+    }
+
+    fun exportInstance(
+        instanceKey: String,
+        openOutputStream: () -> OutputStream?,
+    ) {
+        if (transientState.value.activeTransfer != null) return
+        transientState.update {
+            it.copy(activeTransfer = TransferProgress(message = "Preparing export..."))
+        }
+        viewModelScope.launch {
+            runCatching {
+                val out = openOutputStream()
+                    ?: throw IllegalStateException("Could not open destination file")
+                library.exportInstanceAsEpub(
+                    instanceKey = instanceKey,
+                    outputStream = out,
+                    onProgress = { progress ->
+                        transientState.update { it.copy(activeTransfer = progress) }
+                    },
+                )
+            }.onSuccess { result ->
+                val detail = if (result.fallbackChapters > 0) {
+                    "Exported \"${result.title}\" (${result.processedChapters}/${result.totalChapters} processed)"
+                } else {
+                    "Exported \"${result.title}\" (${result.totalChapters} chapters)"
+                }
+                transientState.update {
+                    it.copy(activeTransfer = null, userMessage = detail)
+                }
+            }.onFailure { err ->
+                transientState.update {
+                    it.copy(
+                        activeTransfer = null,
+                        userMessage = err.message ?: "Failed to export EPUB",
+                    )
+                }
+            }
+        }
+    }
+
+    fun setNovelCover(
+        novelId: String,
+        openInputStream: () -> InputStream?,
+        mediaType: String?,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                val stream = openInputStream()
+                    ?: throw IllegalStateException("Could not read selected image")
+                library.setNovelCover(novelId, stream, mediaType)
+            }.onSuccess {
+                transientState.update { it.copy(userMessage = "Cover updated") }
+            }.onFailure { err ->
+                transientState.update {
+                    it.copy(userMessage = err.message ?: "Failed to update cover")
+                }
+            }
+        }
+    }
+
+    fun startOrResumeCursor(instanceKey: String) {
+        viewModelScope.launch {
+            runCatching { library.startOrResumeCursor(instanceKey) }
+                .onSuccess {
+                    transientState.update { it.copy(userMessage = "Processing started") }
+                }
+                .onFailure { err ->
+                    transientState.update {
+                        it.copy(userMessage = err.message ?: "Failed to start processing")
+                    }
+                }
+        }
+    }
+
+    fun stopCursor(instanceKey: String) {
+        viewModelScope.launch {
+            runCatching { library.stopCursor(instanceKey) }
+                .onSuccess {
+                    transientState.update { it.copy(userMessage = "Processing stopped") }
+                }
+                .onFailure { err ->
+                    transientState.update {
+                        it.copy(userMessage = err.message ?: "Failed to stop processing")
+                    }
+                }
+        }
+    }
+
+    fun removeInstance(instanceKey: String, deleteEdgeCursor: Boolean) {
+        viewModelScope.launch {
+            runCatching { library.removeInstance(instanceKey, deleteEdgeCursor) }
+                .onSuccess {
+                    transientState.update { it.copy(userMessage = "Instance removed") }
+                }
+                .onFailure { err ->
+                    transientState.update {
+                        it.copy(userMessage = err.message ?: "Failed to remove instance")
+                    }
+                }
+        }
+    }
+
+    fun deleteNovelFromServer(novelId: String) {
+        viewModelScope.launch {
+            runCatching { library.deleteNovelFromServer(novelId) }
+                .onSuccess {
+                    transientState.update { it.copy(userMessage = "Novel deleted from server") }
+                }
+                .onFailure { err ->
+                    transientState.update {
+                        it.copy(userMessage = err.message ?: "Failed to delete novel")
+                    }
+                }
+        }
+    }
+
+    fun consumeMessage() {
+        transientState.update { it.copy(userMessage = null) }
+    }
+
+    companion object {
+        fun factory(library: ReadMaxingLibrary): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    HomeViewModel(library) as T
+            }
+    }
+}

@@ -1,0 +1,688 @@
+package com.readmaxing.core
+
+import android.content.Context
+import androidx.room.withTransaction
+import com.readmaxing.core.api.CreateCursorRequest
+import com.readmaxing.core.api.CursorDto
+import com.readmaxing.core.api.EdgeApiClient
+import com.readmaxing.core.api.EdgeApiException
+import com.readmaxing.core.api.NovelDto
+import com.readmaxing.core.api.PatchCursorRequest
+import com.readmaxing.core.api.PipelineSummaryDto
+import com.readmaxing.core.auth.AuthState
+import com.readmaxing.core.auth.AuthStore
+import com.readmaxing.core.auth.PairingDeepLink
+import com.readmaxing.core.db.ChapterEntity
+import com.readmaxing.core.db.ChapterVariantEntity
+import com.readmaxing.core.db.InstanceCardRow
+import com.readmaxing.core.db.InstanceEntity
+import com.readmaxing.core.db.InstanceKeys
+import com.readmaxing.core.db.NovelEntity
+import com.readmaxing.core.db.PipelineEntity
+import com.readmaxing.core.db.ReadMaxingDatabase
+import com.readmaxing.core.epub.EpubTransferService
+import com.readmaxing.core.epub.ExportChapterData
+import com.readmaxing.core.storage.CoverStore
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+
+class ReadMaxingLibraryImpl(
+    private val database: ReadMaxingDatabase,
+    private val authStore: AuthStore,
+    private val apiClient: EdgeApiClient,
+    private val coverStore: CoverStore,
+    private val epubTransferService: EpubTransferService,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
+) : ReadMaxingLibrary {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    override val authState: Flow<AuthState> = authStore.authState
+
+    override val activeInstanceKey: Flow<String?> = authStore.activeInstanceKey
+
+    override fun observeInstances(): Flow<List<InstanceSummary>> =
+        database.instanceDao().observeInstanceCards().map { rows -> rows.map { it.toSummary() } }
+
+    override fun observeInstance(instanceKey: String): Flow<InstanceSummary?> =
+        database.instanceDao().observeInstanceCard(instanceKey).map { it?.toSummary() }
+
+    override fun observeNovels(): Flow<List<NovelSummary>> =
+        database.novelDao().observeAll().map { list -> list.map { it.toSummary() } }
+
+    override fun observePipelines(): Flow<List<PipelineSummary>> =
+        database.pipelineDao().observeAll().map { list -> list.map { it.toSummary() } }
+
+    override suspend fun redeemPairingCode(
+        serverUrl: String,
+        pairingCode: String,
+        deviceName: String,
+    ): AuthState.Paired {
+        val cleanUrl = PairingDeepLink.normalizeServerUrl(serverUrl)
+            ?: throw IllegalArgumentException("Server URL must start with http:// or https://")
+        val cleanCode = PairingDeepLink.normalizePairingCode(pairingCode)
+            ?: throw IllegalArgumentException("Pairing code must be 8 characters (e.g. ABCD-EFGH)")
+        val cleanDevice = deviceName.trim().ifEmpty {
+            throw IllegalArgumentException("Device name is required")
+        }
+
+        val response = apiClient.redeemPairingCode(
+            baseUrl = cleanUrl,
+            code = cleanCode,
+            deviceName = cleanDevice,
+        )
+        authStore.saveCredentials(
+            serverUrl = cleanUrl,
+            token = response.token,
+            tokenId = response.id,
+            deviceName = response.name,
+            role = response.role,
+        )
+        return AuthState.Paired(
+            serverUrl = cleanUrl,
+            deviceName = response.name,
+            role = response.role,
+            tokenId = response.id,
+        )
+    }
+
+    override suspend fun testConnection(): ConnectionTestResult = coroutineScope {
+        val healthDeferred = async { apiClient.health() }
+        val meDeferred = async { apiClient.getMe() }
+        val health = healthDeferred.await()
+        val me = meDeferred.await()
+        ConnectionTestResult(
+            healthy = health.ok,
+            serviceName = health.service,
+            deviceName = me.name,
+            role = me.role,
+        )
+    }
+
+    override suspend fun signOut(clearLocalCache: Boolean) {
+        authStore.clearCredentials()
+        if (clearLocalCache) {
+            withContext(ioDispatcher) {
+                database.clearAllTables()
+                coverStore.clearAll()
+            }
+        }
+    }
+
+    override suspend fun syncFromEdge() {
+        val (novels, pipelines, cursorsResp) = coroutineScope {
+            val novelsDeferred = async { apiClient.listAllNovels() }
+            val pipelinesDeferred = async { apiClient.listAllPipelines() }
+            val cursorsDeferred = async { apiClient.listCursors() }
+            Triple(novelsDeferred.await(), pipelinesDeferred.await(), cursorsDeferred.await())
+        }
+        val now = clockSeconds()
+        reconcileSync(
+            remoteNovels = novels,
+            remotePipelines = pipelines,
+            remoteCursors = cursorsResp.cursors,
+            syncedAt = now,
+        )
+    }
+
+    override suspend fun importEpub(
+        inputStream: InputStream,
+        simplifyHtml: Boolean,
+        pipelineId: String?,
+        startCursorImmediately: Boolean,
+        onProgress: (TransferProgress) -> Unit,
+    ): ImportResult {
+        onProgress(TransferProgress(message = "Parsing EPUB...", current = 0, total = 3))
+        val parsed = epubTransferService.parseEpubForUpload(inputStream, simplifyHtml)
+
+        val (createdNovel, coverPath) = epubTransferService.uploadParsedEpub(parsed) { progress ->
+            onProgress(progress.copy(total = 3))
+        }
+
+        val now = clockSeconds()
+        database.withTransaction {
+            database.novelDao().upsertPreservingCover(createdNovel.toEntity(syncedAt = now, coverPath = coverPath))
+            if (coverPath != null) {
+                database.novelDao().updateCoverPath(createdNovel.id, coverPath)
+            }
+            val rawEntities = parsed.request.chapters.mapIndexed { idx, ch ->
+                ChapterEntity(
+                    novelId = createdNovel.id,
+                    chapterNumber = ch.chapterNumber ?: (idx + 1),
+                    chapterTitle = ch.chapterTitle,
+                    rawContent = ch.rawContent,
+                    createdAt = createdNovel.createdAt,
+                )
+            }
+            database.chapterDao().upsertRawChapters(rawEntities)
+        }
+
+        onProgress(TransferProgress(message = "Creating instance...", current = 2, total = 3))
+        val instanceKey = createInstance(
+            novelId = createdNovel.id,
+            pipelineId = pipelineId,
+            startImmediately = startCursorImmediately,
+            seekChapter = 1,
+        )
+        onProgress(TransferProgress(message = "Done", current = 3, total = 3))
+
+        return ImportResult(
+            novelId = createdNovel.id,
+            instanceKey = instanceKey,
+            title = createdNovel.title,
+            chapterCount = createdNovel.chapterCount,
+            coverSaved = coverPath != null,
+        )
+    }
+
+    override suspend fun createInstance(
+        novelId: String,
+        pipelineId: String?,
+        startImmediately: Boolean,
+        seekChapter: Int?,
+    ): String {
+        val cleanPipelineId = pipelineId?.takeIf { it.isNotBlank() }
+        val instanceKey = InstanceKeys.of(novelId, cleanPipelineId)
+        val now = clockSeconds()
+
+        // Ensure novel exists locally if created straight from Edge list.
+        if (database.novelDao().getById(novelId) == null) {
+            val remoteNovel = apiClient.getNovel(novelId)
+            database.novelDao().upsertPreservingCover(remoteNovel.toEntity(syncedAt = now))
+        }
+
+        if (cleanPipelineId == null) {
+            val existing = database.instanceDao().getByKey(instanceKey)
+            if (existing == null) {
+                database.instanceDao().upsert(
+                    InstanceEntity(
+                        instanceKey = instanceKey,
+                        novelId = novelId,
+                        pipelineId = null,
+                        pipelineNameSnapshot = null,
+                        cursorId = null,
+                        cursorStatus = InstanceStatus.RAW.name,
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                )
+            }
+            return instanceKey
+        }
+
+        val pipelineName = database.pipelineDao().getById(cleanPipelineId)?.name
+        val existing = database.instanceDao().getByKey(instanceKey)
+
+        val cursor: CursorDto? = try {
+            val resp = apiClient.createCursor(
+                CreateCursorRequest(
+                    novelId = novelId,
+                    pipelineId = cleanPipelineId,
+                    status = if (startImmediately) "ACTIVE" else "PENDING",
+                    seekChapter = seekChapter,
+                    trigger = startImmediately,
+                ),
+            )
+            resp.cursor
+        } catch (err: EdgeApiException) {
+            if (err.statusCode == 409) {
+                // Cursor already exists for this (novel, pipeline) on Edge — fetch & adopt it.
+                apiClient.listCursors().cursors.firstOrNull {
+                    it.novelId == novelId && it.pipelineId == cleanPipelineId
+                }
+            } else {
+                throw err
+            }
+        }
+
+        if (cursor != null) {
+            upsertInstanceFromCursor(cursor, now)
+        } else if (existing == null) {
+            database.instanceDao().upsert(
+                InstanceEntity(
+                    instanceKey = instanceKey,
+                    novelId = novelId,
+                    pipelineId = cleanPipelineId,
+                    pipelineNameSnapshot = pipelineName,
+                    cursorId = null,
+                    cursorStatus = InstanceStatus.LOCAL_ONLY.name,
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+        }
+        return instanceKey
+    }
+
+    override suspend fun setActiveInstance(instanceKey: String?) {
+        authStore.setActiveInstanceKey(instanceKey)
+        if (!instanceKey.isNullOrBlank()) {
+            database.instanceDao().markOpened(instanceKey, clockSeconds())
+        }
+    }
+
+    override suspend fun setNovelCover(
+        novelId: String,
+        inputStream: InputStream,
+        mediaType: String?,
+    ) {
+        val path = coverStore.saveCoverStream(novelId, inputStream, mediaType)
+        database.novelDao().updateCoverPath(novelId, path)
+    }
+
+    override suspend fun clearNovelCover(novelId: String) {
+        coverStore.deleteCover(novelId)
+        database.novelDao().updateCoverPath(novelId, null)
+    }
+
+    override suspend fun startOrResumeCursor(instanceKey: String) {
+        val instance = database.instanceDao().getByKey(instanceKey)
+            ?: throw IllegalArgumentException("Instance not found")
+        val pipelineId = instance.pipelineId
+            ?: throw IllegalStateException("Raw instances do not use a processing cursor")
+
+        val now = clockSeconds()
+        val updatedCursor = if (!instance.cursorId.isNullOrBlank()) {
+            try {
+                apiClient.patchCursor(
+                    cursorId = instance.cursorId,
+                    patch = PatchCursorRequest(status = "ACTIVE", trigger = true),
+                ).cursor
+            } catch (err: EdgeApiException) {
+                if (err.statusCode == 404) {
+                    recreateActiveCursor(instance, pipelineId)
+                } else {
+                    throw err
+                }
+            }
+        } else {
+            recreateActiveCursor(instance, pipelineId)
+        }
+
+        if (updatedCursor != null) {
+            // Re-sync cursors so any previously ACTIVE cursor flipped to PENDING reflects accurately.
+            upsertInstanceFromCursor(updatedCursor, now)
+            runCatching { syncFromEdge() }
+        }
+    }
+
+    override suspend fun stopCursor(instanceKey: String) {
+        val instance = database.instanceDao().getByKey(instanceKey)
+            ?: throw IllegalArgumentException("Instance not found")
+        val cursorId = instance.cursorId ?: return
+        val now = clockSeconds()
+        try {
+            val resp = apiClient.patchCursor(
+                cursorId = cursorId,
+                patch = PatchCursorRequest(status = "STOPPED"),
+            )
+            if (resp.cursor != null) {
+                upsertInstanceFromCursor(resp.cursor, now)
+            }
+        } catch (err: EdgeApiException) {
+            if (err.statusCode == 404) {
+                database.instanceDao().upsert(
+                    instance.copy(
+                        cursorId = null,
+                        cursorStatus = InstanceStatus.LOCAL_ONLY.name,
+                        updatedAt = now,
+                    ),
+                )
+            } else {
+                throw err
+            }
+        }
+    }
+
+    override suspend fun removeInstance(
+        instanceKey: String,
+        deleteEdgeCursor: Boolean,
+    ) {
+        val instance = database.instanceDao().getByKey(instanceKey) ?: return
+        if (deleteEdgeCursor && !instance.cursorId.isNullOrBlank()) {
+            try {
+                apiClient.deleteCursor(instance.cursorId)
+            } catch (err: EdgeApiException) {
+                if (err.statusCode != 404) throw err
+            }
+        }
+        database.instanceDao().deleteByKey(instanceKey)
+        if (authStore.activeInstanceKey.first() == instanceKey) {
+            authStore.setActiveInstanceKey(null)
+        }
+    }
+
+    override suspend fun deleteNovelFromServer(novelId: String) {
+        try {
+            apiClient.deleteNovel(novelId)
+        } catch (err: EdgeApiException) {
+            if (err.statusCode != 404) throw err
+        }
+        val activeKey = authStore.activeInstanceKey.first()
+        if (activeKey != null && activeKey.startsWith("$novelId::")) {
+            authStore.setActiveInstanceKey(null)
+        }
+        coverStore.deleteCover(novelId)
+        database.novelDao().deleteById(novelId)
+    }
+
+    override suspend fun exportInstanceAsEpub(
+        instanceKey: String,
+        outputStream: OutputStream,
+        onProgress: (TransferProgress) -> Unit,
+    ): ExportResult {
+        val instance = database.instanceDao().getByKey(instanceKey)
+            ?: throw IllegalArgumentException("Instance not found")
+        val localNovel = database.novelDao().getById(instance.novelId)
+            ?: throw IllegalArgumentException("Novel metadata not found locally")
+        val pipelineName = instance.pipelineId?.let { pid ->
+            database.pipelineDao().getById(pid)?.name ?: instance.pipelineNameSnapshot
+        }
+
+        val now = clockSeconds()
+        val exportChapters: List<ExportChapterData>
+        val novelTitle: String
+        val novelAuthor: String?
+        val metadataObj: JsonObject?
+
+        val downloadedResult = runCatching {
+            epubTransferService.downloadChaptersForExport(
+                novelId = instance.novelId,
+                pipelineId = instance.pipelineId,
+                onProgress = onProgress,
+            )
+        }
+
+        if (downloadedResult.isSuccess) {
+            val (remoteNovel, chapters) = downloadedResult.getOrThrow()
+            novelTitle = remoteNovel.title
+            novelAuthor = remoteNovel.author
+            metadataObj = remoteNovel.metadata
+
+            // Cache downloaded chapters permanently in SQLite.
+            database.withTransaction {
+                database.novelDao().upsertPreservingCover(remoteNovel.toEntity(syncedAt = now))
+                if (instance.pipelineId == null) {
+                    database.chapterDao().upsertRawChapters(
+                        chapters.map { ch ->
+                            ChapterEntity(
+                                novelId = instance.novelId,
+                                chapterNumber = ch.chapterNumber,
+                                edgeChapterId = ch.id,
+                                chapterTitle = ch.chapterTitle,
+                                rawContent = ch.content,
+                                createdAt = ch.createdAt,
+                            )
+                        },
+                    )
+                } else {
+                    database.chapterDao().upsertVariants(
+                        chapters.map { ch ->
+                            ChapterVariantEntity(
+                                instanceKey = instanceKey,
+                                chapterNumber = ch.chapterNumber,
+                                chapterTitle = ch.chapterTitle,
+                                content = ch.content,
+                                isProcessed = ch.processed,
+                                missingAiStageId = ch.missingAiStageId,
+                                cachedAt = now,
+                            )
+                        },
+                    )
+                }
+            }
+
+            exportChapters = chapters.map { ch ->
+                ExportChapterData(
+                    chapterNumber = ch.chapterNumber,
+                    title = ch.chapterTitle,
+                    content = ch.content,
+                    isProcessed = if (instance.pipelineId == null) true else ch.processed,
+                )
+            }
+        } else {
+            // Fallback to locally cached chapters if offline!
+            novelTitle = localNovel.title
+            novelAuthor = localNovel.author
+            metadataObj = localNovel.metadataJson?.let {
+                runCatching { json.decodeFromString(JsonObject.serializer(), it) }.getOrNull()
+            }
+            exportChapters = if (instance.pipelineId == null) {
+                database.chapterDao().getRawChapters(instance.novelId)
+                    .mapNotNull { ch ->
+                        ch.rawContent?.let { content ->
+                            ExportChapterData(
+                                chapterNumber = ch.chapterNumber,
+                                title = ch.chapterTitle,
+                                content = content,
+                                isProcessed = true,
+                            )
+                        }
+                    }
+            } else {
+                database.chapterDao().getVariants(instanceKey).map { v ->
+                    ExportChapterData(
+                        chapterNumber = v.chapterNumber,
+                        title = v.chapterTitle,
+                        content = v.content,
+                        isProcessed = v.isProcessed,
+                    )
+                }
+            }
+            if (exportChapters.isEmpty()) {
+                throw downloadedResult.exceptionOrNull()
+                    ?: IllegalStateException("No cached chapters available offline")
+            }
+        }
+
+        return epubTransferService.writeEpubToStream(
+            title = novelTitle,
+            author = novelAuthor,
+            metadata = metadataObj,
+            pipelineName = pipelineName,
+            localCoverPath = localNovel.localCoverPath,
+            chapters = exportChapters,
+            outputStream = outputStream,
+            onProgress = onProgress,
+        )
+    }
+
+    private suspend fun recreateActiveCursor(
+        instance: InstanceEntity,
+        pipelineId: String,
+    ): CursorDto? {
+        val seek = instance.lastReadChapter ?: instance.seekChapter
+        return apiClient.createCursor(
+            CreateCursorRequest(
+                novelId = instance.novelId,
+                pipelineId = pipelineId,
+                status = "ACTIVE",
+                seekChapter = seek.coerceAtLeast(1),
+                trigger = true,
+            ),
+        ).cursor
+    }
+
+    private suspend fun reconcileSync(
+        remoteNovels: List<NovelDto>,
+        remotePipelines: List<PipelineSummaryDto>,
+        remoteCursors: List<CursorDto>,
+        syncedAt: Long,
+    ) {
+        val chapterCountByNovel = remoteNovels.associate { it.id to it.chapterCount }
+        database.withTransaction {
+            for (novel in remoteNovels) {
+                database.novelDao().upsertPreservingCover(novel.toEntity(syncedAt = syncedAt))
+            }
+            database.pipelineDao().upsertAll(remotePipelines.map { it.toEntity(syncedAt = syncedAt) })
+
+            val existingByKey = database.instanceDao().getAll().associateBy { it.instanceKey }
+            val remoteCursorKeys = mutableSetOf<String>()
+
+            for (cursor in remoteCursors) {
+                val key = InstanceKeys.of(cursor.novelId, cursor.pipelineId)
+                remoteCursorKeys.add(key)
+                val existing = existingByKey[key]
+                database.instanceDao().upsert(mergeCursorIntoInstance(existing, cursor, syncedAt))
+            }
+
+            // Preserve locally cached instances whose Edge cursors were completed or deleted.
+            for ((key, existing) in existingByKey) {
+                if (existing.pipelineId == null) continue // Raw instance
+                if (key in remoteCursorKeys) continue
+                if (existing.cursorId != null) {
+                    val total = chapterCountByNovel[existing.novelId] ?: 0
+                    val nextStatus = if (total > 0 && existing.edgeCompletedChapters >= total) {
+                        InstanceStatus.COMPLETED.name
+                    } else {
+                        InstanceStatus.LOCAL_ONLY.name
+                    }
+                    database.instanceDao().upsert(
+                        existing.copy(
+                            cursorId = null,
+                            cursorStatus = nextStatus,
+                            edgeInFlightChapters = 0,
+                            updatedAt = syncedAt,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun upsertInstanceFromCursor(cursor: CursorDto, now: Long) {
+        val key = InstanceKeys.of(cursor.novelId, cursor.pipelineId)
+        val existing = database.instanceDao().getByKey(key)
+        database.instanceDao().upsert(mergeCursorIntoInstance(existing, cursor, now))
+    }
+
+    private fun mergeCursorIntoInstance(
+        existing: InstanceEntity?,
+        cursor: CursorDto,
+        now: Long,
+    ): InstanceEntity {
+        val key = InstanceKeys.of(cursor.novelId, cursor.pipelineId)
+        return InstanceEntity(
+            instanceKey = key,
+            novelId = cursor.novelId,
+            pipelineId = cursor.pipelineId,
+            pipelineNameSnapshot = cursor.pipelineName,
+            cursorId = cursor.id,
+            cursorStatus = cursor.status,
+            cursorPriority = cursor.priority,
+            seekChapter = cursor.seekChapter,
+            loopToStart = cursor.loopToStart,
+            autoAdvance = cursor.autoAdvance,
+            windowSize = cursor.windowSize,
+            edgeCompletedChapters = cursor.completedChapters,
+            edgeInFlightChapters = cursor.inFlightChapters,
+            lastReadChapter = existing?.lastReadChapter,
+            lastReadScrollOffset = existing?.lastReadScrollOffset ?: 0,
+            lastAudioChapter = existing?.lastAudioChapter,
+            lastAudioPositionMs = existing?.lastAudioPositionMs ?: 0L,
+            lastMode = existing?.lastMode ?: ReadingMode.TEXT.name,
+            lastOpenedAt = existing?.lastOpenedAt,
+            createdAt = existing?.createdAt ?: cursor.createdAt.takeIf { it > 0L } ?: now,
+            updatedAt = cursor.updatedAt.takeIf { it > 0L } ?: now,
+        )
+    }
+
+    private fun NovelDto.toEntity(syncedAt: Long, coverPath: String? = null): NovelEntity =
+        NovelEntity(
+            id = id,
+            title = title,
+            author = author,
+            metadataJson = metadata?.toString(),
+            chapterCount = chapterCount,
+            localCoverPath = coverPath,
+            createdAt = createdAt,
+            syncedAt = syncedAt,
+        )
+
+    private fun PipelineSummaryDto.toEntity(syncedAt: Long): PipelineEntity =
+        PipelineEntity(
+            id = id,
+            name = name,
+            description = description,
+            stepCount = stepCount,
+            createdAt = createdAt,
+            syncedAt = syncedAt,
+        )
+
+    private fun NovelEntity.toSummary(): NovelSummary =
+        NovelSummary(
+            id = id,
+            title = title,
+            author = author,
+            chapterCount = chapterCount,
+            localCoverPath = localCoverPath,
+            createdAt = createdAt,
+        )
+
+    private fun PipelineEntity.toSummary(): PipelineSummary =
+        PipelineSummary(
+            id = id,
+            name = name,
+            description = description,
+            stepCount = stepCount,
+            createdAt = createdAt,
+        )
+
+    private fun InstanceCardRow.toSummary(): InstanceSummary =
+        InstanceSummary(
+            instanceKey = instanceKey,
+            novelId = novelId,
+            novelTitle = novelTitle,
+            novelAuthor = novelAuthor,
+            totalChapters = totalChapters,
+            localCoverPath = localCoverPath,
+            pipelineId = pipelineId,
+            pipelineName = pipelineName,
+            cursorId = cursorId,
+            status = InstanceStatus.fromRaw(cursorStatus),
+            seekChapter = seekChapter,
+            edgeCompletedChapters = edgeCompletedChapters,
+            edgeInFlightChapters = edgeInFlightChapters,
+            cachedTextChapters = cachedTextChapters,
+            cachedAudioChapters = cachedAudioChapters,
+            lastReadChapter = lastReadChapter,
+            lastAudioChapter = lastAudioChapter,
+            lastMode = ReadingMode.fromRaw(lastMode),
+            lastOpenedAt = lastOpenedAt,
+            updatedAt = updatedAt,
+        )
+
+    companion object {
+        fun create(context: Context): ReadMaxingLibrary {
+            val appContext = context.applicationContext
+            val authStore = AuthStore(appContext)
+            val database = ReadMaxingDatabase.create(appContext)
+            val apiClient = EdgeApiClient(credentialProvider = authStore)
+            val coverStore = CoverStore(File(appContext.filesDir, "covers"))
+            val epubTransferService = EpubTransferService(
+                apiClient = apiClient,
+                coverStore = coverStore,
+                tempDir = File(appContext.cacheDir, "epub_work"),
+            )
+            return ReadMaxingLibraryImpl(
+                database = database,
+                authStore = authStore,
+                apiClient = apiClient,
+                coverStore = coverStore,
+                epubTransferService = epubTransferService,
+            )
+        }
+    }
+}
