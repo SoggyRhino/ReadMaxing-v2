@@ -96,7 +96,7 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 - [x] **T5.1 `chore(gradle): centralize Maven repos, drop unused kotlin-test & no-op JDK flags, add .justfile recipes`**
   - Clean up `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml`, and add `just epub-test` / `just epub-cli-build`.
 - [x] **T5.2 `refactor(epub): replace eager ZipDecoder with lazy Closeable ZipFile reader`**
-  - Eliminate full-archive RAM decompression and ZIP-bomb exposure in `packages/epub/src/main/kotlin/com/readmaxing/epub/zip/ZipDecoder.kt`; stream SHA-256 via `HexFormat`; fix URI resolution (`?query`, root-relative, `%` escaping) and `<meta charset>` sniffing.
+  - Eliminate full-archive RAM decompression and ZIP-bomb exposure in `packages/epub/src/main/kotlin/com/readmaxing/epub/ZipDecoder.kt`; stream SHA-256 via `HexFormat`; fix URI resolution (`?query`, root-relative, `%` escaping) and `<meta charset>` sniffing.
 - [x] **T5.3 `refactor(epub): delete ZipEncoder and stream deterministic ZIP output directly`**
   - Remove `packages/epub/src/main/kotlin/com/readmaxing/epub/zip/ZipEncoder.kt` and write directly to `ZipOutputStream` with fixed timestamps, `STORED` media entries, and `zip.finish()`.
 - [x] **T5.4 `refactor(epub): replace XmlDocument with Jsoup XML parser`**

@@ -17,9 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Headphones
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -56,10 +57,6 @@ fun InstanceRow(
     modifier: Modifier = Modifier,
 ) {
     val hasActiveCursor = !instance.isRaw && instance.cursorId != null
-    val isCompletedWithoutCursor = !hasActiveCursor && (
-        instance.status == InstanceStatus.COMPLETED ||
-            (!instance.isRaw && instance.totalChapters > 0 && instance.cachedTextChapters >= instance.totalChapters)
-        )
 
     Row(
         modifier = modifier
@@ -67,8 +64,9 @@ fun InstanceRow(
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
+                onLongClickLabel = "Open book options",
             )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(start = 16.dp, end = 4.dp, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.Top,
     ) {
         Box(
@@ -116,18 +114,16 @@ fun InstanceRow(
 
         Spacer(modifier = Modifier.width(16.dp))
 
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .height(154.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+        Box(
+            modifier = Modifier.weight(1f),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(154.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = instance.novelTitle,
                         style = MaterialTheme.typography.titleMedium,
@@ -135,20 +131,10 @@ fun InstanceRow(
                         color = MaterialTheme.colorScheme.onBackground,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 44.dp),
                     )
-                    if (isCompletedWithoutCursor) {
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Completed",
-                            tint = SageGreen,
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .size(18.dp),
-                        )
-                    }
-                }
 
                 if (!instance.isRaw) {
                     Text(
@@ -174,7 +160,10 @@ fun InstanceRow(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(end = 12.dp),
+            ) {
                 Text(
                     text = buildReadingLabel(instance),
                     style = MaterialTheme.typography.labelMedium,
@@ -189,6 +178,20 @@ fun InstanceRow(
                         indicatorColor = ProcessCyan,
                     )
                 }
+            }
+            }
+
+            IconButton(
+                onClick = onLongClick,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "More options for ${instance.novelTitle}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

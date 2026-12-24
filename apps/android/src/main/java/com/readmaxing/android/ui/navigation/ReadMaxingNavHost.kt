@@ -21,8 +21,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.readmaxing.android.ui.audio.AudioPlayerRoute
 import com.readmaxing.android.ui.audio.AudioPlayerViewModel
+import com.readmaxing.android.ui.home.CreateInstanceRoute
+import com.readmaxing.android.ui.home.CreatePipelineWizardRoute
 import com.readmaxing.android.ui.home.HomeRoute
 import com.readmaxing.android.ui.home.HomeViewModel
+import com.readmaxing.android.ui.home.ImportEpubRoute
 import com.readmaxing.android.ui.instance.OpenInstanceRoute
 import com.readmaxing.android.ui.pairing.PairingRoute
 import com.readmaxing.android.ui.pairing.PairingViewModel
@@ -44,6 +47,15 @@ data class PairingDestination(
 
 @Serializable
 data object HomeDestination
+
+@Serializable
+data object ImportEpubDestination
+
+@Serializable
+data object CreateInstanceDestination
+
+@Serializable
+data object CreatePipelineDestination
 
 @Serializable
 data object SettingsDestination
@@ -174,6 +186,51 @@ fun ReadMaxingApp(
                 onOpenInstance = { key ->
                     navController.navigate(OpenInstanceDestination(instanceKey = key))
                 },
+                onOpenImportEpub = { navController.navigate(ImportEpubDestination) },
+                onOpenCreateInstance = { navController.navigate(CreateInstanceDestination) },
+                onOpenCreatePipeline = { navController.navigate(CreatePipelineDestination) },
+            )
+        }
+
+        composable<ImportEpubDestination> { backStackEntry ->
+            val homeEntry = remember(backStackEntry) {
+                navController.getBackStackEntry(HomeDestination)
+            }
+            val vm: HomeViewModel = viewModel(
+                viewModelStoreOwner = homeEntry,
+                factory = HomeViewModel.factory(library),
+            )
+            ImportEpubRoute(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+
+        composable<CreateInstanceDestination> { backStackEntry ->
+            val homeEntry = remember(backStackEntry) {
+                navController.getBackStackEntry(HomeDestination)
+            }
+            val vm: HomeViewModel = viewModel(
+                viewModelStoreOwner = homeEntry,
+                factory = HomeViewModel.factory(library),
+            )
+            CreateInstanceRoute(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+
+        composable<CreatePipelineDestination> { backStackEntry ->
+            val homeEntry = remember(backStackEntry) {
+                navController.getBackStackEntry(HomeDestination)
+            }
+            val vm: HomeViewModel = viewModel(
+                viewModelStoreOwner = homeEntry,
+                factory = HomeViewModel.factory(library),
+            )
+            CreatePipelineWizardRoute(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() },
             )
         }
 

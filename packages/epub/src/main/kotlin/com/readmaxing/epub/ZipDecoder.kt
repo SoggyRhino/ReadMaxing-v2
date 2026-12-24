@@ -1,4 +1,4 @@
-package com.readmaxing.epub.zip
+package com.readmaxing.epub
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -10,6 +10,7 @@ import java.security.MessageDigest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
+import kotlin.collections.iterator
 
 class ZipDecoder private constructor(
     private val source: Source,

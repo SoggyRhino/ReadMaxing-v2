@@ -1,6 +1,5 @@
 package com.readmaxing.epub
 
-import com.readmaxing.epub.zip.ZipDecoder
 import java.io.ByteArrayInputStream
 import java.io.Closeable
 import java.io.File
@@ -8,8 +7,6 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.charset.Charset
 import java.time.Instant
-import java.time.temporal.ChronoUnit
-import java.util.UUID
 
 class DrmProtectedEpubException(message: String) : IllegalStateException(message)
 

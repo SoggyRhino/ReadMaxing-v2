@@ -1,6 +1,5 @@
 package com.readmaxing.epub
 
-import com.readmaxing.epub.zip.ZipDecoder
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotNull

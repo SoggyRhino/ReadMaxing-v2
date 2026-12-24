@@ -1,6 +1,5 @@
 package com.readmaxing.epub
 
-import com.readmaxing.epub.zip.ZipDecoder
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
@@ -10,8 +9,6 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
 import java.time.Instant
-import java.time.temporal.ChronoUnit
-import java.util.UUID
 
 class EpubParser(
     private val archive: ZipDecoder,
