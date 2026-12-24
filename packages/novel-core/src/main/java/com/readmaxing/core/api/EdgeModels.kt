@@ -178,6 +178,74 @@ data class PipelineDetailDto(
 )
 
 @Serializable
+data class PipelineStepInputDto(
+    @SerialName("stage_type") val stageType: String,
+    @SerialName("stage_id") val stageId: String,
+)
+
+@Serializable
+data class CreatePipelineRequest(
+    val name: String,
+    val description: String? = null,
+    val steps: List<PipelineStepInputDto>,
+)
+
+@Serializable
+data class StageSummaryDto(
+    val id: String,
+    val type: String,
+    val name: String,
+    @SerialName("created_at") val createdAt: Long = 0L,
+)
+
+@Serializable
+data class StagesPageResponse(
+    val stages: List<StageSummaryDto> = emptyList(),
+    val pagination: PaginationMeta = PaginationMeta(),
+)
+
+@Serializable
+data class RegexRuleDto(
+    val pattern: String,
+    val replacement: String = "",
+    val flags: String = "m",
+)
+
+@Serializable
+data class CreateRegexStageRequest(
+    val name: String,
+    val rules: List<RegexRuleDto>,
+)
+
+@Serializable
+data class CreateAiStageRequest(
+    val name: String,
+    val provider: String,
+    @SerialName("model_name") val modelName: String,
+    @SerialName("system_prompt") val systemPrompt: String? = null,
+    @SerialName("user_prompt_template") val userPromptTemplate: String,
+    val temperature: Double? = 0.2,
+)
+
+@Serializable
+data class CreateTtsStageRequest(
+    val name: String,
+    @SerialName("engine_id") val engineId: String,
+    @SerialName("model_name") val modelName: String,
+    @SerialName("sample_rate_hz") val sampleRateHz: Int = 24000,
+    @SerialName("bitrate_kbps") val bitrateKbps: Int = 32,
+    @SerialName("audio_format") val audioFormat: String = "opus",
+    val config: JsonObject? = null,
+)
+
+@Serializable
+data class CreatedStageResponse(
+    val id: String,
+    val name: String,
+    @SerialName("created_at") val createdAt: Long = 0L,
+)
+
+@Serializable
 data class CursorDto(
     val id: String,
     @SerialName("novel_id") val novelId: String,

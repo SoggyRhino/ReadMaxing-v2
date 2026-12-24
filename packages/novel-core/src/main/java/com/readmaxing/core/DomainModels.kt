@@ -46,6 +46,23 @@ data class PipelineSummary(
     val createdAt: Long,
 )
 
+enum class StageType {
+    REGEX,
+    AI,
+    TTS;
+
+    companion object {
+        fun fromRaw(raw: String?): StageType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: REGEX
+    }
+}
+
+data class StageSummary(
+    val id: String,
+    val type: StageType,
+    val name: String,
+)
+
 data class InstanceSummary(
     val instanceKey: String,
     val novelId: String,
@@ -212,6 +229,39 @@ interface ReadMaxingLibrary {
         startImmediately: Boolean = true,
         seekChapter: Int? = null,
     ): String
+
+    suspend fun listStages(): List<StageSummary>
+
+    suspend fun createRegexStage(
+        name: String,
+        pattern: String,
+        replacement: String,
+        flags: String = "m",
+    ): StageSummary
+
+    suspend fun createAiStage(
+        name: String,
+        provider: String,
+        modelName: String,
+        systemPrompt: String?,
+        userPromptTemplate: String,
+        temperature: Double = 0.2,
+    ): StageSummary
+
+    suspend fun createTtsStage(
+        name: String,
+        engineId: String,
+        modelName: String,
+        sampleRateHz: Int = 24000,
+        bitrateKbps: Int = 32,
+        audioFormat: String = "opus",
+    ): StageSummary
+
+    suspend fun createPipeline(
+        name: String,
+        description: String?,
+        steps: List<StageSummary>,
+    ): PipelineSummary
 
     suspend fun setActiveInstance(instanceKey: String?)
 

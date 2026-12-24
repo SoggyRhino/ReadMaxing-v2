@@ -255,6 +255,52 @@ class EdgeApiClient(
             responseSerializer = PipelineDetailDto.serializer(),
         )
 
+    suspend fun createPipeline(request: CreatePipelineRequest): PipelineDetailDto =
+        requestJson(
+            method = "POST",
+            pathSegments = listOf("pipelines"),
+            requestBody = json.encodeToString(CreatePipelineRequest.serializer(), request),
+            responseSerializer = PipelineDetailDto.serializer(),
+        )
+
+    suspend fun listStages(page: Int = 1, limit: Int = 100): StagesPageResponse =
+        requestJson(
+            method = "GET",
+            pathSegments = listOf("stages"),
+            queryParams = mapOf("page" to page.toString(), "limit" to limit.toString()),
+            responseSerializer = StagesPageResponse.serializer(),
+        )
+
+    suspend fun listAllStages(pageLimit: Int = 100): List<StageSummaryDto> =
+        collectAllPages(pageLimit) { page, limit ->
+            val resp = listStages(page = page, limit = limit)
+            resp.stages to resp.pagination
+        }
+
+    suspend fun createRegexStage(request: CreateRegexStageRequest): CreatedStageResponse =
+        requestJson(
+            method = "POST",
+            pathSegments = listOf("stages", "regex"),
+            requestBody = json.encodeToString(CreateRegexStageRequest.serializer(), request),
+            responseSerializer = CreatedStageResponse.serializer(),
+        )
+
+    suspend fun createAiStage(request: CreateAiStageRequest): CreatedStageResponse =
+        requestJson(
+            method = "POST",
+            pathSegments = listOf("stages", "ai"),
+            requestBody = json.encodeToString(CreateAiStageRequest.serializer(), request),
+            responseSerializer = CreatedStageResponse.serializer(),
+        )
+
+    suspend fun createTtsStage(request: CreateTtsStageRequest): CreatedStageResponse =
+        requestJson(
+            method = "POST",
+            pathSegments = listOf("stages", "tts"),
+            requestBody = json.encodeToString(CreateTtsStageRequest.serializer(), request),
+            responseSerializer = CreatedStageResponse.serializer(),
+        )
+
     suspend fun listCursors(): CursorsListResponse =
         requestJson(
             method = "GET",

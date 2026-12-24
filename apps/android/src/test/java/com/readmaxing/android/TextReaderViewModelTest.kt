@@ -13,6 +13,7 @@ import com.readmaxing.core.NovelSummary
 import com.readmaxing.core.PipelineSummary
 import com.readmaxing.core.ReadMaxingLibrary
 import com.readmaxing.core.ReadingMode
+import com.readmaxing.core.StageSummary
 import com.readmaxing.core.TransferProgress
 import com.readmaxing.core.auth.AuthState
 import kotlinx.coroutines.Dispatchers
@@ -168,6 +169,39 @@ private class ReaderFakeLibrary : ReadMaxingLibrary {
         startImmediately: Boolean,
         seekChapter: Int?,
     ) = "n1::p1"
+
+    override suspend fun listStages(): List<StageSummary> = emptyList()
+
+    override suspend fun createRegexStage(
+        name: String,
+        pattern: String,
+        replacement: String,
+        flags: String,
+    ): StageSummary = StageSummary("s-re", com.readmaxing.core.StageType.REGEX, name)
+
+    override suspend fun createAiStage(
+        name: String,
+        provider: String,
+        modelName: String,
+        systemPrompt: String?,
+        userPromptTemplate: String,
+        temperature: Double,
+    ): StageSummary = StageSummary("s-ai", com.readmaxing.core.StageType.AI, name)
+
+    override suspend fun createTtsStage(
+        name: String,
+        engineId: String,
+        modelName: String,
+        sampleRateHz: Int,
+        bitrateKbps: Int,
+        audioFormat: String,
+    ): StageSummary = StageSummary("s-tts", com.readmaxing.core.StageType.TTS, name)
+
+    override suspend fun createPipeline(
+        name: String,
+        description: String?,
+        steps: List<StageSummary>,
+    ): PipelineSummary = PipelineSummary("p-new", name, description, steps.size, 0L)
 
     override suspend fun setActiveInstance(instanceKey: String?) = Unit
     override suspend fun setNovelCover(novelId: String, inputStream: InputStream, mediaType: String?) = Unit

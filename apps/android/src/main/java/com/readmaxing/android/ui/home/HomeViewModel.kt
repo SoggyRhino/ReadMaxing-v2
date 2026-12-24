@@ -7,6 +7,7 @@ import com.readmaxing.core.InstanceSummary
 import com.readmaxing.core.NovelSummary
 import com.readmaxing.core.PipelineSummary
 import com.readmaxing.core.ReadMaxingLibrary
+import com.readmaxing.core.StageSummary
 import com.readmaxing.core.TransferProgress
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -22,12 +23,16 @@ data class HomeUiState(
     val instances: List<InstanceSummary> = emptyList(),
     val novels: List<NovelSummary> = emptyList(),
     val pipelines: List<PipelineSummary> = emptyList(),
+    val stages: List<StageSummary> = emptyList(),
+    val isLoadingStages: Boolean = false,
     val isRefreshing: Boolean = false,
     val activeTransfer: TransferProgress? = null,
     val userMessage: String? = null,
 )
 
 private data class HomeTransientState(
+    val stages: List<StageSummary> = emptyList(),
+    val isLoadingStages: Boolean = false,
     val isRefreshing: Boolean = false,
     val activeTransfer: TransferProgress? = null,
     val userMessage: String? = null,
@@ -50,6 +55,8 @@ class HomeViewModel(
             instances = instances,
             novels = novels,
             pipelines = pipelines,
+            stages = transient.stages,
+            isLoadingStages = transient.isLoadingStages,
             isRefreshing = transient.isRefreshing,
             activeTransfer = transient.activeTransfer,
             userMessage = transient.userMessage,
@@ -154,6 +161,126 @@ class HomeViewModel(
             }.onFailure { err ->
                 transientState.update {
                     it.copy(userMessage = err.message ?: "Failed to create instance")
+                }
+            }
+        }
+    }
+
+    fun loadStages() {
+        if (transientState.value.isLoadingStages) return
+        transientState.update { it.copy(isLoadingStages = true) }
+        viewModelScope.launch {
+            runCatching { library.listStages() }
+                .onSuccess { stages ->
+                    transientState.update { it.copy(stages = stages, isLoadingStages = false) }
+                }
+                .onFailure { err ->
+                    transientState.update {
+                        it.copy(
+                            isLoadingStages = false,
+                            userMessage = err.message ?: "Failed to load stages",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun createPipeline(
+        name: String,
+        description: String?,
+        steps: List<StageSummary>,
+    ) {
+        viewModelScope.launch {
+            runCatching { library.createPipeline(name, description, steps) }
+                .onSuccess { created ->
+                    transientState.update {
+                        it.copy(userMessage = "Created pipeline \"${created.name}\"")
+                    }
+                }
+                .onFailure { err ->
+                    transientState.update {
+                        it.copy(userMessage = err.message ?: "Failed to create pipeline")
+                    }
+                }
+        }
+    }
+
+    fun createRegexStage(name: String, pattern: String, replacement: String, flags: String) {
+        viewModelScope.launch {
+            runCatching { library.createRegexStage(name, pattern, replacement, flags) }
+                .onSuccess { created ->
+                    transientState.update {
+                        it.copy(
+                            stages = listOf(created) + it.stages,
+                            userMessage = "Created Regex stage \"${created.name}\"",
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    transientState.update {
+                        it.copy(userMessage = err.message ?: "Failed to create Regex stage")
+                    }
+                }
+        }
+    }
+
+    fun createAiStage(
+        name: String,
+        provider: String,
+        modelName: String,
+        systemPrompt: String?,
+        userPromptTemplate: String,
+        temperature: Double,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                library.createAiStage(
+                    name = name,
+                    provider = provider,
+                    modelName = modelName,
+                    systemPrompt = systemPrompt,
+                    userPromptTemplate = userPromptTemplate,
+                    temperature = temperature,
+                )
+            }.onSuccess { created ->
+                transientState.update {
+                    it.copy(
+                        stages = listOf(created) + it.stages,
+                        userMessage = "Created AI stage \"${created.name}\"",
+                    )
+                }
+            }.onFailure { err ->
+                transientState.update {
+                    it.copy(userMessage = err.message ?: "Failed to create AI stage")
+                }
+            }
+        }
+    }
+
+    fun createTtsStage(
+        name: String,
+        engineId: String,
+        modelName: String,
+        audioFormat: String,
+    ) {
+        viewModelScope.launch {
+            runCatching {
+                library.createTtsStage(
+                    name = name,
+                    engineId = engineId,
+                    modelName = modelName,
+                    audioFormat = audioFormat,
+                )
+            }.onSuccess { created ->
+                transientState.update {
+                    it.copy(
+                        stages = listOf(created) + it.stages,
+                        userMessage = "Created TTS stage \"${created.name}\"",
+                    )
+                }
+            }.onFailure { err ->
+                transientState.update {
+                    it.copy(userMessage = err.message ?: "Failed to create TTS stage")
                 }
             }
         }

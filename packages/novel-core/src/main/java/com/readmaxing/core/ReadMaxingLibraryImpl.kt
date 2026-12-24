@@ -2,13 +2,19 @@ package com.readmaxing.core
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.readmaxing.core.api.CreateAiStageRequest
 import com.readmaxing.core.api.CreateCursorRequest
+import com.readmaxing.core.api.CreatePipelineRequest
+import com.readmaxing.core.api.CreateRegexStageRequest
+import com.readmaxing.core.api.CreateTtsStageRequest
 import com.readmaxing.core.api.CursorDto
 import com.readmaxing.core.api.EdgeApiClient
 import com.readmaxing.core.api.EdgeApiException
 import com.readmaxing.core.api.NovelDto
 import com.readmaxing.core.api.PatchCursorRequest
+import com.readmaxing.core.api.PipelineStepInputDto
 import com.readmaxing.core.api.PipelineSummaryDto
+import com.readmaxing.core.api.RegexRuleDto
 import com.readmaxing.core.auth.AuthState
 import com.readmaxing.core.auth.AuthStore
 import com.readmaxing.core.auth.PairingDeepLink
@@ -588,6 +594,113 @@ class ReadMaxingLibraryImpl(
             )
         }
         return instanceKey
+    }
+
+    override suspend fun listStages(): List<StageSummary> =
+        apiClient.listAllStages().map { dto ->
+            StageSummary(
+                id = dto.id,
+                type = StageType.fromRaw(dto.type),
+                name = dto.name,
+            )
+        }
+
+    override suspend fun createRegexStage(
+        name: String,
+        pattern: String,
+        replacement: String,
+        flags: String,
+    ): StageSummary {
+        val created = apiClient.createRegexStage(
+            CreateRegexStageRequest(
+                name = name.trim(),
+                rules = listOf(
+                    RegexRuleDto(
+                        pattern = pattern,
+                        replacement = replacement,
+                        flags = flags.trim().ifEmpty { "m" },
+                    ),
+                ),
+            ),
+        )
+        return StageSummary(id = created.id, type = StageType.REGEX, name = created.name)
+    }
+
+    override suspend fun createAiStage(
+        name: String,
+        provider: String,
+        modelName: String,
+        systemPrompt: String?,
+        userPromptTemplate: String,
+        temperature: Double,
+    ): StageSummary {
+        val created = apiClient.createAiStage(
+            CreateAiStageRequest(
+                name = name.trim(),
+                provider = provider.trim(),
+                modelName = modelName.trim(),
+                systemPrompt = systemPrompt?.trim()?.takeIf { it.isNotEmpty() },
+                userPromptTemplate = userPromptTemplate,
+                temperature = temperature,
+            ),
+        )
+        return StageSummary(id = created.id, type = StageType.AI, name = created.name)
+    }
+
+    override suspend fun createTtsStage(
+        name: String,
+        engineId: String,
+        modelName: String,
+        sampleRateHz: Int,
+        bitrateKbps: Int,
+        audioFormat: String,
+    ): StageSummary {
+        val created = apiClient.createTtsStage(
+            CreateTtsStageRequest(
+                name = name.trim(),
+                engineId = engineId.trim().lowercase(),
+                modelName = modelName.trim(),
+                sampleRateHz = sampleRateHz,
+                bitrateKbps = bitrateKbps,
+                audioFormat = audioFormat.trim().lowercase().ifEmpty { "opus" },
+            ),
+        )
+        return StageSummary(id = created.id, type = StageType.TTS, name = created.name)
+    }
+
+    override suspend fun createPipeline(
+        name: String,
+        description: String?,
+        steps: List<StageSummary>,
+    ): PipelineSummary {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty()) { "Pipeline name is required" }
+        require(steps.isNotEmpty()) { "Add at least one stage" }
+
+        val created = apiClient.createPipeline(
+            CreatePipelineRequest(
+                name = cleanName,
+                description = description?.trim()?.takeIf { it.isNotEmpty() },
+                steps = steps.map { step ->
+                    PipelineStepInputDto(
+                        stageType = step.type.name,
+                        stageId = step.id,
+                    )
+                },
+            ),
+        )
+        val now = clockSeconds()
+        val entity = PipelineEntity(
+            id = created.id,
+            name = created.name,
+            description = created.description,
+            stepCount = created.steps.size,
+            hasTts = steps.any { it.type == StageType.TTS },
+            createdAt = created.createdAt,
+            syncedAt = now,
+        )
+        database.pipelineDao().upsert(entity)
+        return entity.toSummary()
     }
 
     override suspend fun setActiveInstance(instanceKey: String?) {

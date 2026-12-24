@@ -18,10 +18,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.UploadFile
@@ -43,6 +48,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
@@ -69,6 +77,8 @@ import com.readmaxing.core.InstanceSummary
 import com.readmaxing.core.NovelSummary
 import com.readmaxing.core.PipelineSummary
 import com.readmaxing.core.ReadingMode
+import com.readmaxing.core.StageSummary
+import com.readmaxing.core.StageType
 
 @Composable
 fun HomeRoute(
@@ -134,6 +144,11 @@ fun HomeRoute(
                 startImmediately = startImmediately,
             )
         },
+        onLoadStages = viewModel::loadStages,
+        onCreatePipeline = viewModel::createPipeline,
+        onCreateRegexStage = viewModel::createRegexStage,
+        onCreateAiStage = viewModel::createAiStage,
+        onCreateTtsStage = viewModel::createTtsStage,
         onExportInstance = { instance ->
             pendingExportInstance = instance
             val fileName = buildExportFileName(instance)
@@ -179,6 +194,11 @@ fun HomeScreen(
     onOpenInstance: (String) -> Unit,
     onRequestImportEpub: () -> Unit,
     onCreateInstance: (novelId: String, pipelineId: String?, startImmediately: Boolean) -> Unit,
+    onLoadStages: () -> Unit,
+    onCreatePipeline: (name: String, description: String?, steps: List<StageSummary>) -> Unit,
+    onCreateRegexStage: (name: String, pattern: String, replacement: String, flags: String) -> Unit,
+    onCreateAiStage: (name: String, provider: String, modelName: String, systemPrompt: String?, userPromptTemplate: String, temperature: Double) -> Unit,
+    onCreateTtsStage: (name: String, engineId: String, modelName: String, audioFormat: String) -> Unit,
     onExportInstance: (InstanceSummary) -> Unit,
     onSetCover: (InstanceSummary) -> Unit,
     onStartOrResumeCursor: (String) -> Unit,
@@ -190,6 +210,8 @@ fun HomeScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     var showAddSheet by remember { mutableStateOf(false) }
     var showAddServerInstanceDialog by remember { mutableStateOf(false) }
+    var showCreatePipelineDialog by remember { mutableStateOf(false) }
+    var showCreateStageDialog by remember { mutableStateOf(false) }
     var removeTarget by remember { mutableStateOf<InstanceSummary?>(null) }
     var deleteNovelTarget by remember { mutableStateOf<InstanceSummary?>(null) }
 
@@ -297,6 +319,25 @@ fun HomeScreen(
                         showAddServerInstanceDialog = true
                     },
                 )
+                ListItem(
+                    headlineContent = { Text("Create pipeline") },
+                    supportingContent = { Text("Combine existing Regex, AI, and TTS stages") },
+                    leadingContent = { Icon(Icons.Outlined.AccountTree, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        showAddSheet = false
+                        onLoadStages()
+                        showCreatePipelineDialog = true
+                    },
+                )
+                ListItem(
+                    headlineContent = { Text("Create stage") },
+                    supportingContent = { Text("Add a new Regex, AI, or TTS stage on Edge") },
+                    leadingContent = { Icon(Icons.Outlined.Layers, contentDescription = null) },
+                    modifier = Modifier.clickable {
+                        showAddSheet = false
+                        showCreateStageDialog = true
+                    },
+                )
             }
         }
     }
@@ -309,6 +350,36 @@ fun HomeScreen(
             onConfirm = { novelId, pipelineId, startImmediately ->
                 showAddServerInstanceDialog = false
                 onCreateInstance(novelId, pipelineId, startImmediately)
+            },
+        )
+    }
+
+    if (showCreatePipelineDialog) {
+        CreatePipelineDialog(
+            availableStages = state.stages,
+            isLoadingStages = state.isLoadingStages,
+            onDismiss = { showCreatePipelineDialog = false },
+            onConfirm = { name, description, steps ->
+                showCreatePipelineDialog = false
+                onCreatePipeline(name, description, steps)
+            },
+        )
+    }
+
+    if (showCreateStageDialog) {
+        CreateStageDialog(
+            onDismiss = { showCreateStageDialog = false },
+            onCreateRegex = { name, pattern, replacement, flags ->
+                showCreateStageDialog = false
+                onCreateRegexStage(name, pattern, replacement, flags)
+            },
+            onCreateAi = { name, provider, modelName, systemPrompt, userPrompt, temp ->
+                showCreateStageDialog = false
+                onCreateAiStage(name, provider, modelName, systemPrompt, userPrompt, temp)
+            },
+            onCreateTts = { name, engineId, modelName, audioFormat ->
+                showCreateStageDialog = false
+                onCreateTtsStage(name, engineId, modelName, audioFormat)
             },
         )
     }
@@ -655,6 +726,326 @@ private fun AddServerInstanceDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CreatePipelineDialog(
+    availableStages: List<StageSummary>,
+    isLoadingStages: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, description: String?, steps: List<StageSummary>) -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var selectedSteps by remember { mutableStateOf<List<StageSummary>>(emptyList()) }
+    var stageMenuExpanded by remember { mutableStateOf(false) }
+
+    val hasTts = selectedSteps.any { it.type == StageType.TTS }
+    val selectableStages = availableStages.filter { stage ->
+        if (hasTts) false else true
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create Pipeline") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Pipeline Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                if (selectedSteps.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = "Steps (${selectedSteps.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        selectedSteps.forEachIndexed { index, step ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "${index + 1}. [${step.type.name}] ${step.name}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = {
+                                        selectedSteps = selectedSteps.filterIndexed { i, _ -> i != index }
+                                    },
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove step",
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                when {
+                    isLoadingStages -> {
+                        Text(
+                            text = "Loading stages from Edge...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    availableStages.isEmpty() -> {
+                        Text(
+                            text = "No stages found on Edge. Create Regex, AI, or TTS stages in the CLI first.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    hasTts -> {
+                        Text(
+                            text = "TTS must be the final step in a pipeline.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    else -> {
+                        ExposedDropdownMenuBox(
+                            expanded = stageMenuExpanded,
+                            onExpandedChange = { stageMenuExpanded = it },
+                        ) {
+                            OutlinedTextField(
+                                value = "Add a stage...",
+                                onValueChange = {},
+                                readOnly = true,
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = stageMenuExpanded)
+                                },
+                                modifier = Modifier
+                                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
+                                    .fillMaxWidth(),
+                            )
+                            ExposedDropdownMenu(
+                                expanded = stageMenuExpanded,
+                                onDismissRequest = { stageMenuExpanded = false },
+                            ) {
+                                selectableStages.forEach { stage ->
+                                    DropdownMenuItem(
+                                        text = { Text("[${stage.type.name}] ${stage.name}") },
+                                        onClick = {
+                                            selectedSteps = selectedSteps + stage
+                                            stageMenuExpanded = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank() && selectedSteps.isNotEmpty(),
+                onClick = { onConfirm(name.trim(), description.trim().ifEmpty { null }, selectedSteps) },
+            ) {
+                Text("Create")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CreateStageDialog(
+    onDismiss: () -> Unit,
+    onCreateRegex: (name: String, pattern: String, replacement: String, flags: String) -> Unit,
+    onCreateAi: (name: String, provider: String, modelName: String, systemPrompt: String?, userPromptTemplate: String, temperature: Double) -> Unit,
+    onCreateTts: (name: String, engineId: String, modelName: String, audioFormat: String) -> Unit,
+) {
+    var stageType by remember { mutableStateOf(StageType.REGEX) }
+    var name by remember { mutableStateOf("") }
+
+    // Regex fields
+    var pattern by remember { mutableStateOf("") }
+    var replacement by remember { mutableStateOf("") }
+    var flags by remember { mutableStateOf("m") }
+
+    // AI fields
+    var provider by remember { mutableStateOf("gemini") }
+    var aiModelName by remember { mutableStateOf("gemini-2.5-flash") }
+    var systemPrompt by remember { mutableStateOf("") }
+    var userPromptTemplate by remember { mutableStateOf("{{text}}") }
+
+    // TTS fields
+    var engineId by remember { mutableStateOf("kokoro") }
+    var ttsModelName by remember { mutableStateOf("kokoro-v1.0") }
+    var audioFormat by remember { mutableStateOf("opus") }
+
+    val canSubmit = name.isNotBlank() && when (stageType) {
+        StageType.REGEX -> pattern.isNotBlank()
+        StageType.AI -> provider.isNotBlank() && aiModelName.isNotBlank() && userPromptTemplate.isNotBlank()
+        StageType.TTS -> engineId.isNotBlank() && ttsModelName.isNotBlank()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Create Stage") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    StageType.entries.forEachIndexed { index, type ->
+                        SegmentedButton(
+                            selected = stageType == type,
+                            onClick = { stageType = type },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = StageType.entries.size,
+                            ),
+                        ) {
+                            Text(type.name)
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Stage Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                when (stageType) {
+                    StageType.REGEX -> {
+                        OutlinedTextField(
+                            value = pattern,
+                            onValueChange = { pattern = it },
+                            label = { Text("Regex Pattern") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = replacement,
+                            onValueChange = { replacement = it },
+                            label = { Text("Replacement") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = flags,
+                            onValueChange = { flags = it },
+                            label = { Text("Flags (i, m, s)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    StageType.AI -> {
+                        OutlinedTextField(
+                            value = provider,
+                            onValueChange = { provider = it },
+                            label = { Text("Provider (gemini / workers-ai)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = aiModelName,
+                            onValueChange = { aiModelName = it },
+                            label = { Text("Model Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = systemPrompt,
+                            onValueChange = { systemPrompt = it },
+                            label = { Text("System Prompt (optional)") },
+                            maxLines = 3,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = userPromptTemplate,
+                            onValueChange = { userPromptTemplate = it },
+                            label = { Text("User Prompt Template") },
+                            maxLines = 3,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    StageType.TTS -> {
+                        OutlinedTextField(
+                            value = engineId,
+                            onValueChange = { engineId = it },
+                            label = { Text("Engine ID (e.g. kokoro)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = ttsModelName,
+                            onValueChange = { ttsModelName = it },
+                            label = { Text("Model Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = audioFormat,
+                            onValueChange = { audioFormat = it },
+                            label = { Text("Audio Format (opus, mp3, ...)") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = canSubmit,
+                onClick = {
+                    when (stageType) {
+                        StageType.REGEX -> onCreateRegex(name, pattern, replacement, flags)
+                        StageType.AI -> onCreateAi(
+                            name,
+                            provider,
+                            aiModelName,
+                            systemPrompt.trim().ifEmpty { null },
+                            userPromptTemplate,
+                            0.2,
+                        )
+                        StageType.TTS -> onCreateTts(name, engineId, ttsModelName, audioFormat)
+                    }
+                },
+            ) {
+                Text("Create")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
 @Composable
 private fun RemoveInstanceDialog(
     instance: InstanceSummary,
@@ -762,6 +1153,11 @@ private fun HomeScreenPreview() {
             onOpenInstance = {},
             onRequestImportEpub = {},
             onCreateInstance = { _, _, _ -> },
+            onLoadStages = {},
+            onCreatePipeline = { _, _, _ -> },
+            onCreateRegexStage = { _, _, _, _ -> },
+            onCreateAiStage = { _, _, _, _, _, _ -> },
+            onCreateTtsStage = { _, _, _, _ -> },
             onExportInstance = {},
             onSetCover = {},
             onStartOrResumeCursor = {},
