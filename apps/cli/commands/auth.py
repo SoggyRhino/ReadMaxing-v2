@@ -1,6 +1,7 @@
 import io
 import json
 from typing import Annotated
+import urllib.parse
 
 import questionary
 import segno
@@ -20,6 +21,12 @@ from ui.formatters import format_utc_timestamp, print_summary, print_tokens_tabl
 from ui.prompts import prompt_optional_text, prompt_select, prompt_text
 
 app = typer.Typer(help="Edge worker health and device pairing/authentication.", no_args_is_help=True)
+
+
+def build_pairing_deep_link(worker_url: str, code: str) -> str:
+    clean_url = worker_url.strip().rstrip("/")
+    query = urllib.parse.urlencode({"url": clean_url, "code": code.strip()})
+    return f"readmaxing://pair?{query}"
 
 
 def render_terminal_qr(payload: str) -> str:
@@ -75,25 +82,23 @@ def pair_cmd(
         worker_url = client.worker_url
 
     code = str(data.get("code") or "")
+    deep_link = build_pairing_deep_link(worker_url, code)
     if state.as_json:
-        state.print_json(data)
+        state.print_json({**data, "deep_link": deep_link})
         return
     if short:
         print(code)
         return
 
-    qr_payload = json.dumps(
-        {"url": worker_url, "code": code, "role": data.get("role", resolved_role)},
-        separators=(",", ":"),
-    )
     print()
-    print(render_terminal_qr(qr_payload))
+    print(render_terminal_qr(deep_link))
     print()
     state.console.print(f"[bold]URL[/bold]     : {worker_url}")
     state.console.print(f"[bold]Role[/bold]    : {data.get('role', resolved_role)}")
     if data.get("label"):
         state.console.print(f"[bold]Label[/bold]   : {data['label']}")
     state.console.print(f"[bold]Code[/bold]    : [cyan]{code}[/cyan]")
+    state.console.print(f"[bold]Link[/bold]    : {deep_link}")
     if data.get("expires_at"):
         state.console.print(f"[bold]Expires[/bold] : {format_utc_timestamp(data['expires_at'])}")
     print()

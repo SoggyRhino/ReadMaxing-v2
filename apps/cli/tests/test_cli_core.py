@@ -65,3 +65,36 @@ def test_api_and_config_errors_emit_json_when_requested(
     captured = capsys.readouterr()
     assert code == 1
     assert "WORKER_URL" in json.loads(captured.err)["error"]
+
+
+def test_auth_pair_emits_android_deep_link(
+    mock_edge,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from commands.auth import build_pairing_deep_link
+
+    assert (
+        build_pairing_deep_link("https://readmaxing.example.workers.dev/", "ABCD-EFGH")
+        == "readmaxing://pair?url=https%3A%2F%2Freadmaxing.example.workers.dev&code=ABCD-EFGH"
+    )
+
+    mock_edge(
+        lambda req: httpx.Response(
+            201,
+            json={
+                "code": "ABCD-EFGH",
+                "role": "ADMIN",
+                "label": "pixel",
+                "expires_at": 1800000000,
+                "expires_in": 300,
+            },
+        )
+    )
+
+    exit_code = cli.main(["--no-input", "--json", "auth", "pair", "--role", "admin", "--label", "pixel"])
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    payload = json.loads(captured.out)
+    assert payload["code"] == "ABCD-EFGH"
+    assert payload["deep_link"].startswith("readmaxing://pair?url=")
+    assert "code=ABCD-EFGH" in payload["deep_link"]
