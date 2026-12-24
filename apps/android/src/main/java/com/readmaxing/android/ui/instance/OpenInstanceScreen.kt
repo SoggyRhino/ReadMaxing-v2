@@ -57,6 +57,7 @@ fun OpenInstanceRoute(
     library: ReadMaxingLibrary,
     onNavigateBackToHome: () -> Unit,
     onOpenTextReader: (String) -> Unit,
+    onOpenAudioPlayer: (String) -> Unit,
 ) {
     val instanceFlow = remember(instanceKey) { library.observeInstance(instanceKey) }
     val instance by instanceFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -76,8 +77,12 @@ fun OpenInstanceRoute(
         },
         onOpenTextReader = { onOpenTextReader(instanceKey) },
         onOpenAudioPlayer = {
-            scope.launch {
-                snackbarHostState.showSnackbar("Audiobook player is scheduled for Iteration 3")
+            if (instance?.isRaw == true) {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Raw text instances do not have TTS audio")
+                }
+            } else {
+                onOpenAudioPlayer(instanceKey)
             }
         },
         onSyncChapters = {
@@ -306,8 +311,15 @@ fun OpenInstanceScreen(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Listen as Audiobook", style = MaterialTheme.typography.titleMedium)
+                        val audioSubtitle = if (instance.isRaw) {
+                            "Requires a pipeline with a TTS stage"
+                        } else if (instance.lastAudioChapter != null) {
+                            "Continue at Chapter ${instance.lastAudioChapter} · Block/time seek & lyrics"
+                        } else {
+                            "Chapter audio playback, block/time seek, and scrollable lyrics view"
+                        }
                         Text(
-                            "Chapter audio playback, block/time seek, and lyrics text view (Iteration 3)",
+                            text = audioSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

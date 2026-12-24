@@ -136,6 +136,17 @@ data class ChapterContent(
     val paragraphs: List<String>,
 )
 
+data class ChapterAudioItem(
+    val chapterNumber: Int,
+    val title: String?,
+    val hasRemoteAudio: Boolean,
+    val isDownloadedLocally: Boolean,
+    val localFilePath: String?,
+    val audioFormat: String?,
+    val sizeBytes: Long,
+    val durationMs: Long?,
+)
+
 interface ReadMaxingLibrary {
     val authState: Flow<AuthState>
     val activeInstanceKey: Flow<String?>
@@ -145,6 +156,7 @@ interface ReadMaxingLibrary {
     fun observeNovels(): Flow<List<NovelSummary>>
     fun observePipelines(): Flow<List<PipelineSummary>>
     fun observeChapterList(instanceKey: String): Flow<List<ChapterListItem>>
+    fun observeChapterAudioList(instanceKey: String): Flow<List<ChapterAudioItem>>
 
     suspend fun redeemPairingCode(
         serverUrl: String,
@@ -171,6 +183,19 @@ interface ReadMaxingLibrary {
         chapterNumber: Int,
         scrollOffset: Int = 0,
         mode: ReadingMode = ReadingMode.TEXT,
+    )
+
+    suspend fun syncAudioIndex(instanceKey: String)
+
+    suspend fun ensureChapterAudioCached(
+        instanceKey: String,
+        chapterNumber: Int,
+    ): ChapterAudioItem
+
+    suspend fun saveAudioProgress(
+        instanceKey: String,
+        chapterNumber: Int,
+        positionMs: Long,
     )
 
     suspend fun importEpub(

@@ -1,6 +1,7 @@
 package com.readmaxing.android
 
 import com.readmaxing.android.ui.reader.TextReaderViewModel
+import com.readmaxing.core.ChapterAudioItem
 import com.readmaxing.core.ChapterContent
 import com.readmaxing.core.ChapterListItem
 import com.readmaxing.core.ConnectionTestResult
@@ -108,6 +109,9 @@ private class ReaderFakeLibrary : ReadMaxingLibrary {
     override fun observeChapterList(instanceKey: String): Flow<List<ChapterListItem>> =
         MutableStateFlow((1..10).map { ChapterListItem(it, "Title $it", true, true) })
 
+    override fun observeChapterAudioList(instanceKey: String): Flow<List<ChapterAudioItem>> =
+        MutableStateFlow(emptyList())
+
     override suspend fun redeemPairingCode(serverUrl: String, pairingCode: String, deviceName: String) =
         AuthState.Paired(serverUrl, deviceName, "ADMIN", "t1")
 
@@ -136,6 +140,19 @@ private class ReaderFakeLibrary : ReadMaxingLibrary {
     ) {
         lastSavedChapter = chapterNumber
     }
+
+    override suspend fun syncAudioIndex(instanceKey: String) = Unit
+
+    override suspend fun ensureChapterAudioCached(
+        instanceKey: String,
+        chapterNumber: Int,
+    ): ChapterAudioItem = ChapterAudioItem(chapterNumber, "Title $chapterNumber", true, true, "/tmp/ch.opus", "opus", 100L, 1000L)
+
+    override suspend fun saveAudioProgress(
+        instanceKey: String,
+        chapterNumber: Int,
+        positionMs: Long,
+    ) = Unit
 
     override suspend fun importEpub(
         inputStream: InputStream,

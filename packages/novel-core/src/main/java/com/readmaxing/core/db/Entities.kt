@@ -270,3 +270,20 @@ data class ChapterListRow(
     @ColumnInfo(name = "is_processed")
     val isProcessed: Boolean,
 )
+
+data class ChapterAudioListRow(
+    @ColumnInfo(name = "chapter_number")
+    val chapterNumber: Int,
+    @ColumnInfo(name = "chapter_title")
+    val chapterTitle: String?,
+    @ColumnInfo(name = "edge_audio_id")
+    val edgeAudioId: String?,
+    @ColumnInfo(name = "local_file_path")
+    val localFilePath: String?,
+    @ColumnInfo(name = "audio_format")
+    val audioFormat: String?,
+    @ColumnInfo(name = "size_bytes")
+    val sizeBytes: Long,
+    @ColumnInfo(name = "duration_ms")
+    val durationMs: Long?,
+)

@@ -12,6 +12,7 @@ import com.readmaxing.core.api.PipelineSummaryDto
 import com.readmaxing.core.auth.AuthState
 import com.readmaxing.core.auth.AuthStore
 import com.readmaxing.core.auth.PairingDeepLink
+import com.readmaxing.core.db.ChapterAudioCacheEntity
 import com.readmaxing.core.db.ChapterEntity
 import com.readmaxing.core.db.ChapterVariantEntity
 import com.readmaxing.core.db.InstanceCardRow
@@ -22,6 +23,7 @@ import com.readmaxing.core.db.PipelineEntity
 import com.readmaxing.core.db.ReadMaxingDatabase
 import com.readmaxing.core.epub.EpubTransferService
 import com.readmaxing.core.epub.ExportChapterData
+import com.readmaxing.core.storage.AudioStore
 import com.readmaxing.core.storage.CoverStore
 import com.readmaxing.core.text.HtmlTextExtractor
 import kotlinx.coroutines.CoroutineDispatcher
@@ -46,6 +48,7 @@ class ReadMaxingLibraryImpl(
     private val authStore: AuthStore,
     private val apiClient: EdgeApiClient,
     private val coverStore: CoverStore,
+    private val audioStore: AudioStore,
     private val epubTransferService: EpubTransferService,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
@@ -86,6 +89,33 @@ class ReadMaxingLibraryImpl(
                             title = row.chapterTitle,
                             isCached = row.isCached,
                             isProcessed = row.isProcessed,
+                        )
+                    }
+                }
+            }
+        }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun observeChapterAudioList(instanceKey: String): Flow<List<ChapterAudioItem>> =
+        database.instanceDao().observeInstanceCard(instanceKey).flatMapLatest { card ->
+            if (card == null) {
+                flowOf(emptyList())
+            } else {
+                database.chapterDao().observeChapterAudioList(
+                    novelId = card.novelId,
+                    instanceKey = instanceKey,
+                ).map { rows ->
+                    rows.map { row ->
+                        val localFile = row.localFilePath?.takeIf { File(it).isFile }
+                        ChapterAudioItem(
+                            chapterNumber = row.chapterNumber,
+                            title = row.chapterTitle,
+                            hasRemoteAudio = !row.edgeAudioId.isNullOrBlank(),
+                            isDownloadedLocally = localFile != null,
+                            localFilePath = localFile,
+                            audioFormat = row.audioFormat,
+                            sizeBytes = row.sizeBytes,
+                            durationMs = row.durationMs,
                         )
                     }
                 }
@@ -144,6 +174,7 @@ class ReadMaxingLibraryImpl(
             withContext(ioDispatcher) {
                 database.clearAllTables()
                 coverStore.clearAll()
+                audioStore.clearAll()
             }
         }
     }
@@ -312,6 +343,120 @@ class ReadMaxingLibraryImpl(
             chapterNumber = chapterNumber,
             scrollOffset = scrollOffset,
             mode = mode.name,
+            updatedAt = clockSeconds(),
+        )
+    }
+
+    override suspend fun syncAudioIndex(instanceKey: String) {
+        val instance = database.instanceDao().getByKey(instanceKey)
+            ?: throw IllegalArgumentException("Instance not found")
+        val pipelineId = instance.pipelineId ?: return
+
+        val items = mutableListOf<ChapterAudioCacheEntity>()
+        var page = 1
+        while (true) {
+            val resp = apiClient.listAudio(
+                novelId = instance.novelId,
+                pipelineId = pipelineId,
+                page = page,
+                limit = 100,
+            )
+            items.addAll(
+                resp.audio.map { meta ->
+                    ChapterAudioCacheEntity(
+                        instanceKey = instanceKey,
+                        chapterNumber = meta.chapterNumber,
+                        edgeAudioId = meta.id,
+                        sha256Hash = meta.sha256Hash,
+                        audioFormat = meta.audioFormat,
+                        sampleRateHz = meta.sampleRateHz,
+                        bitrateKbps = meta.bitrateKbps,
+                        sizeBytes = meta.sizeBytes,
+                        edgeExpiresAt = meta.expiresAt,
+                    )
+                },
+            )
+            if (!resp.pagination.hasNext) break
+            page++
+        }
+        if (items.isNotEmpty()) {
+            database.chapterDao().upsertAudioMetadataPreservingFile(items)
+        }
+    }
+
+    override suspend fun ensureChapterAudioCached(
+        instanceKey: String,
+        chapterNumber: Int,
+    ): ChapterAudioItem {
+        val instance = database.instanceDao().getByKey(instanceKey)
+            ?: throw IllegalArgumentException("Instance not found")
+        val pipelineId = instance.pipelineId
+            ?: throw IllegalStateException("Raw instances do not have TTS audio")
+
+        val existing = database.chapterDao().getAudioCache(instanceKey, chapterNumber)
+        val existingPath = existing?.localFilePath?.takeIf { File(it).isFile && File(it).length() > 0L }
+        val chapterTitle = database.chapterDao().getRawChapter(instance.novelId, chapterNumber)?.chapterTitle
+
+        if (existingPath != null) {
+            return ChapterAudioItem(
+                chapterNumber = chapterNumber,
+                title = chapterTitle,
+                hasRemoteAudio = !existing.edgeAudioId.isNullOrBlank(),
+                isDownloadedLocally = true,
+                localFilePath = existingPath,
+                audioFormat = existing.audioFormat,
+                sizeBytes = File(existingPath).length(),
+                durationMs = existing.durationMs,
+            )
+        }
+
+        val format = existing?.audioFormat ?: "opus"
+        val savedFile = apiClient.openChapterAudioStream(
+            novelId = instance.novelId,
+            chapterNumber = chapterNumber,
+            pipelineId = pipelineId,
+        ).use { streamResp ->
+            audioStore.saveAudioStream(
+                instanceKey = instanceKey,
+                chapterNumber = chapterNumber,
+                audioFormat = format,
+                inputStream = streamResp.inputStream,
+            )
+        }
+
+        val now = clockSeconds()
+        val updated = (existing ?: ChapterAudioCacheEntity(
+            instanceKey = instanceKey,
+            chapterNumber = chapterNumber,
+            audioFormat = format,
+        )).copy(
+            localFilePath = savedFile.absolutePath,
+            sizeBytes = savedFile.length(),
+            downloadedAt = now,
+        )
+        database.chapterDao().upsertAudioCache(updated)
+
+        return ChapterAudioItem(
+            chapterNumber = chapterNumber,
+            title = chapterTitle,
+            hasRemoteAudio = !updated.edgeAudioId.isNullOrBlank(),
+            isDownloadedLocally = true,
+            localFilePath = savedFile.absolutePath,
+            audioFormat = updated.audioFormat,
+            sizeBytes = savedFile.length(),
+            durationMs = updated.durationMs,
+        )
+    }
+
+    override suspend fun saveAudioProgress(
+        instanceKey: String,
+        chapterNumber: Int,
+        positionMs: Long,
+    ) {
+        database.instanceDao().updateAudioProgress(
+            instanceKey = instanceKey,
+            chapterNumber = chapterNumber,
+            positionMs = positionMs.coerceAtLeast(0L),
             updatedAt = clockSeconds(),
         )
     }
@@ -538,6 +683,7 @@ class ReadMaxingLibraryImpl(
             }
         }
         database.instanceDao().deleteByKey(instanceKey)
+        audioStore.deleteInstanceAudio(instanceKey)
         if (authStore.activeInstanceKey.first() == instanceKey) {
             authStore.setActiveInstanceKey(null)
         }
@@ -850,6 +996,7 @@ class ReadMaxingLibraryImpl(
             val database = ReadMaxingDatabase.create(appContext)
             val apiClient = EdgeApiClient(credentialProvider = authStore)
             val coverStore = CoverStore(File(appContext.filesDir, "covers"))
+            val audioStore = AudioStore(File(appContext.filesDir, "audio"))
             val epubTransferService = EpubTransferService(
                 apiClient = apiClient,
                 coverStore = coverStore,
@@ -860,6 +1007,7 @@ class ReadMaxingLibraryImpl(
                 authStore = authStore,
                 apiClient = apiClient,
                 coverStore = coverStore,
+                audioStore = audioStore,
                 epubTransferService = epubTransferService,
             )
         }

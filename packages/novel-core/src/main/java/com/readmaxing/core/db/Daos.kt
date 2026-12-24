@@ -208,6 +208,23 @@ interface InstanceDao {
         updatedAt: Long,
     )
 
+    @Query(
+        """
+        UPDATE instances
+        SET last_audio_chapter = :chapterNumber,
+            last_audio_position_ms = :positionMs,
+            last_mode = 'AUDIO',
+            updated_at = :updatedAt
+        WHERE instance_key = :instanceKey
+        """,
+    )
+    suspend fun updateAudioProgress(
+        instanceKey: String,
+        chapterNumber: Int,
+        positionMs: Long,
+        updatedAt: Long,
+    )
+
     @Query("DELETE FROM instances WHERE instance_key = :instanceKey")
     suspend fun deleteByKey(instanceKey: String)
 }
@@ -302,4 +319,80 @@ interface ChapterDao {
         instanceKey: String,
         isRaw: Boolean,
     ): Flow<List<ChapterListRow>>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAudioCacheIgnore(entity: ChapterAudioCacheEntity): Long
+
+    @Query(
+        """
+        UPDATE chapter_audio_cache
+        SET edge_audio_id = :edgeAudioId,
+            sha256_hash = :sha256Hash,
+            audio_format = :audioFormat,
+            sample_rate_hz = :sampleRateHz,
+            bitrate_kbps = :bitrateKbps,
+            size_bytes = :sizeBytes,
+            edge_expires_at = :edgeExpiresAt
+        WHERE instance_key = :instanceKey AND chapter_number = :chapterNumber
+        """,
+    )
+    suspend fun updateAudioMetadataPreservingFile(
+        instanceKey: String,
+        chapterNumber: Int,
+        edgeAudioId: String?,
+        sha256Hash: String?,
+        audioFormat: String,
+        sampleRateHz: Int,
+        bitrateKbps: Int,
+        sizeBytes: Long,
+        edgeExpiresAt: Long?,
+    )
+
+    @Transaction
+    suspend fun upsertAudioMetadataPreservingFile(items: List<ChapterAudioCacheEntity>) {
+        for (item in items) {
+            val inserted = insertAudioCacheIgnore(item)
+            if (inserted == -1L) {
+                updateAudioMetadataPreservingFile(
+                    instanceKey = item.instanceKey,
+                    chapterNumber = item.chapterNumber,
+                    edgeAudioId = item.edgeAudioId,
+                    sha256Hash = item.sha256Hash,
+                    audioFormat = item.audioFormat,
+                    sampleRateHz = item.sampleRateHz,
+                    bitrateKbps = item.bitrateKbps,
+                    sizeBytes = item.sizeBytes,
+                    edgeExpiresAt = item.edgeExpiresAt,
+                )
+            }
+        }
+    }
+
+    @Upsert
+    suspend fun upsertAudioCache(entity: ChapterAudioCacheEntity)
+
+    @Query("SELECT * FROM chapter_audio_cache WHERE instance_key = :instanceKey AND chapter_number = :chapterNumber LIMIT 1")
+    suspend fun getAudioCache(instanceKey: String, chapterNumber: Int): ChapterAudioCacheEntity?
+
+    @Query(
+        """
+        SELECT
+            c.chapter_number,
+            c.chapter_title,
+            ca.edge_audio_id,
+            ca.local_file_path,
+            ca.audio_format,
+            COALESCE(ca.size_bytes, 0) AS size_bytes,
+            ca.duration_ms
+        FROM chapters c
+        LEFT JOIN chapter_audio_cache ca
+            ON ca.instance_key = :instanceKey AND ca.chapter_number = c.chapter_number
+        WHERE c.novel_id = :novelId
+        ORDER BY c.chapter_number ASC
+        """,
+    )
+    fun observeChapterAudioList(
+        novelId: String,
+        instanceKey: String,
+    ): Flow<List<ChapterAudioListRow>>
 }

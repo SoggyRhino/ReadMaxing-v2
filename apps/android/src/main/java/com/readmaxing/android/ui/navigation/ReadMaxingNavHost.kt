@@ -19,6 +19,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.readmaxing.android.ui.audio.AudioPlayerRoute
+import com.readmaxing.android.ui.audio.AudioPlayerViewModel
 import com.readmaxing.android.ui.home.HomeRoute
 import com.readmaxing.android.ui.home.HomeViewModel
 import com.readmaxing.android.ui.instance.OpenInstanceRoute
@@ -53,6 +55,11 @@ data class OpenInstanceDestination(
 
 @Serializable
 data class TextReaderDestination(
+    val instanceKey: String,
+)
+
+@Serializable
+data class AudioPlayerDestination(
     val instanceKey: String,
 )
 
@@ -199,6 +206,23 @@ fun ReadMaxingApp(
                 onOpenTextReader = { key ->
                     navController.navigate(TextReaderDestination(instanceKey = key))
                 },
+                onOpenAudioPlayer = { key ->
+                    navController.navigate(AudioPlayerDestination(instanceKey = key))
+                },
+            )
+        }
+
+        composable<AudioPlayerDestination> { backStackEntry ->
+            val dest = backStackEntry.toRoute<AudioPlayerDestination>()
+            val vm: AudioPlayerViewModel = viewModel(
+                factory = AudioPlayerViewModel.factory(
+                    instanceKey = dest.instanceKey,
+                    library = library,
+                ),
+            )
+            AudioPlayerRoute(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() },
             )
         }
 
