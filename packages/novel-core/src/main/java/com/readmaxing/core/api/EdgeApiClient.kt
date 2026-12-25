@@ -301,6 +301,29 @@ class EdgeApiClient(
             responseSerializer = CreatedStageResponse.serializer(),
         )
 
+    suspend fun listTtsEngines(page: Int = 1, limit: Int = 100): TtsEnginesPageResponse =
+        requestJson(
+            method = "GET",
+            pathSegments = listOf("stages", "tts", "engines"),
+            queryParams = mapOf("page" to page.toString(), "limit" to limit.toString()),
+            responseSerializer = TtsEnginesPageResponse.serializer(),
+        )
+
+    suspend fun listAllTtsEngines(pageLimit: Int = 100): List<TtsEngineDto> =
+        collectAllPages(pageLimit) { page, limit ->
+            val resp = listTtsEngines(page = page, limit = limit)
+            resp.engines to resp.pagination
+        }
+
+    suspend fun aiGenerate(request: AiGenerateRequest): AiGenerateResponse =
+        requestJson(
+            method = "POST",
+            pathSegments = listOf("ai", "generate"),
+            requestBody = json.encodeToString(AiGenerateRequest.serializer(), request),
+            responseSerializer = AiGenerateResponse.serializer(),
+            timeoutSeconds = 90L,
+        )
+
     suspend fun listCursors(): CursorsListResponse =
         requestJson(
             method = "GET",

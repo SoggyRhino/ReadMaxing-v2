@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.PauseCircleOutline
@@ -58,6 +59,7 @@ fun OpenInstanceRoute(
     onNavigateBackToHome: () -> Unit,
     onOpenTextReader: (String) -> Unit,
     onOpenAudioPlayer: (String) -> Unit,
+    onOpenChat: (novelId: String) -> Unit = {},
 ) {
     val instanceFlow = remember(instanceKey) { library.observeInstance(instanceKey) }
     val instance by instanceFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -84,6 +86,9 @@ fun OpenInstanceRoute(
             } else {
                 onOpenAudioPlayer(instanceKey)
             }
+        },
+        onOpenChat = {
+            instance?.novelId?.let(onOpenChat)
         },
         onSyncChapters = {
             if (!isWorking) {
@@ -135,6 +140,7 @@ fun OpenInstanceScreen(
     onNavigateBack: () -> Unit,
     onOpenTextReader: () -> Unit,
     onOpenAudioPlayer: () -> Unit,
+    onOpenChat: () -> Unit = {},
     onSyncChapters: () -> Unit,
     onStartOrResumeCursor: () -> Unit,
     onStopCursor: () -> Unit,
@@ -304,6 +310,32 @@ fun OpenInstanceScreen(
                         }
                         Text(
                             text = audioSubtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            OutlinedCard(
+                onClick = onOpenChat,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.Chat,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Chat about this novel", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Ask AI about chapters, test regex rules, or build & review pipelines",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

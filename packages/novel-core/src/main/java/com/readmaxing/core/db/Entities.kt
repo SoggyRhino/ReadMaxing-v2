@@ -287,3 +287,89 @@ data class ChapterAudioListRow(
     @ColumnInfo(name = "duration_ms")
     val durationMs: Long?,
 )
+
+@Entity(
+    tableName = "chat_sessions",
+    foreignKeys = [
+        ForeignKey(
+            entity = NovelEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["novel_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["novel_id"]),
+        Index(value = ["updated_at"]),
+    ],
+)
+data class ChatSessionEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id")
+    val id: String,
+    @ColumnInfo(name = "novel_id")
+    val novelId: String,
+    @ColumnInfo(name = "title")
+    val title: String,
+    @ColumnInfo(name = "created_at")
+    val createdAt: Long,
+    @ColumnInfo(name = "updated_at")
+    val updatedAt: Long,
+)
+
+@Entity(
+    tableName = "chat_messages",
+    foreignKeys = [
+        ForeignKey(
+            entity = ChatSessionEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["session_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [
+        Index(value = ["session_id"]),
+    ],
+)
+data class ChatMessageEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id")
+    val id: String,
+    @ColumnInfo(name = "session_id")
+    val sessionId: String,
+    @ColumnInfo(name = "role")
+    val role: String,
+    @ColumnInfo(name = "content")
+    val content: String,
+    @ColumnInfo(name = "tool_calls_json")
+    val toolCallsJson: String? = null,
+    @ColumnInfo(name = "tool_call_id")
+    val toolCallId: String? = null,
+    @ColumnInfo(name = "tool_name")
+    val toolName: String? = null,
+    @ColumnInfo(name = "ui_card_json")
+    val uiCardJson: String? = null,
+    @ColumnInfo(name = "created_at")
+    val createdAt: Long,
+    @ColumnInfo(name = "sequence")
+    val sequence: Long,
+)
+
+data class ChatSessionRow(
+    @ColumnInfo(name = "id")
+    val id: String,
+    @ColumnInfo(name = "novel_id")
+    val novelId: String,
+    @ColumnInfo(name = "novel_title")
+    val novelTitle: String,
+    @ColumnInfo(name = "local_cover_path")
+    val localCoverPath: String?,
+    @ColumnInfo(name = "title")
+    val title: String,
+    @ColumnInfo(name = "message_count")
+    val messageCount: Int,
+    @ColumnInfo(name = "created_at")
+    val createdAt: Long,
+    @ColumnInfo(name = "updated_at")
+    val updatedAt: Long,
+)

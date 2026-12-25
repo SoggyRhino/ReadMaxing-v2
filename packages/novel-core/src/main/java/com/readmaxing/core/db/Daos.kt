@@ -181,6 +181,9 @@ interface InstanceDao {
     @Query("SELECT * FROM instances WHERE instance_key = :instanceKey LIMIT 1")
     suspend fun getByKey(instanceKey: String): InstanceEntity?
 
+    @Query("SELECT * FROM instances WHERE novel_id = :novelId ORDER BY updated_at DESC")
+    suspend fun getByNovelId(novelId: String): List<InstanceEntity>
+
     @Query("SELECT * FROM instances")
     suspend fun getAll(): List<InstanceEntity>
 
@@ -395,4 +398,77 @@ interface ChapterDao {
         novelId: String,
         instanceKey: String,
     ): Flow<List<ChapterAudioListRow>>
+}
+
+@Dao
+interface ChatDao {
+    @Query(
+        """
+        SELECT
+            s.id,
+            s.novel_id,
+            n.title AS novel_title,
+            n.local_cover_path,
+            s.title,
+            (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id AND m.role IN ('USER', 'ASSISTANT')) AS message_count,
+            s.created_at,
+            s.updated_at
+        FROM chat_sessions s
+        INNER JOIN novels n ON n.id = s.novel_id
+        WHERE s.novel_id = :novelId
+        ORDER BY s.updated_at DESC, s.created_at DESC
+        """,
+    )
+    fun observeSessionsForNovel(novelId: String): Flow<List<ChatSessionRow>>
+
+    @Query(
+        """
+        SELECT
+            s.id,
+            s.novel_id,
+            n.title AS novel_title,
+            n.local_cover_path,
+            s.title,
+            (SELECT COUNT(*) FROM chat_messages m WHERE m.session_id = s.id AND m.role IN ('USER', 'ASSISTANT')) AS message_count,
+            s.created_at,
+            s.updated_at
+        FROM chat_sessions s
+        INNER JOIN novels n ON n.id = s.novel_id
+        ORDER BY s.updated_at DESC, s.created_at DESC
+        """,
+    )
+    fun observeAllSessions(): Flow<List<ChatSessionRow>>
+
+    @Query("SELECT * FROM chat_sessions WHERE id = :sessionId LIMIT 1")
+    suspend fun getSessionById(sessionId: String): ChatSessionEntity?
+
+    @Upsert
+    suspend fun upsertSession(session: ChatSessionEntity)
+
+    @Query("UPDATE chat_sessions SET title = :title, updated_at = :updatedAt WHERE id = :sessionId")
+    suspend fun updateSessionTitle(sessionId: String, title: String, updatedAt: Long)
+
+    @Query("UPDATE chat_sessions SET updated_at = :updatedAt WHERE id = :sessionId")
+    suspend fun touchSession(sessionId: String, updatedAt: Long)
+
+    @Query("DELETE FROM chat_sessions WHERE id = :sessionId")
+    suspend fun deleteSession(sessionId: String)
+
+    @Query("SELECT * FROM chat_messages WHERE session_id = :sessionId ORDER BY sequence ASC, created_at ASC")
+    fun observeMessages(sessionId: String): Flow<List<ChatMessageEntity>>
+
+    @Query("SELECT * FROM chat_messages WHERE session_id = :sessionId ORDER BY sequence ASC, created_at ASC")
+    suspend fun getMessages(sessionId: String): List<ChatMessageEntity>
+
+    @Query("SELECT * FROM chat_messages WHERE id = :messageId LIMIT 1")
+    suspend fun getMessageById(messageId: String): ChatMessageEntity?
+
+    @Query("SELECT COALESCE(MAX(sequence), 0) FROM chat_messages WHERE session_id = :sessionId")
+    suspend fun getMaxSequence(sessionId: String): Long
+
+    @Upsert
+    suspend fun upsertMessage(message: ChatMessageEntity)
+
+    @Query("UPDATE chat_messages SET ui_card_json = :uiCardJson WHERE id = :messageId")
+    suspend fun updateMessageCard(messageId: String, uiCardJson: String?)
 }
