@@ -956,7 +956,7 @@ fun CreatePipelineWizardRoute(
                                         contentDescription = "Drag to reorder",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier
-                                            .size(32.dp)
+                                            .size(48.dp)
                                             .pointerInput(stage.id) {
                                                 detectDragGestures(
                                                     onDragStart = {
@@ -999,7 +999,7 @@ fun CreatePipelineWizardRoute(
                                                     },
                                                 )
                                             }
-                                            .padding(4.dp),
+                                            .padding(12.dp),
                                     )
                                 } else {
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -1043,6 +1043,41 @@ fun CreatePipelineWizardRoute(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.End,
                                     ) {
+                                        if (stage.type != StageType.TTS) {
+                                            val maxNonTtsIdx = if (selectedStages.lastOrNull()?.type == StageType.TTS) {
+                                                selectedStages.lastIndex - 1
+                                            } else {
+                                                selectedStages.lastIndex
+                                            }
+                                            IconButton(
+                                                enabled = idx > 0,
+                                                onClick = {
+                                                    val mutable = selectedStages.toMutableList()
+                                                    val moved = mutable.removeAt(idx)
+                                                    mutable.add(idx - 1, moved)
+                                                    selectedStages = normalizeStageOrder(mutable)
+                                                },
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.ExpandLess,
+                                                    contentDescription = "Move stage up",
+                                                )
+                                            }
+                                            IconButton(
+                                                enabled = idx < maxNonTtsIdx,
+                                                onClick = {
+                                                    val mutable = selectedStages.toMutableList()
+                                                    val moved = mutable.removeAt(idx)
+                                                    mutable.add(idx + 1, moved)
+                                                    selectedStages = normalizeStageOrder(mutable)
+                                                },
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.ExpandMore,
+                                                    contentDescription = "Move stage down",
+                                                )
+                                            }
+                                        }
                                         IconButton(
                                             onClick = {
                                                 selectedStages = selectedStages.filterNot { it.id == stage.id }

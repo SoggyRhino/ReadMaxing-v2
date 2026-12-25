@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -120,7 +121,7 @@ fun InstanceRow(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(154.dp),
+                    .heightIn(min = 154.dp),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -162,7 +163,7 @@ fun InstanceRow(
 
             Column(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.padding(end = 12.dp),
+                modifier = Modifier.padding(end = 12.dp, top = 8.dp),
             ) {
                 Text(
                     text = buildReadingLabel(instance),
@@ -208,12 +209,12 @@ private fun AlignedProgressRow(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(54.dp),
             )
             LinearProgressIndicator(
                 progress = { visualProgress(progress) },
@@ -226,12 +227,10 @@ private fun AlignedProgressRow(
                     .height(6.dp)
                     .clip(RoundedCornerShape(3.dp)),
             )
-            Spacer(modifier = Modifier.width(10.dp))
             Text(
                 text = valueText,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(64.dp),
             )
         }
     }

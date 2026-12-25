@@ -62,6 +62,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -684,12 +685,13 @@ private fun AudioNowPlayingPage(
                                 onClick = onCycleSpeed,
                                 shape = RoundedCornerShape(999.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                modifier = Modifier.minimumInteractiveComponentSize(),
                             ) {
                                 Text(
                                     text = "${"%.2f".format(Locale.US, state.playbackSpeed)}x",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                                 )
                             }
 
@@ -752,7 +754,7 @@ private fun AudioNowPlayingPage(
                             )
                             IconButton(
                                 onClick = { isTextExpanded = !isTextExpanded },
-                                modifier = Modifier.size(36.dp),
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
                                     imageVector = if (isTextExpanded) {
