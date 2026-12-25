@@ -74,7 +74,7 @@ Prefer `.justfile` recipes when available (`just --list`). Exact CI verification
 - **CLI working directory**: `.justfile` runs `uv run --project apps/cli` so caller CWD is preserved for relative EPUB/file paths.
 - **Pure Kotlin `packages/epub`**: keep it Android- and JVM-compatible (no `java.desktop` or server-only deps).
 - **Secrets & binaries**: never commit `.env.local`, `apps/edge/.dev.vars`, or `*.epub` files. Line endings are LF (`.gitattributes`).
-- **Completed backlog**: `tasks.md` tracks the historical refactor/hardening checklist (Tracks 0–6 are done). Don't re-implement completed items.
+- **Backlog & plan**: `tasks.md` tracks the checklist (Tracks 0–6 are done; Tracks 7–12 are active alongside `WORKTREE_PLAN.md`). Don't re-implement completed items.
 
 ## Git & Commit Workflow
 
