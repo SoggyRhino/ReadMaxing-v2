@@ -116,6 +116,29 @@ class EdgeApiClientTest {
     }
 
     @Test
+    fun `collectAllPages stops on empty page and respects maxPages`() = runTest {
+        var calls = 0
+        val emptyStop = client.collectAllPages(pageLimit = 10, maxPages = 5) { page, _ ->
+            calls++
+            if (page == 1) {
+                listOf("a") to PaginationMeta(page = 1, limit = 10, total = 99, totalPages = 10, hasNext = true, hasPrev = false)
+            } else {
+                emptyList<String>() to PaginationMeta(page = page, limit = 10, total = 99, totalPages = 10, hasNext = true, hasPrev = true)
+            }
+        }
+        assertEquals(listOf("a"), emptyStop)
+        assertEquals(2, calls)
+
+        calls = 0
+        val capped = client.collectAllPages(pageLimit = 1, maxPages = 3) { page, _ ->
+            calls++
+            listOf("item-$page") to PaginationMeta(page = page, limit = 1, total = 100, totalPages = 100, hasNext = true, hasPrev = page > 1)
+        }
+        assertEquals(listOf("item-1", "item-2", "item-3"), capped)
+        assertEquals(3, calls)
+    }
+
+    @Test
     fun `retries 429 respecting Retry-After header`() = runTest {
         server.enqueue(
             MockResponse.Builder()

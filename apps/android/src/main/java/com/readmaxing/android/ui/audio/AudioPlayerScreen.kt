@@ -66,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,6 +118,8 @@ fun AudioPlayerRoute(
         ExoPlayer.Builder(context).build()
     }
 
+    val latestState by rememberUpdatedState(state)
+
     DisposableEffect(exoPlayer) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -126,8 +129,8 @@ fun AudioPlayerRoute(
                     durationMs = exoPlayer.duration.coerceAtLeast(0L),
                 )
                 if (playbackState == Player.STATE_ENDED) {
-                    val total = state.instance?.totalChapters ?: state.chapters.size
-                    val next = state.currentChapterNumber + 1
+                    val total = latestState.instance?.totalChapters ?: latestState.chapters.size
+                    val next = latestState.currentChapterNumber + 1
                     if (total == 0 || next <= total) {
                         viewModel.selectChapter(next)
                     }

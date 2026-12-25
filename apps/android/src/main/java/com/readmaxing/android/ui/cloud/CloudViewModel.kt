@@ -1,5 +1,6 @@
 package com.readmaxing.android.ui.cloud
 
+import com.readmaxing.core.runCatchingCancellable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -128,16 +129,16 @@ class CloudViewModel(
             _uiState.update { it.copy(isRefreshing = true) }
             try {
                 coroutineScope {
-                    val healthDef = async { runCatching { library.pingHealthLatencyMs() } }
-                    val overviewDef = async { runCatching { library.getCloudOverview(range) } }
-                    val usageDef = async { runCatching { library.getCloudUsage(range, forceUsageRefresh) } }
-                    val workersDef = async { runCatching { library.getCloudWorkers() } }
-                    val aiDef = async { runCatching { library.getCloudAiUsage(range) } }
-                    val storageDef = async { runCatching { library.getCloudStorage() } }
-                    val localStorageDef = async { runCatching { library.getLocalStorageStats() } }
-                    val activityDef = async { runCatching { library.getRecentActivity(20) } }
-                    val cursorsDef = async { runCatching { library.listCloudCursors() } }
-                    val stagesDef = async { runCatching { library.listStages() } }
+                    val healthDef = async { runCatchingCancellable { library.pingHealthLatencyMs() } }
+                    val overviewDef = async { runCatchingCancellable { library.getCloudOverview(range) } }
+                    val usageDef = async { runCatchingCancellable { library.getCloudUsage(range, forceUsageRefresh) } }
+                    val workersDef = async { runCatchingCancellable { library.getCloudWorkers() } }
+                    val aiDef = async { runCatchingCancellable { library.getCloudAiUsage(range) } }
+                    val storageDef = async { runCatchingCancellable { library.getCloudStorage() } }
+                    val localStorageDef = async { runCatchingCancellable { library.getLocalStorageStats() } }
+                    val activityDef = async { runCatchingCancellable { library.getRecentActivity(20) } }
+                    val cursorsDef = async { runCatchingCancellable { library.listCloudCursors() } }
+                    val stagesDef = async { runCatchingCancellable { library.listStages() } }
 
                     val healthRes = healthDef.await()
                     val overviewRes = overviewDef.await()
@@ -188,9 +189,9 @@ class CloudViewModel(
         _uiState.update { it.copy(selectedRange = range) }
         viewModelScope.launch {
             coroutineScope {
-                val overviewDef = async { runCatching { library.getCloudOverview(range) } }
-                val usageDef = async { runCatching { library.getCloudUsage(range, refresh = false) } }
-                val aiDef = async { runCatching { library.getCloudAiUsage(range) } }
+                val overviewDef = async { runCatchingCancellable { library.getCloudOverview(range) } }
+                val usageDef = async { runCatchingCancellable { library.getCloudUsage(range, refresh = false) } }
+                val aiDef = async { runCatchingCancellable { library.getCloudAiUsage(range) } }
 
                 val overviewRes = overviewDef.await()
                 val usageRes = usageDef.await()
@@ -222,7 +223,7 @@ class CloudViewModel(
     fun triggerFeeder() {
         viewModelScope.launch {
             _uiState.update { it.copy(busyAction = "feeder") }
-            val result = runCatching { library.triggerFeeder() }
+            val result = runCatchingCancellable { library.triggerFeeder() }
             _uiState.update { prev ->
                 prev.copy(
                     busyAction = null,
@@ -250,7 +251,7 @@ class CloudViewModel(
     private fun patchCursor(cursorId: String, status: String, trigger: Boolean, successMsg: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(busyAction = "cursor:$cursorId") }
-            val result = runCatching { library.patchCursorStatus(cursorId, status, trigger) }
+            val result = runCatchingCancellable { library.patchCursorStatus(cursorId, status, trigger) }
             _uiState.update { prev ->
                 prev.copy(
                     busyAction = null,
@@ -266,8 +267,8 @@ class CloudViewModel(
     private suspend fun refreshCursorsAndOverview() {
         val range = _uiState.value.selectedRange
         coroutineScope {
-            val overviewDef = async { runCatching { library.getCloudOverview(range) } }
-            val cursorsDef = async { runCatching { library.listCloudCursors() } }
+            val overviewDef = async { runCatchingCancellable { library.getCloudOverview(range) } }
+            val cursorsDef = async { runCatchingCancellable { library.listCloudCursors() } }
             val overviewRes = overviewDef.await()
             val cursorsRes = cursorsDef.await()
             _uiState.update { prev ->
@@ -284,7 +285,7 @@ class CloudViewModel(
     fun openPipelineDetail(pipelineId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(pipelineDetailLoading = true) }
-            val res = runCatching { library.getPipelineDetail(pipelineId) }
+            val res = runCatchingCancellable { library.getPipelineDetail(pipelineId) }
             _uiState.update { prev ->
                 prev.copy(
                     pipelineDetailLoading = false,
@@ -302,7 +303,7 @@ class CloudViewModel(
     fun renamePipeline(pipelineId: String, name: String, description: String?) {
         viewModelScope.launch {
             _uiState.update { it.copy(busyAction = "pipeline:$pipelineId") }
-            val res = runCatching { library.renamePipeline(pipelineId, name, description) }
+            val res = runCatchingCancellable { library.renamePipeline(pipelineId, name, description) }
             _uiState.update { prev ->
                 val updated = res.getOrNull()
                 prev.copy(
@@ -325,7 +326,7 @@ class CloudViewModel(
     fun deletePipeline(pipelineId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(busyAction = "pipeline:$pipelineId") }
-            val res = runCatching { library.deletePipeline(pipelineId) }
+            val res = runCatchingCancellable { library.deletePipeline(pipelineId) }
             _uiState.update { prev ->
                 prev.copy(
                     busyAction = null,
@@ -344,9 +345,9 @@ class CloudViewModel(
     fun deleteStage(stage: StageSummary) {
         viewModelScope.launch {
             _uiState.update { it.copy(busyAction = "stage:${stage.id}") }
-            val res = runCatching { library.deleteStage(stage.type, stage.id) }
+            val res = runCatchingCancellable { library.deleteStage(stage.type, stage.id) }
             if (res.isSuccess) {
-                val updatedStages = runCatching { library.listStages() }.getOrNull()
+                val updatedStages = runCatchingCancellable { library.listStages() }.getOrNull()
                 _uiState.update { prev ->
                     prev.copy(
                         busyAction = null,
@@ -370,7 +371,7 @@ class CloudViewModel(
     fun openFailuresSheet() {
         _uiState.update { it.copy(showFailuresSheet = true, failuresLoading = true, failuresError = null) }
         viewModelScope.launch {
-            val res = runCatching { library.listFailures() }
+            val res = runCatchingCancellable { library.listFailures() }
             _uiState.update { prev ->
                 prev.copy(
                     failuresLoading = false,
@@ -388,9 +389,9 @@ class CloudViewModel(
     fun retryFailure(failureId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(busyAction = "failure:$failureId") }
-            val res = runCatching { library.retryFailure(failureId) }
+            val res = runCatchingCancellable { library.retryFailure(failureId) }
             if (res.isSuccess) {
-                val updated = runCatching { library.listFailures() }.getOrNull()
+                val updated = runCatchingCancellable { library.listFailures() }.getOrNull()
                 _uiState.update { prev ->
                     val nextList = updated ?: prev.failures.filterNot { it.id == failureId }
                     prev.copy(
@@ -416,7 +417,7 @@ class CloudViewModel(
         if (current.isEmpty()) return
         viewModelScope.launch {
             _uiState.update { it.copy(busyAction = "failures:all") }
-            val res = runCatching { library.retryAllFailures(current) }
+            val res = runCatchingCancellable { library.retryAllFailures(current) }
             if (res.isSuccess) {
                 val count = res.getOrDefault(current.size)
                 _uiState.update { prev ->
@@ -443,12 +444,12 @@ class CloudViewModel(
     fun clearAiCache() {
         viewModelScope.launch {
             _uiState.update { it.copy(busyAction = "ai_cache") }
-            val res = runCatching { library.clearAiCache(all = true) }
+            val res = runCatchingCancellable { library.clearAiCache(all = true) }
             if (res.isSuccess) {
                 val deleted = res.getOrDefault(0)
                 val range = _uiState.value.selectedRange
-                val refreshedAi = runCatching { library.getCloudAiUsage(range) }.getOrNull()
-                val refreshedStorage = runCatching { library.getCloudStorage() }.getOrNull()
+                val refreshedAi = runCatchingCancellable { library.getCloudAiUsage(range) }.getOrNull()
+                val refreshedStorage = runCatchingCancellable { library.getCloudStorage() }.getOrNull()
                 _uiState.update { prev ->
                     prev.copy(
                         busyAction = null,
@@ -471,10 +472,10 @@ class CloudViewModel(
     fun purgeExpiredEdgeStorage() {
         viewModelScope.launch {
             _uiState.update { it.copy(busyAction = "purge") }
-            val res = runCatching { library.purgeExpiredEdgeStorage() }
+            val res = runCatchingCancellable { library.purgeExpiredEdgeStorage() }
             if (res.isSuccess) {
                 val purge = res.getOrThrow()
-                val refreshedStorage = runCatching { library.getCloudStorage() }.getOrNull()
+                val refreshedStorage = runCatchingCancellable { library.getCloudStorage() }.getOrNull()
                 _uiState.update { prev ->
                     prev.copy(
                         busyAction = null,
@@ -496,7 +497,7 @@ class CloudViewModel(
     fun clearLocalAudioCache() {
         viewModelScope.launch {
             _uiState.update { it.copy(busyAction = "local_audio") }
-            val res = runCatching {
+            val res = runCatchingCancellable {
                 library.clearLocalAudioCache()
                 library.getLocalStorageStats()
             }
@@ -526,7 +527,7 @@ class CloudViewModel(
             )
         }
         viewModelScope.launch {
-            val res = runCatching { library.listTokens() }
+            val res = runCatchingCancellable { library.listTokens() }
             _uiState.update { prev ->
                 prev.copy(
                     tokensLoading = false,
@@ -549,7 +550,7 @@ class CloudViewModel(
     fun generatePairingCode(role: String, label: String?) {
         viewModelScope.launch {
             _uiState.update { it.copy(pairingCodeBusy = true) }
-            val res = runCatching { library.createPairingCode(role, label) }
+            val res = runCatchingCancellable { library.createPairingCode(role, label) }
             _uiState.update { prev ->
                 prev.copy(
                     pairingCodeBusy = false,
@@ -567,9 +568,9 @@ class CloudViewModel(
     fun revokeToken(tokenId: String) {
         viewModelScope.launch {
             _uiState.update { it.copy(busyAction = "token:$tokenId") }
-            val res = runCatching { library.revokeToken(tokenId) }
+            val res = runCatchingCancellable { library.revokeToken(tokenId) }
             if (res.isSuccess) {
-                val refreshed = runCatching { library.listTokens() }.getOrNull()
+                val refreshed = runCatchingCancellable { library.listTokens() }.getOrNull()
                 _uiState.update { prev ->
                     prev.copy(
                         busyAction = null,

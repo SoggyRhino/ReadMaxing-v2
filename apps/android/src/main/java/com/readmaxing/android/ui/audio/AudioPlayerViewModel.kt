@@ -8,7 +8,13 @@ import com.readmaxing.core.InstanceSummary
 import com.readmaxing.core.ReadMaxingLibrary
 import com.readmaxing.core.audio.AudioTextAligner
 import com.readmaxing.core.audio.TextBlockSpan
+import com.readmaxing.core.runCatchingCancellable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -62,6 +68,7 @@ class AudioPlayerViewModel(
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(AudioLocalState())
+    private val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val uiState: StateFlow<AudioPlayerUiState> = combine(
         library.observeInstance(instanceKey),
@@ -109,7 +116,7 @@ class AudioPlayerViewModel(
         if (localState.value.isSyncingIndex) return
         localState.update { it.copy(isSyncingIndex = true) }
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 library.syncChapterList(instanceKey)
                 library.syncAudioIndex(instanceKey)
             }.onSuccess {
@@ -139,7 +146,7 @@ class AudioPlayerViewModel(
         viewModelScope.launch {
             // Load chapter text for the "lyrics" view in parallel with audio download.
             launch {
-                runCatching { library.getChapterContent(instanceKey, target) }
+                runCatchingCancellable { library.getChapterContent(instanceKey, target) }
                     .onSuccess { content ->
                         if (localState.value.currentChapterNumber == target) {
                             localState.update {
@@ -152,7 +159,7 @@ class AudioPlayerViewModel(
                     }
             }
 
-            runCatching { library.ensureChapterAudioCached(instanceKey, target) }
+            runCatchingCancellable { library.ensureChapterAudioCached(instanceKey, target) }
                 .onSuccess { audioItem ->
                     if (localState.value.currentChapterNumber == target) {
                         localState.update {
@@ -224,8 +231,10 @@ class AudioPlayerViewModel(
 
     fun saveProgress(positionMs: Long) {
         val chapter = localState.value.currentChapterNumber
-        viewModelScope.launch {
-            runCatching { library.saveAudioProgress(instanceKey, chapter, positionMs) }
+        persistScope.launch {
+            withContext(NonCancellable) {
+                runCatchingCancellable { library.saveAudioProgress(instanceKey, chapter, positionMs) }
+            }
         }
     }
 

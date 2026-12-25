@@ -1,5 +1,6 @@
 package com.readmaxing.android.ui.settings
 
+import com.readmaxing.core.runCatchingCancellable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -110,7 +111,7 @@ class SettingsViewModel(
 
     fun saveDefaultAiConfig(config: AiProviderConfig) {
         viewModelScope.launch {
-            runCatching { library.setDefaultAiConfig(config) }
+            runCatchingCancellable { library.setDefaultAiConfig(config) }
                 .onSuccess {
                     localState.update { it.copy(aiConfigSaved = true, statusError = null) }
                 }
@@ -139,7 +140,7 @@ class SettingsViewModel(
             )
         }
         viewModelScope.launch {
-            runCatching { library.testConnection() }
+            runCatchingCancellable { library.testConnection() }
                 .onSuccess { result ->
                     localState.update {
                         it.copy(isTestingConnection = false, connectionResult = result)
@@ -160,7 +161,7 @@ class SettingsViewModel(
         if (localState.value.isSigningOut) return
         localState.update { it.copy(isSigningOut = true, statusError = null) }
         viewModelScope.launch {
-            runCatching { library.signOut(clearLocalCache = clearLocalCache) }
+            runCatchingCancellable { library.signOut(clearLocalCache = clearLocalCache) }
                 .onSuccess {
                     localState.update { it.copy(isSigningOut = false) }
                     onSignedOut()

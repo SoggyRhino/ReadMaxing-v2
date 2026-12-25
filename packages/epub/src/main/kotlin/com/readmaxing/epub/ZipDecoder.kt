@@ -143,6 +143,9 @@ class ZipDecoder private constructor(
     companion object {
         private const val IO_BUFFER_SIZE = 64 * 1024
         private const val HEADER_SNIFF_BYTES = 1024
+        const val MAX_ENTRIES = 10_000
+        const val MAX_ENTRY_BYTES = 64L * 1024 * 1024
+        const val MAX_TOTAL_BYTES = 256L * 1024 * 1024
 
         private val XML_ENCODING_REGEX = Regex(
             """<\?xml[^?]*encoding\s*=\s*["']([^"']+)["']""",
@@ -210,15 +213,32 @@ class ZipDecoder private constructor(
         }
 
         @JvmStatic
-        fun fromBytes(bytes: ByteArray): ZipDecoder {
+        @JvmOverloads
+        fun fromBytes(
+            bytes: ByteArray,
+            maxEntries: Int = MAX_ENTRIES,
+            maxEntryBytes: Long = MAX_ENTRY_BYTES,
+            maxTotalBytes: Long = MAX_TOTAL_BYTES,
+        ): ZipDecoder {
             val hash = MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()
 
             val entries = linkedMapOf<String, ByteArray>()
+            var entryCount = 0
+            var totalBytes = 0L
             ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
                 var entry = zip.nextEntry
                 while (entry != null) {
+                    entryCount++
+                    if (entryCount > maxEntries) {
+                        throw IllegalArgumentException(
+                            "ZIP archive exceeds maximum entry count ($maxEntries).",
+                        )
+                    }
                     if (!entry.isDirectory) {
-                        entries[normalizePath(entry.name)] = zip.readBytes()
+                        val remaining = maxTotalBytes - totalBytes
+                        val entryBytes = readBoundedBytes(zip, entry.name, maxEntryBytes, remaining)
+                        totalBytes += entryBytes.size
+                        entries[normalizePath(entry.name)] = entryBytes
                     }
                     zip.closeEntry()
                     entry = zip.nextEntry
@@ -229,6 +249,34 @@ class ZipDecoder private constructor(
                 source = InMemorySource(entries),
                 sha256Provider = { hash },
             )
+        }
+
+        private fun readBoundedBytes(
+            input: InputStream,
+            entryName: String,
+            maxEntryBytes: Long,
+            remainingTotalBytes: Long,
+        ): ByteArray {
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(IO_BUFFER_SIZE)
+            var entryTotal = 0L
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                entryTotal += read
+                if (entryTotal > maxEntryBytes) {
+                    throw IllegalArgumentException(
+                        "ZIP entry '$entryName' exceeds maximum decompressed size ($maxEntryBytes bytes).",
+                    )
+                }
+                if (entryTotal > remainingTotalBytes) {
+                    throw IllegalArgumentException(
+                        "ZIP archive exceeds maximum total decompressed size.",
+                    )
+                }
+                out.write(buffer, 0, read)
+            }
+            return out.toByteArray()
         }
 
         private fun normalizePath(path: String): String =

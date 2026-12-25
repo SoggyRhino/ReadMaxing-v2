@@ -47,4 +47,20 @@ class PairingDeepLinkTest {
         )
         assertNull(PairingDeepLink.normalizePairingCode("123"))
     }
+
+    @Test
+    fun `rejects cleartext http for non-loopback hosts by default`() {
+        assertInstanceOf(
+            PairingLinkParseResult.Invalid::class.java,
+            PairingDeepLink.parse("readmaxing://pair?url=http%3A%2F%2Fevil.example.com&code=ABCD-1234"),
+        )
+        assertNull(PairingDeepLink.normalizeServerUrl("http://readmaxing.example.com"))
+        assertEquals(
+            "http://readmaxing.example.com",
+            PairingDeepLink.normalizeServerUrl("http://readmaxing.example.com/", allowCleartext = true),
+        )
+        assertEquals("http://localhost:8787", PairingDeepLink.normalizeServerUrl("http://localhost:8787/"))
+        assertEquals("http://127.0.0.1:8787", PairingDeepLink.normalizeServerUrl("http://127.0.0.1:8787/"))
+        assertEquals("http://10.0.2.2:8787", PairingDeepLink.normalizeServerUrl("http://10.0.2.2:8787/"))
+    }
 }

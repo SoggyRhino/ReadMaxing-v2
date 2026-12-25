@@ -815,6 +815,8 @@ private fun SingleChapterReaderPage(
     }
 }
 
+private val CHAPTER_KEY_REGEX = Regex("^ch_(\\d+)_")
+
 @Composable
 private fun InfiniteChapterReaderPage(
     state: TextReaderUiState,
@@ -825,8 +827,13 @@ private fun InfiniteChapterReaderPage(
     onUserScrollDown: () -> Unit,
     onTapReader: () -> Unit,
 ) {
-    val totalChapters = maxOf(state.instance?.totalChapters ?: 0, state.chapters.size, state.currentChapterNumber)
-    val startChapter = state.currentChapterNumber
+    val startChapter = remember(state.instance?.instanceKey) { state.currentChapterNumber }
+    val totalChapters = maxOf(
+        state.instance?.totalChapters ?: 0,
+        state.chapters.size,
+        state.currentChapterNumber,
+        startChapter,
+    )
     val chapterNumbers = remember(startChapter, totalChapters) {
         if (totalChapters <= 0) listOf(startChapter) else (startChapter..totalChapters).toList()
     }
@@ -858,7 +865,7 @@ private fun InfiniteChapterReaderPage(
     }
     LaunchedEffect(firstVisibleKey) {
         val key = firstVisibleKey ?: return@LaunchedEffect
-        val chMatch = Regex("^ch_(\\d+)_").find(key)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        val chMatch = CHAPTER_KEY_REGEX.find(key)?.groupValues?.getOrNull(1)?.toIntOrNull()
         if (chMatch != null) {
             onVisibleChapterChanged(chMatch, listState.firstVisibleItemScrollOffset)
             if (chMatch + 1 <= totalChapters && chMatch + 1 !in state.loadedChapters) {

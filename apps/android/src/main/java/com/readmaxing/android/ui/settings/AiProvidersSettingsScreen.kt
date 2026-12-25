@@ -1,5 +1,6 @@
 package com.readmaxing.android.ui.settings
 
+import com.readmaxing.core.runCatchingCancellable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -77,7 +78,7 @@ class AiProvidersViewModel(
         if (_uiState.value.isLoading) return
         _uiState.update { it.copy(isLoading = true, error = null) }
         viewModelScope.launch {
-            runCatching { library.listAiProviders(includeDisabled = true) }
+            runCatchingCancellable { library.listAiProviders(includeDisabled = true) }
                 .onSuccess { providers ->
                     _uiState.update {
                         it.copy(
@@ -107,7 +108,7 @@ class AiProvidersViewModel(
             )
         }
         viewModelScope.launch {
-            runCatching { library.setAiProviderEnabled(providerId, enabled) }
+            runCatchingCancellable { library.setAiProviderEnabled(providerId, enabled) }
                 .onSuccess { updated ->
                     _uiState.update { state ->
                         state.copy(
@@ -139,7 +140,7 @@ class AiProvidersViewModel(
             )
         }
         viewModelScope.launch {
-            runCatching { library.addAiProviderModel(providerId, cleanId, displayName) }
+            runCatchingCancellable { library.addAiProviderModel(providerId, cleanId, displayName) }
                 .onSuccess { added ->
                     _uiState.update { state ->
                         state.copy(
@@ -174,7 +175,7 @@ class AiProvidersViewModel(
             )
         }
         viewModelScope.launch {
-            runCatching { library.deleteAiProviderModel(providerId, modelId) }
+            runCatchingCancellable { library.deleteAiProviderModel(providerId, modelId) }
                 .onSuccess {
                     _uiState.update { state ->
                         state.copy(

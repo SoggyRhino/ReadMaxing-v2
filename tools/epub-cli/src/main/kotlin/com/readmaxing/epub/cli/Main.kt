@@ -274,6 +274,8 @@ internal fun buildEpubFromInput(input: BuildNovelInput, outFile: File): BuildOut
     )
 }
 
+private const val MAX_BINARY_BYTES = 50L * 1024 * 1024
+
 private fun resolveBinaryBytes(
     bytesBase64: String?,
     filePath: String?,
@@ -286,6 +288,11 @@ private fun resolveBinaryBytes(
         val file = File(filePath)
         if (!file.isFile) {
             throw IllegalArgumentException("$label file not found: ${file.absolutePath}")
+        }
+        if (file.length() > MAX_BINARY_BYTES) {
+            throw IllegalArgumentException(
+                "$label file exceeds maximum allowed size of $MAX_BINARY_BYTES bytes: ${file.absolutePath}",
+            )
         }
         return file.readBytes()
     }

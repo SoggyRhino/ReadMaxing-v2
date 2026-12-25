@@ -19,8 +19,12 @@ class AudioStore(
         val dir = File(audioRootDir, sanitizeSegment(instanceKey))
         dir.mkdirs()
         val ext = audioFormat.trim().lowercase().ifEmpty { "opus" }
+        require(ext in ALLOWED_FORMATS) { "Unsupported audio format: $audioFormat" }
         val target = File(dir, "ch_${chapterNumber}.$ext")
         val temp = File(dir, "ch_${chapterNumber}.$ext.tmp")
+        val canonicalDir = dir.canonicalPath + File.separator
+        require(target.canonicalPath.startsWith(canonicalDir)) { "Invalid audio target path" }
+        require(temp.canonicalPath.startsWith(canonicalDir)) { "Invalid audio temp path" }
         inputStream.use { input ->
             temp.outputStream().buffered().use { output ->
                 input.copyTo(output)
@@ -57,4 +61,8 @@ class AudioStore(
 
     private fun sanitizeSegment(raw: String): String =
         raw.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
+    companion object {
+        val ALLOWED_FORMATS: Set<String> = setOf("opus", "mp3", "wav", "aac", "m4a", "ogg", "flac")
+    }
 }
