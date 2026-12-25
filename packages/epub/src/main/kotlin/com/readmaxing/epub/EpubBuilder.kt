@@ -104,11 +104,22 @@ class EpubBuilder(title: String = "") {
         file: File,
         mediaType: String? = null,
         fileName: String? = null,
-    ): EpubBuilder = cover(
-        bytes = file.readBytes(),
-        mediaType = mediaType,
-        fileName = fileName ?: file.name,
-    )
+    ): EpubBuilder = apply {
+        require(file.isFile) { "Cover image file not found: ${file.absolutePath}" }
+        require(file.length() > 0L) { "Cover image file must not be empty: ${file.absolutePath}" }
+        val resolvedName = fileName ?: file.name
+        val resolvedType = resolveImageMediaType(mediaType, resolvedName, readHeaderBytes(file))
+        val href = normalizeImageHref(resolvedName.ifBlank { "cover.${extensionForMediaType(resolvedType)}" })
+        registerCover(
+            EpubResource.fromFile(
+                href = href,
+                file = file,
+                mediaType = resolvedType,
+                properties = setOf("cover-image"),
+                id = COVER_IMAGE_ID,
+            ),
+        )
+    }
 
     fun image(
         path: String,
@@ -131,11 +142,19 @@ class EpubBuilder(title: String = "") {
         file: File,
         path: String? = null,
         mediaType: String? = null,
-    ): EpubBuilder = image(
-        path = path ?: file.name,
-        bytes = file.readBytes(),
-        mediaType = mediaType,
-    )
+    ): EpubBuilder = apply {
+        require(file.isFile) { "Image file not found: ${file.absolutePath}" }
+        require(file.length() > 0L) { "Image file must not be empty: ${file.absolutePath}" }
+        val href = normalizeImageHref(path ?: file.name)
+        val resolvedType = resolveImageMediaType(mediaType, href, readHeaderBytes(file))
+        registerResource(
+            EpubResource.fromFile(
+                href = href,
+                file = file,
+                mediaType = resolvedType,
+            ),
+        )
+    }
 
     fun resource(resource: EpubResource): EpubBuilder = apply {
         val normalizedHref = normalizeRelativePath(resource.href)
@@ -232,42 +251,52 @@ class EpubBuilder(title: String = "") {
             )
         }
 
-        val zip = ZipOutputStream(outputStream)
-        val createdDirs = HashSet<String>()
+        val nonClosingOutput = object : java.io.FilterOutputStream(outputStream) {
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                out.write(b, off, len)
+            }
 
-        writeStoredEntry(zip, MIMETYPE_PATH, MIMETYPE_BYTES)
-        ensureDirs(zip, createdDirs, "META-INF")
-        writeTextEntry(zip, CONTAINER_PATH, renderContainerXml())
-        ensureDirs(zip, createdDirs, CONTENT_DIR)
-        writeTextEntry(zip, "$CONTENT_DIR/$OPF_HREF", renderContentOpf(resolvedChapters, resolvedResources))
-        writeTextEntry(zip, "$CONTENT_DIR/$NAV_HREF", renderNavXhtml(resolvedChapters))
-        writeTextEntry(zip, "$CONTENT_DIR/$NCX_HREF", renderTocNcx(resolvedChapters))
-
-        stylesheet?.let { css ->
-            writeTextEntry(zip, "$CONTENT_DIR/$STYLESHEET_HREF", css)
+            override fun close() {
+                flush()
+            }
         }
+        ZipOutputStream(nonClosingOutput).use { zip ->
+            val createdDirs = HashSet<String>()
 
-        val imageTargetsByLowerPath = buildResourceTargetLookup(resolvedResources)
-        for ((index, chapter) in resolvedChapters.withIndex()) {
-            val fullPath = "$CONTENT_DIR/${chapter.href}"
-            ensureParentDir(zip, createdDirs, fullPath)
-            writeTextEntry(zip, fullPath, renderChapterXhtml(chapter, index + 1, imageTargetsByLowerPath))
+            writeStoredEntry(zip, MIMETYPE_PATH, MIMETYPE_BYTES)
+            ensureDirs(zip, createdDirs, "META-INF")
+            writeTextEntry(zip, CONTAINER_PATH, renderContainerXml())
+            ensureDirs(zip, createdDirs, CONTENT_DIR)
+            writeTextEntry(zip, "$CONTENT_DIR/$OPF_HREF", renderContentOpf(resolvedChapters, resolvedResources))
+            writeTextEntry(zip, "$CONTENT_DIR/$NAV_HREF", renderNavXhtml(resolvedChapters))
+            writeTextEntry(zip, "$CONTENT_DIR/$NCX_HREF", renderTocNcx(resolvedChapters))
+
+            stylesheet?.let { css ->
+                writeTextEntry(zip, "$CONTENT_DIR/$STYLESHEET_HREF", css)
+            }
+
+            val imageTargetsByLowerPath = buildResourceTargetLookup(resolvedResources)
+            for ((index, chapter) in resolvedChapters.withIndex()) {
+                val fullPath = "$CONTENT_DIR/${chapter.href}"
+                ensureParentDir(zip, createdDirs, fullPath)
+                writeTextEntry(zip, fullPath, renderChapterXhtml(chapter, index + 1, imageTargetsByLowerPath))
+            }
+
+            coverResource?.let { cover ->
+                val fullPath = "$CONTENT_DIR/${cover.href}"
+                ensureParentDir(zip, createdDirs, fullPath)
+                writeResourceEntry(zip, fullPath, cover)
+            }
+
+            for (entry in resolvedResources) {
+                val fullPath = "$CONTENT_DIR/${entry.resource.href}"
+                ensureParentDir(zip, createdDirs, fullPath)
+                writeResourceEntry(zip, fullPath, entry.resource)
+            }
+
+            zip.finish()
+            zip.flush()
         }
-
-        coverResource?.let { cover ->
-            val fullPath = "$CONTENT_DIR/${cover.href}"
-            ensureParentDir(zip, createdDirs, fullPath)
-            writeResourceEntry(zip, fullPath, cover)
-        }
-
-        for (entry in resolvedResources) {
-            val fullPath = "$CONTENT_DIR/${entry.resource.href}"
-            ensureParentDir(zip, createdDirs, fullPath)
-            writeResourceEntry(zip, fullPath, entry.resource)
-        }
-
-        zip.finish()
-        zip.flush()
     }
 
     private fun registerCover(resource: EpubResource) {
@@ -587,7 +616,28 @@ class EpubBuilder(title: String = "") {
 
     private fun writeResourceEntry(zip: ZipOutputStream, path: String, resource: EpubResource) {
         if (isPrecompressedMediaType(resource.mediaType)) {
-            writeStoredEntry(zip, path, resource.readBytes())
+            val crc = CRC32()
+            var totalSize = 0L
+            val buffer = ByteArray(16 * 1024)
+            resource.openStream().use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read == -1) break
+                    crc.update(buffer, 0, read)
+                    totalSize += read
+                }
+            }
+            val entry = ZipEntry(path).apply {
+                method = ZipEntry.STORED
+                size = totalSize
+                compressedSize = totalSize
+                this.crc = crc.value
+                timeLocal = FIXED_ZIP_TIME
+                extra = null
+            }
+            zip.putNextEntry(entry)
+            resource.openStream().use { it.copyTo(zip) }
+            zip.closeEntry()
         } else {
             val entry = ZipEntry(path).apply {
                 method = ZipEntry.DEFLATED
@@ -597,6 +647,12 @@ class EpubBuilder(title: String = "") {
             resource.openStream().use { it.copyTo(zip) }
             zip.closeEntry()
         }
+    }
+
+    private fun readHeaderBytes(file: File, maxBytes: Int = 32): ByteArray {
+        val buf = ByteArray(maxBytes)
+        val read = file.inputStream().use { it.read(buf) }
+        return if (read <= 0) ByteArray(0) else buf.copyOf(read)
     }
 
     private fun checkNotReserved(href: String) {
@@ -888,16 +944,47 @@ class EpubBuilder(title: String = "") {
         }
 
         private fun stripIllegalXmlChars(input: String): String {
-            if (input.none(::isIllegalXmlChar)) return input
+            var needsClean = false
+            var i = 0
+            while (i < input.length) {
+                val ch = input[i]
+                if (Character.isHighSurrogate(ch)) {
+                    if (i + 1 < input.length && Character.isLowSurrogate(input[i + 1])) {
+                        i += 2
+                        continue
+                    }
+                    needsClean = true
+                    break
+                } else if (Character.isLowSurrogate(ch) || isIllegalXmlChar(ch)) {
+                    needsClean = true
+                    break
+                }
+                i++
+            }
+            if (!needsClean) return input
             return buildString(input.length) {
-                for (ch in input) if (!isIllegalXmlChar(ch)) append(ch)
+                var j = 0
+                while (j < input.length) {
+                    val ch = input[j]
+                    if (Character.isHighSurrogate(ch)) {
+                        if (j + 1 < input.length && Character.isLowSurrogate(input[j + 1])) {
+                            append(ch)
+                            append(input[j + 1])
+                            j += 2
+                            continue
+                        }
+                    } else if (!Character.isLowSurrogate(ch) && !isIllegalXmlChar(ch)) {
+                        append(ch)
+                    }
+                    j++
+                }
             }
         }
 
         private fun isIllegalXmlChar(ch: Char): Boolean {
             val code = ch.code
             return (code in 0x00..0x08) || code == 0x0B || code == 0x0C ||
-                (code in 0x0E..0x1F) || code == 0xFFFE || code == 0xFFFF
+                (code in 0x0E..0x1F) || (code in 0xD800..0xDFFF) || code == 0xFFFE || code == 0xFFFF
         }
 
         private fun escapeXml(input: String): String {
