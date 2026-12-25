@@ -60,3 +60,75 @@ def clear_ai_cache(
     if not params:
         raise ValidationError("At least one of --novel or --stage is required.")
     return client.delete("/ai/cache", params=params)
+
+
+def list_ai_providers(
+    client: EdgeClient,
+    *,
+    include_disabled: bool = False,
+) -> dict[str, Any]:
+    params = {"include_disabled": "true"} if include_disabled else None
+    return client.get("/ai/providers", params=params)
+
+
+def patch_ai_provider(
+    client: EdgeClient,
+    provider_id: str,
+    *,
+    enabled: bool | None = None,
+    display_name: str | None = None,
+    sort_order: int | None = None,
+) -> dict[str, Any]:
+    clean_id = provider_id.strip().lower()
+    if not clean_id:
+        raise ValidationError("Provider ID is required.")
+    payload: dict[str, Any] = {}
+    if enabled is not None:
+        payload["enabled"] = enabled
+    if display_name is not None:
+        payload["display_name"] = display_name.strip()
+    if sort_order is not None:
+        payload["sort_order"] = sort_order
+    if not payload:
+        raise ValidationError("At least one field to update is required.")
+    return client.patch(f"/ai/providers/{clean_id}", payload)
+
+
+def add_ai_provider_model(
+    client: EdgeClient,
+    provider_id: str,
+    *,
+    model_id: str,
+    display_name: str | None = None,
+    sort_order: int | None = None,
+) -> dict[str, Any]:
+    clean_provider = provider_id.strip().lower()
+    clean_model = model_id.strip()
+    if not clean_provider:
+        raise ValidationError("Provider ID is required.")
+    if not clean_model:
+        raise ValidationError("Model ID is required.")
+    payload: dict[str, Any] = {"model_id": clean_model}
+    if display_name is not None and display_name.strip():
+        payload["display_name"] = display_name.strip()
+    if sort_order is not None:
+        payload["sort_order"] = sort_order
+    return client.post(f"/ai/providers/{clean_provider}/models", payload)
+
+
+def delete_ai_provider_model(
+    client: EdgeClient,
+    provider_id: str,
+    *,
+    model_id: str,
+) -> dict[str, Any]:
+    clean_provider = provider_id.strip().lower()
+    clean_model = model_id.strip()
+    if not clean_provider:
+        raise ValidationError("Provider ID is required.")
+    if not clean_model:
+        raise ValidationError("Model ID is required.")
+    return client.delete(
+        f"/ai/providers/{clean_provider}/models",
+        params={"model_id": clean_model},
+    )

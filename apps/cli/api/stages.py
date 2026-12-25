@@ -8,10 +8,6 @@ STAGE_TYPE_LABELS: dict[str, str] = {
     "TTS": "TTS",
 }
 
-DEFAULT_AI_MODELS: dict[str, str] = {
-    "gemini": "gemini-2.5-flash",
-    "cloudflare": "@cf/meta/llama-3.1-8b-instruct-fast",
-}
 DEFAULT_AI_TEMPERATURE = 0.2
 
 ENGINE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]*$")

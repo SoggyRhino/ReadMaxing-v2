@@ -52,6 +52,7 @@ fun SettingsRoute(
     viewModel: SettingsViewModel,
     onNavigateBack: () -> Unit,
     onNavigateToPairing: () -> Unit,
+    onOpenAiProviders: () -> Unit,
     onSignedOut: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -60,6 +61,7 @@ fun SettingsRoute(
         onNavigateBack = onNavigateBack,
         onTestConnection = viewModel::testConnection,
         onRePair = onNavigateToPairing,
+        onOpenAiProviders = onOpenAiProviders,
         onSignOut = { clearCache -> viewModel.signOut(clearCache, onSignedOut) },
     )
 }
@@ -71,6 +73,7 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onTestConnection: () -> Unit,
     onRePair: () -> Unit,
+    onOpenAiProviders: () -> Unit = {},
     onSignOut: (clearLocalCache: Boolean) -> Unit,
 ) {
     var showSignOutDialog by remember { mutableStateOf(false) }
@@ -142,7 +145,8 @@ fun SettingsScreen(
                 }
             }
 
-            if (state.authState is AuthState.Paired) {
+            val pairedAuth = state.authState as? AuthState.Paired
+            if (pairedAuth != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -211,6 +215,27 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
+                }
+
+                if (pairedAuth.role.equals("ADMIN", ignoreCase = true)) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                    Text(
+                        text = "Admin",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+
+                    OutlinedCard(
+                        onClick = onOpenAiProviders,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        ListItem(
+                            headlineContent = { Text("AI Providers & Models") },
+                            supportingContent = {
+                                Text("Enable providers and manage suggested models for AI stages")
+                            },
+                        )
+                    }
                 }
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))

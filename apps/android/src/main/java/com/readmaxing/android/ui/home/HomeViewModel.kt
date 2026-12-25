@@ -3,6 +3,7 @@ package com.readmaxing.android.ui.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.readmaxing.core.AiProviderOption
 import com.readmaxing.core.InstanceSummary
 import com.readmaxing.core.NovelSummary
 import com.readmaxing.core.PipelineSummary
@@ -25,6 +26,9 @@ data class HomeUiState(
     val pipelines: List<PipelineSummary> = emptyList(),
     val stages: List<StageSummary> = emptyList(),
     val isLoadingStages: Boolean = false,
+    val aiProviders: List<AiProviderOption> = emptyList(),
+    val isLoadingAiProviders: Boolean = false,
+    val aiProvidersError: String? = null,
     val isRefreshing: Boolean = false,
     val activeTransfer: TransferProgress? = null,
     val userMessage: String? = null,
@@ -33,6 +37,9 @@ data class HomeUiState(
 private data class HomeTransientState(
     val stages: List<StageSummary> = emptyList(),
     val isLoadingStages: Boolean = false,
+    val aiProviders: List<AiProviderOption> = emptyList(),
+    val isLoadingAiProviders: Boolean = false,
+    val aiProvidersError: String? = null,
     val isRefreshing: Boolean = false,
     val activeTransfer: TransferProgress? = null,
     val userMessage: String? = null,
@@ -57,6 +64,9 @@ class HomeViewModel(
             pipelines = pipelines,
             stages = transient.stages,
             isLoadingStages = transient.isLoadingStages,
+            aiProviders = transient.aiProviders,
+            isLoadingAiProviders = transient.isLoadingAiProviders,
+            aiProvidersError = transient.aiProvidersError,
             isRefreshing = transient.isRefreshing,
             activeTransfer = transient.activeTransfer,
             userMessage = transient.userMessage,
@@ -179,6 +189,35 @@ class HomeViewModel(
                         it.copy(
                             isLoadingStages = false,
                             userMessage = err.message ?: "Failed to load stages",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun loadAiProviders(forceRefresh: Boolean = false) {
+        val current = transientState.value
+        if (current.isLoadingAiProviders) return
+        if (!forceRefresh && current.aiProviders.isNotEmpty()) return
+        transientState.update {
+            it.copy(isLoadingAiProviders = true, aiProvidersError = null)
+        }
+        viewModelScope.launch {
+            runCatching { library.listAiProviders(includeDisabled = false) }
+                .onSuccess { providers ->
+                    transientState.update {
+                        it.copy(
+                            aiProviders = providers,
+                            isLoadingAiProviders = false,
+                            aiProvidersError = null,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    transientState.update {
+                        it.copy(
+                            isLoadingAiProviders = false,
+                            aiProvidersError = err.message ?: "Failed to load AI providers",
                         )
                     }
                 }

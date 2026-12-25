@@ -50,6 +50,56 @@ def test_auth_endpoints(runner: CliRunner, invoke_json, mock_edge) -> None:
 def test_ai_endpoints(invoke_json, mock_edge) -> None:
     def handler(req: httpx.Request) -> httpx.Response:
         match (req.method, req.url.path):
+            case ("GET", "/ai/providers"):
+                include_disabled = req.url.params.get("include_disabled") == "true"
+                providers = [
+                    {
+                        "id": "gemini",
+                        "display_name": "Google Gemini",
+                        "enabled": True,
+                        "models": [{"id": "gemini-2.5-flash", "display_name": "Gemini 2.5 Flash"}],
+                    },
+                ]
+                if include_disabled:
+                    providers.append(
+                        {
+                            "id": "openrouter",
+                            "display_name": "OpenRouter",
+                            "enabled": False,
+                            "models": [{"id": "openai/gpt-4.1-mini", "display_name": "GPT-4.1 Mini"}],
+                        },
+                    )
+                return httpx.Response(200, json={"providers": providers})
+            case ("PATCH", "/ai/providers/openrouter"):
+                body = json.loads(req.content)
+                return httpx.Response(
+                    200,
+                    json={
+                        "id": "openrouter",
+                        "display_name": "OpenRouter",
+                        "enabled": bool(body.get("enabled")),
+                        "models": [],
+                    },
+                )
+            case ("POST", "/ai/providers/openrouter/models"):
+                body = json.loads(req.content)
+                return httpx.Response(
+                    201,
+                    json={
+                        "provider_id": "openrouter",
+                        "id": body["model_id"],
+                        "display_name": body.get("display_name"),
+                    },
+                )
+            case ("DELETE", "/ai/providers/openrouter/models"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "deleted": True,
+                        "provider_id": "openrouter",
+                        "model_id": req.url.params.get("model_id"),
+                    },
+                )
             case ("POST", "/ai/generate"):
                 return httpx.Response(200, json={"provider": "gemini", "model": "gemini-2.5-flash", "text": "Hello!"})
             case ("POST", "/ai/run"):
@@ -60,6 +110,15 @@ def test_ai_endpoints(invoke_json, mock_edge) -> None:
                 return httpx.Response(404)
 
     mock_edge(handler)
+
+    assert len(invoke_json(["--json", "ai", "providers", "list"])["providers"]) == 1
+    assert len(invoke_json(["--json", "ai", "providers", "list", "--all"])["providers"]) == 2
+    assert invoke_json(["--json", "ai", "providers", "enable", "openrouter"])["enabled"] is True
+    assert invoke_json(["--yes", "--json", "ai", "providers", "disable", "openrouter"])["enabled"] is False
+    added = invoke_json(["--json", "ai", "providers", "add-model", "openrouter", "meta-llama/llama-4-scout", "--name", "Llama 4"])
+    assert added["id"] == "meta-llama/llama-4-scout"
+    removed = invoke_json(["--yes", "--json", "ai", "providers", "remove-model", "openrouter", "meta-llama/llama-4-scout"])
+    assert removed["deleted"] is True and removed["model_id"] == "meta-llama/llama-4-scout"
 
     assert invoke_json(["--json", "ai", "generate", "--provider", "gemini", "--model", "gemini-2.5-flash", "--prompt", "Hi"])["text"] == "Hello!"
     assert invoke_json(["--json", "ai", "run", "--stage", "st-1", "--novel", "nov-1", "--text", "raw"])["cached"] is True

@@ -4,9 +4,9 @@ from typing import Annotated, Any
 import questionary
 import typer
 
+from api.ai import list_ai_providers
 from api.client import EdgeClient, ValidationError
 from api.stages import (
-    DEFAULT_AI_MODELS,
     DEFAULT_AI_TEMPERATURE,
     DEFAULT_TTS_AUDIO_FORMAT,
     DEFAULT_TTS_BITRATE_KBPS,
@@ -178,20 +178,55 @@ def create_ai_cmd(ctx: typer.Context) -> None:
         raise ValidationError("Creating an AI stage interactively requires a TTY (disable --no-input).")
 
     with state.client() as client:
+        catalog = list_ai_providers(client, include_disabled=False)
+        providers = [p for p in (catalog.get("providers") or []) if isinstance(p, dict) and p.get("id")]
+        if not providers:
+            raise ValidationError("No AI providers are enabled on Edge. Enable one via `ai providers enable <id>`.")
+
         name = prompt_text("Stage name:", required=True, required_error="Stage name is required.")
         provider = prompt_select(
             "AI provider:",
             [
-                questionary.Choice(title="gemini (Google AI Studio via AI Gateway)", value="gemini"),
-                questionary.Choice(title="cloudflare (Workers AI)", value="cloudflare"),
+                questionary.Choice(
+                    title=f"{p.get('display_name') or p['id']} ({p['id']})",
+                    value=str(p["id"]),
+                )
+                for p in providers
             ],
         )
-        model_name = prompt_text(
-            "Model name:",
-            default=DEFAULT_AI_MODELS[provider],
-            required=True,
-            required_error="Model name is required.",
-        )
+        selected_provider = next(p for p in providers if str(p["id"]) == provider)
+        catalog_models = [
+            m for m in (selected_provider.get("models") or []) if isinstance(m, dict) and m.get("id")
+        ]
+        if catalog_models:
+            custom_sentinel = "__custom__"
+            model_choices = [
+                questionary.Choice(
+                    title=(
+                        f"{m['display_name']} ({m['id']})"
+                        if m.get("display_name") and m["display_name"] != m["id"]
+                        else str(m["id"])
+                    ),
+                    value=str(m["id"]),
+                )
+                for m in catalog_models
+            ]
+            model_choices.append(questionary.Choice(title="Custom model ID...", value=custom_sentinel))
+            chosen_model = prompt_select("Model:", model_choices)
+            if chosen_model == custom_sentinel:
+                model_name = prompt_text(
+                    "Custom model ID:",
+                    required=True,
+                    required_error="Model name is required.",
+                )
+            else:
+                model_name = chosen_model
+        else:
+            model_name = prompt_text(
+                "Model name:",
+                required=True,
+                required_error="Model name is required.",
+            )
         system_prompt = prompt_optional_text(
             "System prompt (optional; leave empty for none):",
             preserve_raw=True,
@@ -202,11 +237,12 @@ def create_ai_cmd(ctx: typer.Context) -> None:
             strip=False,
             required_error="User prompt template is required.",
         )
+        max_temp = 1.0 if provider == "anthropic" else 2.0
         temperature = prompt_float(
-            "Temperature (0.0 to 2.0):",
+            f"Temperature (0.0 to {max_temp}):",
             default=DEFAULT_AI_TEMPERATURE,
             min_value=0.0,
-            max_value=2.0,
+            max_value=max_temp,
             label="Temperature",
         )
 

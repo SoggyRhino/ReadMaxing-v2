@@ -246,6 +246,53 @@ data class CreatedStageResponse(
 )
 
 @Serializable
+data class AiModelOptionDto(
+    val id: String,
+    @SerialName("display_name") val displayName: String? = null,
+)
+
+@Serializable
+data class AiProviderDto(
+    val id: String,
+    @SerialName("display_name") val displayName: String,
+    val enabled: Boolean = true,
+    val models: List<AiModelOptionDto> = emptyList(),
+)
+
+@Serializable
+data class AiProvidersResponse(
+    val providers: List<AiProviderDto> = emptyList(),
+)
+
+@Serializable
+data class PatchAiProviderRequest(
+    val enabled: Boolean? = null,
+    @SerialName("display_name") val displayName: String? = null,
+    @SerialName("sort_order") val sortOrder: Int? = null,
+)
+
+@Serializable
+data class AddAiProviderModelRequest(
+    @SerialName("model_id") val modelId: String,
+    @SerialName("display_name") val displayName: String? = null,
+    @SerialName("sort_order") val sortOrder: Int? = null,
+)
+
+@Serializable
+data class AddedAiProviderModelResponse(
+    @SerialName("provider_id") val providerId: String,
+    val id: String,
+    @SerialName("display_name") val displayName: String? = null,
+)
+
+@Serializable
+data class DeleteAiProviderModelResponse(
+    val deleted: Boolean,
+    @SerialName("provider_id") val providerId: String,
+    @SerialName("model_id") val modelId: String,
+)
+
+@Serializable
 data class CursorDto(
     val id: String,
     @SerialName("novel_id") val novelId: String,

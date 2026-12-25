@@ -73,6 +73,20 @@ data class StageSummary(
     val flags: String? = null,
 )
 
+data class AiModelOption(
+    val id: String,
+    val displayName: String? = null,
+) {
+    val label: String get() = displayName?.takeIf { it.isNotBlank() } ?: id
+}
+
+data class AiProviderOption(
+    val id: String,
+    val displayName: String,
+    val enabled: Boolean = true,
+    val models: List<AiModelOption> = emptyList(),
+)
+
 data class InstanceSummary(
     val instanceKey: String,
     val novelId: String,
@@ -266,6 +280,24 @@ interface ReadMaxingLibrary {
         bitrateKbps: Int = 32,
         audioFormat: String = "opus",
     ): StageSummary
+
+    suspend fun listAiProviders(includeDisabled: Boolean = false): List<AiProviderOption>
+
+    suspend fun setAiProviderEnabled(
+        providerId: String,
+        enabled: Boolean,
+    ): AiProviderOption
+
+    suspend fun addAiProviderModel(
+        providerId: String,
+        modelId: String,
+        displayName: String? = null,
+    ): AiModelOption
+
+    suspend fun deleteAiProviderModel(
+        providerId: String,
+        modelId: String,
+    )
 
     suspend fun createPipeline(
         name: String,

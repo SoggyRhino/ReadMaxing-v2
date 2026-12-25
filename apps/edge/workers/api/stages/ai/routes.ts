@@ -1,6 +1,11 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { aiProviderSchema, temperatureSchema } from "../../ai/providers";
+import { isAiProviderEnabled } from "../../ai/catalog";
+import {
+  aiProviderSchema,
+  temperatureSchema,
+  validateProviderTemperature,
+} from "../../ai/providers";
 import { requireAdmin, requireAnyRole, type AppEnv } from "../../auth/middleware";
 import { paginateQuery, validatePagination } from "../../pagination";
 import { logEvent, unixNow } from "../../utils";
@@ -66,6 +71,15 @@ aiStageRoutes.post("/", requireAdmin, validateJson(createAiStageSchema), async (
     user_prompt_template: userPromptTemplate,
     temperature,
   } = c.req.valid("json");
+
+  const tempError = validateProviderTemperature(provider, temperature);
+  if (tempError) {
+    return c.json({ error: tempError }, 400);
+  }
+
+  if (!(await isAiProviderEnabled(c.env.DB, provider))) {
+    return c.json({ error: `AI provider '${provider}' is currently disabled` }, 400);
+  }
 
   const id = crypto.randomUUID();
   const nowSec = unixNow();
@@ -149,6 +163,15 @@ aiStageRoutes.patch(
     const nextUserPromptTemplate = patch.user_prompt_template ?? existing.user_prompt_template;
     const nextTemperature =
       patch.temperature !== undefined ? patch.temperature : existing.temperature;
+
+    const tempError = validateProviderTemperature(nextProvider, nextTemperature);
+    if (tempError) {
+      return c.json({ error: tempError }, 400);
+    }
+
+    if (patch.provider !== undefined && !(await isAiProviderEnabled(c.env.DB, nextProvider))) {
+      return c.json({ error: `AI provider '${nextProvider}' is currently disabled` }, 400);
+    }
 
     await c.env.DB.prepare(
       `UPDATE ai_stages

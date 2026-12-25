@@ -197,6 +197,20 @@ private class ReaderFakeLibrary : ReadMaxingLibrary {
         audioFormat: String,
     ): StageSummary = StageSummary("s-tts", com.readmaxing.core.StageType.TTS, name)
 
+    override suspend fun listAiProviders(includeDisabled: Boolean) =
+        emptyList<com.readmaxing.core.AiProviderOption>()
+
+    override suspend fun setAiProviderEnabled(providerId: String, enabled: Boolean) =
+        com.readmaxing.core.AiProviderOption(providerId, providerId, enabled)
+
+    override suspend fun addAiProviderModel(
+        providerId: String,
+        modelId: String,
+        displayName: String?,
+    ) = com.readmaxing.core.AiModelOption(modelId, displayName)
+
+    override suspend fun deleteAiProviderModel(providerId: String, modelId: String) = Unit
+
     override suspend fun createPipeline(
         name: String,
         description: String?,

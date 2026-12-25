@@ -151,4 +151,106 @@ class EdgeApiClientTest {
         assertEquals(401, err.statusCode)
         assertEquals("Token revoked", err.message)
     }
+
+    @Test
+    fun `lists and manages AI providers and slash-containing model IDs`() = runTest {
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body(
+                    """
+                    {
+                      "providers": [
+                        {
+                          "id": "openrouter",
+                          "display_name": "OpenRouter",
+                          "enabled": true,
+                          "models": [
+                            {"id": "openai/gpt-4.1-mini", "display_name": "GPT-4.1 Mini (OpenRouter)"}
+                          ]
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                )
+                .build(),
+        )
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body(
+                    """
+                    {
+                      "id": "openrouter",
+                      "display_name": "OpenRouter",
+                      "enabled": false,
+                      "models": []
+                    }
+                    """.trimIndent(),
+                )
+                .build(),
+        )
+        server.enqueue(
+            MockResponse.Builder()
+                .code(201)
+                .body(
+                    """
+                    {
+                      "provider_id": "openrouter",
+                      "id": "meta-llama/llama-4-scout",
+                      "display_name": "Llama 4 Scout"
+                    }
+                    """.trimIndent(),
+                )
+                .build(),
+        )
+        server.enqueue(
+            MockResponse.Builder()
+                .code(200)
+                .body(
+                    """
+                    {
+                      "deleted": true,
+                      "provider_id": "openrouter",
+                      "model_id": "meta-llama/llama-4-scout"
+                    }
+                    """.trimIndent(),
+                )
+                .build(),
+        )
+
+        val listResp = client.listAiProviders(includeDisabled = true)
+        assertEquals(1, listResp.providers.size)
+        assertEquals("openai/gpt-4.1-mini", listResp.providers.first().models.first().id)
+
+        val patched = client.patchAiProvider("openrouter", PatchAiProviderRequest(enabled = false))
+        assertEquals(false, patched.enabled)
+
+        val added = client.addAiProviderModel(
+            "openrouter",
+            AddAiProviderModelRequest(modelId = "meta-llama/llama-4-scout", displayName = "Llama 4 Scout"),
+        )
+        assertEquals("meta-llama/llama-4-scout", added.id)
+
+        val deleted = client.deleteAiProviderModel("openrouter", "meta-llama/llama-4-scout")
+        assertTrue(deleted.deleted)
+
+        val listReq = server.takeRequest()
+        assertEquals("GET", listReq.method)
+        assertEquals("/ai/providers", listReq.url.encodedPath)
+        assertEquals("true", listReq.url.queryParameter("include_disabled"))
+
+        val patchReq = server.takeRequest()
+        assertEquals("PATCH", patchReq.method)
+        assertEquals("/ai/providers/openrouter", patchReq.url.encodedPath)
+
+        val addReq = server.takeRequest()
+        assertEquals("POST", addReq.method)
+        assertEquals("/ai/providers/openrouter/models", addReq.url.encodedPath)
+
+        val deleteReq = server.takeRequest()
+        assertEquals("DELETE", deleteReq.method)
+        assertEquals("/ai/providers/openrouter/models", deleteReq.url.encodedPath)
+        assertEquals("meta-llama/llama-4-scout", deleteReq.url.queryParameter("model_id"))
+    }
 }
