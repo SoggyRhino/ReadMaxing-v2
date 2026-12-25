@@ -35,6 +35,7 @@ import com.readmaxing.android.ui.reader.TextReaderViewModel
 import com.readmaxing.android.ui.settings.SettingsRoute
 import com.readmaxing.android.ui.settings.SettingsViewModel
 import com.readmaxing.core.ReadMaxingLibrary
+import com.readmaxing.core.ReadingMode
 import com.readmaxing.core.auth.AuthState
 import com.readmaxing.core.auth.PairingLinkParseResult
 import kotlinx.coroutines.flow.first
@@ -144,11 +145,16 @@ fun ReadMaxingApp(
         onDeepLinkConsumed()
     }
 
-    // If launching while paired with an active novel, open it directly with Home on the backstack.
+    // If launching while paired with an active novel, open it directly into its lastMode with Home on the backstack.
     LaunchedEffect(snapshot.activeInstanceKey) {
         val activeKey = snapshot.activeInstanceKey
         if (snapshot.authState is AuthState.Paired && activeKey != null && pendingDeepLink == null) {
-            navController.navigate(OpenInstanceDestination(instanceKey = activeKey)) {
+            val dest: Any = if (snapshot.activeInstanceLastMode == ReadingMode.AUDIO) {
+                AudioPlayerDestination(instanceKey = activeKey)
+            } else {
+                TextReaderDestination(instanceKey = activeKey)
+            }
+            navController.navigate(dest) {
                 launchSingleTop = true
             }
         }
@@ -189,8 +195,13 @@ fun ReadMaxingApp(
             HomeRoute(
                 viewModel = vm,
                 onOpenSettings = { navController.navigate(SettingsDestination) },
-                onOpenInstance = { key ->
-                    navController.navigate(OpenInstanceDestination(instanceKey = key))
+                onOpenInstance = { key, lastMode ->
+                    val dest: Any = if (lastMode == ReadingMode.AUDIO) {
+                        AudioPlayerDestination(instanceKey = key)
+                    } else {
+                        TextReaderDestination(instanceKey = key)
+                    }
+                    navController.navigate(dest)
                 },
                 onOpenImportEpub = { navController.navigate(ImportEpubDestination) },
                 onOpenCreateInstance = { novelId ->

@@ -222,7 +222,7 @@ fun OpenInstanceScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Stop Cursor")
+                            Text("Pause processing")
                         }
                     } else {
                         FilledTonalButton(
@@ -236,7 +236,7 @@ fun OpenInstanceScreen(
                                 modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (instance.cursorId == null) "Re-create Cursor" else "Start Cursor")
+                            Text(if (instance.cursorId == null) "Resume processing" else "Start processing")
                         }
                     }
                 }

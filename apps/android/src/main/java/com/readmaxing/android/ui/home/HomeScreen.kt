@@ -116,14 +116,13 @@ import kotlinx.coroutines.launch
 private enum class HomeTab {
     LIBRARY,
     CLOUD,
-    CHAT,
 }
 
 @Composable
 fun HomeRoute(
     viewModel: HomeViewModel,
     onOpenSettings: () -> Unit,
-    onOpenInstance: (String) -> Unit,
+    onOpenInstance: (instanceKey: String, lastMode: ReadingMode) -> Unit,
     onOpenImportEpub: () -> Unit,
     onOpenCreateInstance: (novelId: String?) -> Unit,
     onOpenCreatePipeline: () -> Unit,
@@ -336,6 +335,9 @@ fun HomeScreen(
                                     IconButton(onClick = { isSearching = true }) {
                                         Icon(Icons.Default.Search, contentDescription = "Search novels")
                                     }
+                                    IconButton(onClick = onOpenSettings) {
+                                        Icon(Icons.Outlined.Settings, contentDescription = "Settings")
+                                    }
                                 },
                             )
                         }
@@ -345,13 +347,11 @@ fun HomeScreen(
                         TopAppBar(
                             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                             title = { Text("Cloud", fontWeight = FontWeight.Bold) },
-                        )
-                    }
-
-                    HomeTab.CHAT -> {
-                        TopAppBar(
-                            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-                            title = { Text("Chat", fontWeight = FontWeight.Bold) },
+                            actions = {
+                                IconButton(onClick = onOpenSettings) {
+                                    Icon(Icons.Outlined.Settings, contentDescription = "Settings")
+                                }
+                            },
                         )
                     }
                 }
@@ -375,15 +375,6 @@ fun HomeScreen(
                         showAddMenu = false
                         isSearching = false
                         activeTab = HomeTab.CLOUD
-                    },
-                    onChatClick = {
-                        showAddMenu = false
-                        isSearching = false
-                        activeTab = HomeTab.CHAT
-                    },
-                    onSettingsClick = {
-                        showAddMenu = false
-                        onOpenSettings()
                     },
                 )
             },
@@ -621,10 +612,6 @@ fun HomeScreen(
                                 onRefresh = onRefresh,
                             )
                         }
-
-                        HomeTab.CHAT -> {
-                            ChatTabPage()
-                        }
                     }
                 }
 
@@ -680,7 +667,7 @@ fun HomeScreen(
                 if (!longPressed.isRaw) {
                     if (longPressed.status == InstanceStatus.ACTIVE) {
                         ListItem(
-                            headlineContent = { Text("Stop Processing") },
+                            headlineContent = { Text("Pause processing") },
                             leadingContent = { Icon(Icons.Outlined.PauseCircleOutline, contentDescription = null) },
                             modifier = Modifier.clickable {
                                 actionSheetTarget = null
@@ -690,7 +677,7 @@ fun HomeScreen(
                     } else {
                         ListItem(
                             headlineContent = {
-                                Text(if (longPressed.cursorId == null) "Re-create Cursor" else "Start Processing")
+                                Text(if (longPressed.cursorId == null) "Resume processing" else "Start processing")
                             },
                             leadingContent = { Icon(Icons.Outlined.PlayCircleOutline, contentDescription = null) },
                             modifier = Modifier.clickable {
@@ -702,7 +689,7 @@ fun HomeScreen(
                 }
                 HorizontalDivider()
                 ListItem(
-                    headlineContent = { Text("Remove Instance") },
+                    headlineContent = { Text("Remove from library") },
                     leadingContent = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
                     modifier = Modifier.clickable {
                         actionSheetTarget = null
@@ -711,7 +698,7 @@ fun HomeScreen(
                 )
                 ListItem(
                     headlineContent = {
-                        Text("Delete Novel on Server", color = MaterialTheme.colorScheme.error)
+                        Text("Delete novel permanently", color = MaterialTheme.colorScheme.error)
                     },
                     leadingContent = {
                         Icon(
@@ -745,10 +732,10 @@ fun HomeScreen(
     if (pendingDeleteNovel != null) {
         AlertDialog(
             onDismissRequest = { deleteNovelTarget = null },
-            title = { Text("Delete novel on server?") },
+            title = { Text("Delete novel permanently?") },
             text = {
                 Text(
-                    "This permanently deletes \"${pendingDeleteNovel.novelTitle}\", all its chapters, cursors, and R2 audio from Cloudflare Edge and this device.",
+                    "This permanently deletes \"${pendingDeleteNovel.novelTitle}\", all its chapters, and generated audio from your cloud library and this device.",
                 )
             },
             confirmButton = {
@@ -851,9 +838,9 @@ private fun CloudTabPage(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("Cloudflare Edge Status", style = MaterialTheme.typography.titleMedium)
+                Text("Cloud Sync Status", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = "Active cursors: $activeCount · Queued: $queuedCount · In-flight chapters: $inFlightTotal",
+                    text = "Active: $activeCount · Queued: $queuedCount · Chapters processing: $inFlightTotal",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -867,42 +854,9 @@ private fun CloudTabPage(
                     onClick = onRefresh,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Sync from Edge now")
+                    Text("Sync now")
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun ChatTabPage() {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Outlined.Chat,
-                contentDescription = null,
-                tint = SageGreen,
-                modifier = Modifier.size(56.dp),
-            )
-            Text(
-                text = "Chat",
-                style = MaterialTheme.typography.titleLarge,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = "Ask questions and discuss your library here.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
         }
     }
 }
@@ -912,8 +866,6 @@ private fun HomeBottomBar(
     activeTab: HomeTab,
     onLibraryClick: () -> Unit,
     onCloudClick: () -> Unit,
-    onChatClick: () -> Unit,
-    onSettingsClick: () -> Unit,
 ) {
     val itemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = MaterialTheme.colorScheme.primary,
@@ -953,30 +905,6 @@ private fun HomeBottomBar(
                 label = { Text("Cloud") },
                 colors = itemColors,
             )
-            NavigationBarItem(
-                selected = activeTab == HomeTab.CHAT,
-                onClick = onChatClick,
-                icon = {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Chat,
-                        contentDescription = null,
-                    )
-                },
-                label = { Text("Chat") },
-                colors = itemColors,
-            )
-            NavigationBarItem(
-                selected = false,
-                onClick = onSettingsClick,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = null,
-                    )
-                },
-                label = { Text("Settings") },
-                colors = itemColors,
-            )
         }
     }
 }
@@ -1012,7 +940,7 @@ private fun EmptyLibraryState(
             )
             if (!isSearchFiltered) {
                 Text(
-                    text = "Import an EPUB from your device or attach an existing Cloudflare Edge novel to a pipeline.",
+                    text = "Import an EPUB from your device or add a novel from your cloud library to a pipeline.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -1058,7 +986,7 @@ private fun RemoveInstanceDialog(
                             onCheckedChange = { deleteEdgeCursor = it },
                         )
                         Text(
-                            text = "Also delete processing cursor on Cloudflare Edge",
+                            text = "Also cancel processing job in the cloud",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }

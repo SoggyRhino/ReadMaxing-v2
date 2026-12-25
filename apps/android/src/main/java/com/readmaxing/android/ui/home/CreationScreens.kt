@@ -340,7 +340,7 @@ fun ImportEpubRoute(
                         ) {
                             Text("Upload to Cloud", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                text = "Sync parsed chapters and cover to Edge",
+                                text = "Sync parsed chapters and cover to your cloud library",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

@@ -525,8 +525,12 @@ private fun CoverPage(
                                 .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            val statusLabel = instance.status.name
+                                .lowercase()
+                                .replace('_', ' ')
+                                .replaceFirstChar { it.uppercase() }
                             Text(
-                                text = "Status: ${instance.status.name}",
+                                text = "Status: $statusLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -537,7 +541,7 @@ private fun CoverPage(
                             )
                             if (instance.edgeInFlightChapters > 0) {
                                 Text(
-                                    text = "In-flight: ${instance.edgeInFlightChapters} chapters",
+                                    text = "Chapters processing: ${instance.edgeInFlightChapters}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
