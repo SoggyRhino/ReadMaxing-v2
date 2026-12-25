@@ -29,6 +29,7 @@ object PairingDeepLink {
     const val PARAM_CODE = "code"
 
     private val CODE_CLEAN_REGEX = Regex("[^A-Za-z0-9]")
+    private val LOOPBACK_HOSTS = setOf("localhost", "127.0.0.1", "::1", "[::1]", "10.0.2.2")
 
     fun parse(rawUri: String?): PairingLinkParseResult {
         if (rawUri.isNullOrBlank()) {
@@ -52,7 +53,7 @@ object PairingDeepLink {
             return PairingLinkParseResult.Invalid("Missing 'url' query parameter")
         }
         val normalizedUrl = normalizeServerUrl(rawUrl)
-            ?: return PairingLinkParseResult.Invalid("Server URL must start with http:// or https://")
+            ?: return PairingLinkParseResult.Invalid("Server URL must use https:// (or http:// for localhost/loopback)")
 
         if (rawCode.isNullOrEmpty()) {
             return PairingLinkParseResult.Invalid("Missing 'code' query parameter")
@@ -76,13 +77,16 @@ object PairingDeepLink {
         return "$SCHEME://$HOST?$PARAM_URL=$encodedUrl&$PARAM_CODE=$encodedCode"
     }
 
-    fun normalizeServerUrl(rawUrl: String): String? {
+    fun normalizeServerUrl(rawUrl: String, allowCleartext: Boolean = false): String? {
         val trimmed = rawUrl.trim().trimEnd('/')
         val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return null
         val scheme = parsed.scheme?.lowercase() ?: return null
-        if (scheme != "http" && scheme != "https") return null
-        if (parsed.host.isNullOrBlank()) return null
-        return trimmed
+        val host = parsed.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
+        return when (scheme) {
+            "https" -> trimmed
+            "http" -> if (allowCleartext || host in LOOPBACK_HOSTS) trimmed else null
+            else -> null
+        }
     }
 
     fun normalizePairingCode(rawCode: String): String? {

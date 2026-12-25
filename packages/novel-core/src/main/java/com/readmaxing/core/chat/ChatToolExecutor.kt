@@ -1,6 +1,7 @@
 package com.readmaxing.core.chat
 
 import com.readmaxing.core.StageSummary
+import com.readmaxing.core.runCatchingCancellable
 import com.readmaxing.core.StageType
 import com.readmaxing.core.api.EdgeApiClient
 import com.readmaxing.core.api.PipelineStepDto
@@ -62,7 +63,7 @@ class ChatToolExecutor(
     suspend fun execute(
         novelId: String,
         call: ChatToolCall,
-    ): ToolExecutionResult = runCatching {
+    ): ToolExecutionResult = runCatchingCancellable {
         when (call.name) {
             "get_novel_info" -> executeGetNovelInfo(novelId)
             "list_chapters" -> executeListChapters(novelId, call.arguments)
@@ -127,7 +128,7 @@ class ChatToolExecutor(
         var chapters = database.chapterDao().getRawChapters(novelId)
         if (chapters.isEmpty()) {
             val rawKey = InstanceKeys.of(novelId, null)
-            runCatching { syncChapterListFn(rawKey) }
+            runCatchingCancellable { syncChapterListFn(rawKey) }
             chapters = database.chapterDao().getRawChapters(novelId)
             if (chapters.isEmpty()) {
                 val remote = apiClient.listChapters(novelId = novelId, page = 1, limit = 100, includeContent = false)
@@ -259,7 +260,7 @@ class ChatToolExecutor(
 
     private suspend fun executeListStages(): ToolExecutionResult {
         val stages = listStagesFn()
-        val engines = runCatching { apiClient.listAllTtsEngines() }.getOrDefault(emptyList())
+        val engines = runCatchingCancellable { apiClient.listAllTtsEngines() }.getOrDefault(emptyList())
         val payload = buildJsonObject {
             put(
                 "stages",
@@ -464,7 +465,7 @@ class ChatToolExecutor(
             return ToolExecutionResult(errorJson("Pipeline 'steps' must contain at least one step"), "Invalid pipeline proposal")
         }
 
-        val existingStagesById = runCatching { listStagesFn().associateBy { it.id } }.getOrDefault(emptyMap())
+        val existingStagesById = runCatchingCancellable { listStagesFn().associateBy { it.id } }.getOrDefault(emptyMap())
         val parsedSteps = mutableListOf<ProposedPipelineStep>()
 
         for ((idx, item) in rawSteps.withIndex()) {

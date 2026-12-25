@@ -1,6 +1,7 @@
 package com.readmaxing.core.chat
 
 import com.readmaxing.core.StageSummary
+import com.readmaxing.core.runCatchingCancellable
 import com.readmaxing.core.StageType
 import com.readmaxing.core.auth.AiProviderConfig
 import com.readmaxing.core.db.ChatMessageEntity
@@ -252,7 +253,7 @@ class ChatOrchestrator(
                     } else {
                         null
                     }
-                    runCatching { mutations.syncFromEdge() }
+                    runCatchingCancellable { mutations.syncFromEdge() }
 
                     saveCard(
                         messageId,

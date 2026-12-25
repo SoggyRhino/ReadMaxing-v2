@@ -386,7 +386,7 @@ class ReadMaxingLibraryImpl(
             )
         }
 
-        val remoteResult = runCatching {
+        val remoteResult = runCatchingCancellable {
             apiClient.downloadChapter(
                 novelId = instance.novelId,
                 chapterNumber = chapterNumber,
@@ -931,7 +931,7 @@ class ReadMaxingLibraryImpl(
         if (updatedCursor != null) {
             // Re-sync cursors so any previously ACTIVE cursor flipped to PENDING reflects accurately.
             upsertInstanceFromCursor(updatedCursor, now)
-            runCatching { syncFromEdge() }
+            runCatchingCancellable { syncFromEdge() }
         }
     }
 
@@ -988,12 +988,16 @@ class ReadMaxingLibraryImpl(
         } catch (err: EdgeApiException) {
             if (err.statusCode != 404) throw err
         }
+        val affectedInstances = database.instanceDao().getByNovelId(novelId)
         val activeKey = authStore.activeInstanceKey.first()
         if (activeKey != null && activeKey.startsWith("$novelId::")) {
             authStore.setActiveInstanceKey(null)
         }
         coverStore.deleteCover(novelId)
         database.novelDao().deleteById(novelId)
+        for (instance in affectedInstances) {
+            audioStore.deleteInstanceAudio(instance.instanceKey)
+        }
     }
 
     override suspend fun exportInstanceAsEpub(
@@ -1015,7 +1019,7 @@ class ReadMaxingLibraryImpl(
         val novelAuthor: String?
         val metadataObj: JsonObject?
 
-        val downloadedResult = runCatching {
+        val downloadedResult = runCatchingCancellable {
             epubTransferService.downloadChaptersForExport(
                 novelId = instance.novelId,
                 pipelineId = instance.pipelineId,

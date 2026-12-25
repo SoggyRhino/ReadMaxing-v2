@@ -73,12 +73,17 @@ class AuthStore(
         if (url.isNullOrBlank() || encryptedToken.isNullOrBlank()) {
             AuthState.Unpaired
         } else {
-            AuthState.Paired(
-                serverUrl = url,
-                deviceName = prefs[KEY_DEVICE_NAME].orEmpty(),
-                role = prefs[KEY_ROLE].orEmpty(),
-                tokenId = prefs[KEY_TOKEN_ID].orEmpty(),
-            )
+            val decrypted = runCatching { cipher.decrypt(encryptedToken) }.getOrNull()
+            if (decrypted.isNullOrBlank()) {
+                AuthState.Unpaired
+            } else {
+                AuthState.Paired(
+                    serverUrl = url,
+                    deviceName = prefs[KEY_DEVICE_NAME].orEmpty(),
+                    role = prefs[KEY_ROLE].orEmpty(),
+                    tokenId = prefs[KEY_TOKEN_ID].orEmpty(),
+                )
+            }
         }
     }
 

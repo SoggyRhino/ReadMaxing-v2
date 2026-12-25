@@ -43,6 +43,7 @@ class AndroidKeystoreTokenCipher(
         String(cipher.doFinal(encrypted), StandardCharsets.UTF_8)
     }.getOrNull()
 
+    @Synchronized
     private fun getOrCreateSecretKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = keyStore.getKey(keyAlias, null) as? SecretKey

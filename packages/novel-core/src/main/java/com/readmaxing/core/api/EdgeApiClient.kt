@@ -666,14 +666,16 @@ class EdgeApiClient(
         )
     }
 
-    private suspend fun <T> collectAllPages(
+    internal suspend fun <T> collectAllPages(
         pageLimit: Int,
+        maxPages: Int = MAX_PAGES,
         fetchPage: suspend (page: Int, limit: Int) -> Pair<List<T>, PaginationMeta>,
     ): List<T> {
         val items = mutableListOf<T>()
         var page = 1
-        while (true) {
+        while (page <= maxPages) {
             val (pageItems, meta) = fetchPage(page, pageLimit)
+            if (pageItems.isEmpty()) break
             items.addAll(pageItems)
             if (!meta.hasNext) break
             page++
@@ -845,6 +847,7 @@ class EdgeApiClient(
         const val USER_AGENT = "readmaxing-android/0.1"
         const val DEFAULT_MAX_RETRIES = 2
         const val DEFAULT_MAX_RETRY_AFTER_MS = 60_000L
+        const val MAX_PAGES = 1000
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val EMPTY_BODY = ByteArray(0).toRequestBody(null)
 

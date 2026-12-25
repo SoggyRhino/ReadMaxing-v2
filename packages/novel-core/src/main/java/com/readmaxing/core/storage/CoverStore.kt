@@ -80,8 +80,13 @@ class CoverStore(
         }
     }
 
-    private fun sanitizeFileStem(novelId: String): String =
-        novelId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+    private fun sanitizeFileStem(novelId: String): String {
+        val sanitized = novelId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        require(sanitized.isNotEmpty() && sanitized != "." && sanitized != "..") {
+            "Invalid novel ID for cover filename: $novelId"
+        }
+        return sanitized
+    }
 
     private fun extensionForMediaType(mediaType: String?): String {
         return when (mediaType?.substringBefore(';')?.trim()?.lowercase()) {
