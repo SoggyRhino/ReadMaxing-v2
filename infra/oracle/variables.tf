@@ -33,6 +33,14 @@ variable "project_name" {
   description = "Prefix used for OCI resource display names and DNS labels."
   type        = string
   default     = "readmaxing"
+
+  validation {
+    condition = (
+      can(regex("^[a-zA-Z]", var.project_name)) &&
+      length(replace(lower(var.project_name), "/[^a-z0-9]/", "")) > 0
+    )
+    error_message = "project_name must start with an ASCII letter and contain alphanumeric characters for OCI DNS labels."
+  }
 }
 
 variable "ssh_public_key" {
@@ -45,8 +53,14 @@ variable "ssh_allowed_cidrs" {
   type        = list(string)
 
   validation {
-    condition     = length(var.ssh_allowed_cidrs) > 0 && alltrue([for cidr in var.ssh_allowed_cidrs : can(cidrhost(cidr, 0))])
-    error_message = "ssh_allowed_cidrs must contain at least one valid CIDR block (e.g. [\"203.0.113.10/32\"])."
+    condition = (
+      length(var.ssh_allowed_cidrs) > 0 &&
+      alltrue([
+        for cidr in var.ssh_allowed_cidrs :
+        can(cidrhost(cidr, 0)) && !contains(["0.0.0.0/0", "::/0"], trimspace(cidr))
+      ])
+    )
+    error_message = "ssh_allowed_cidrs must contain at least one valid, non-open CIDR block (0.0.0.0/0 and ::/0 are not permitted)."
   }
 }
 
@@ -60,6 +74,14 @@ variable "extra_tcp_ports" {
   description = "Additional public TCP ports to open on the VM."
   type        = list(number)
   default     = []
+
+  validation {
+    condition = alltrue([
+      for port in var.extra_tcp_ports :
+      port >= 1 && port <= 65535 && floor(port) == port
+    ])
+    error_message = "extra_tcp_ports entries must be integers between 1 and 65535."
+  }
 }
 
 variable "availability_domain_index" {

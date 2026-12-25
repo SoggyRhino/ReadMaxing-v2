@@ -28,23 +28,24 @@ concurrency:
 jobs:
   python:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           python-version: "3.12"
           enable-cache: true
-          cache-dependency-glob: "**/pyproject.toml"
+          cache-dependency-glob: "**/uv.lock"
 
       - name: Test edge-client
-        run: uv --directory packages/edge-client run --extra dev pytest -v
+        run: uv --directory packages/edge-client run --locked --extra dev pytest -v
 
       - name: Test worker
-        run: uv --directory apps/worker run python -m unittest discover -s tests -v
+        run: uv --directory apps/worker run --locked python -m unittest discover -s tests -v
 
       - name: Test CLI
-        run: uv --directory apps/cli run --extra dev pytest -v
+        run: uv --directory apps/cli run --locked --extra dev pytest -v
 
       - name: Test Oracle deploy scripts
         run: python3 -m unittest discover -s infra/oracle -p "test_*.py" -v
