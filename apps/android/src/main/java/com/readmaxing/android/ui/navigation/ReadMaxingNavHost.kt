@@ -300,6 +300,11 @@ fun ReadMaxingApp(
             AudioPlayerRoute(
                 viewModel = vm,
                 onNavigateBack = { navController.popBackStack() },
+                onSwitchToText = {
+                    navController.navigate(TextReaderDestination(instanceKey = dest.instanceKey)) {
+                        popUpTo<AudioPlayerDestination> { inclusive = true }
+                    }
+                },
             )
         }
 
@@ -314,6 +319,11 @@ fun ReadMaxingApp(
             TextReaderRoute(
                 viewModel = vm,
                 onNavigateBack = { navController.popBackStack() },
+                onSwitchToAudio = {
+                    navController.navigate(AudioPlayerDestination(instanceKey = dest.instanceKey)) {
+                        popUpTo<TextReaderDestination> { inclusive = true }
+                    }
+                },
             )
         }
     }

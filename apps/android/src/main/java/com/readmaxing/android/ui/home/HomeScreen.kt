@@ -24,9 +24,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -65,10 +68,12 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -94,6 +99,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -103,6 +109,7 @@ import com.readmaxing.android.ui.theme.SageGreen
 import com.readmaxing.android.ui.theme.SubtleDivider
 import com.readmaxing.core.InstanceStatus
 import com.readmaxing.core.InstanceSummary
+import com.readmaxing.core.NovelSummary
 import com.readmaxing.core.ReadingMode
 import kotlinx.coroutines.launch
 
@@ -225,6 +232,20 @@ fun HomeScreen(
             }
         }
     }
+
+    val filteredNovels = remember(state.novels, searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            state.novels
+        } else {
+            state.novels.filter { novel ->
+                novel.title.contains(q, ignoreCase = true) ||
+                    (novel.author?.contains(q, ignoreCase = true) == true)
+            }
+        }
+    }
+
+    val libraryPagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
 
     BackHandler(enabled = showAddMenu) {
         showAddMenu = false
@@ -432,38 +453,162 @@ fun HomeScreen(
                 ) {
                     when (activeTab) {
                         HomeTab.LIBRARY -> {
-                            PullToRefreshBox(
-                                isRefreshing = state.isRefreshing,
-                                onRefresh = onRefresh,
-                                modifier = Modifier.fillMaxSize(),
-                            ) {
-                                if (filteredInstances.isEmpty() && !state.isRefreshing) {
-                                    EmptyLibraryState(
-                                        isSearchFiltered = searchQuery.isNotBlank(),
-                                        hasServerNovels = state.novels.isNotEmpty(),
-                                        onImportEpub = onOpenImportEpub,
-                                        onAddFromServer = onOpenCreateInstance,
-                                        onRefresh = onRefresh,
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                PrimaryTabRow(
+                                    selectedTabIndex = libraryPagerState.currentPage,
+                                    containerColor = PitchBlack,
+                                    divider = { HorizontalDivider(color = SubtleDivider) },
+                                ) {
+                                    Tab(
+                                        selected = libraryPagerState.currentPage == 0,
+                                        onClick = {
+                                            coroutineScope.launch { libraryPagerState.animateScrollToPage(0) }
+                                        },
+                                        text = { Text("Novels") },
                                     )
-                                } else {
-                                    LazyColumn(
-                                        state = listState,
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentPadding = PaddingValues(bottom = 88.dp),
-                                    ) {
-                                        items(
-                                            items = filteredInstances,
-                                            key = { it.instanceKey },
-                                        ) { instance ->
-                                            InstanceRow(
-                                                instance = instance,
-                                                onClick = { onOpenInstance(instance.instanceKey) },
-                                                onLongClick = { actionSheetTarget = instance },
-                                            )
-                                            HorizontalDivider(
-                                                color = SubtleDivider,
-                                                modifier = Modifier.padding(horizontal = 16.dp),
-                                            )
+                                    Tab(
+                                        selected = libraryPagerState.currentPage == 1,
+                                        onClick = {
+                                            coroutineScope.launch { libraryPagerState.animateScrollToPage(1) }
+                                        },
+                                        text = { Text("Instances") },
+                                    )
+                                }
+
+                                HorizontalPager(
+                                    state = libraryPagerState,
+                                    modifier = Modifier.fillMaxSize(),
+                                ) { page ->
+                                    if (page == 0) {
+                                        PullToRefreshBox(
+                                            isRefreshing = state.isRefreshing,
+                                            onRefresh = onRefresh,
+                                            modifier = Modifier.fillMaxSize(),
+                                        ) {
+                                            if (filteredNovels.isEmpty() && !state.isRefreshing) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .padding(32.dp),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.AutoStories,
+                                                            contentDescription = null,
+                                                            tint = SageGreen,
+                                                            modifier = Modifier.size(56.dp),
+                                                        )
+                                                        Text(
+                                                            text = if (searchQuery.isNotBlank()) "No matching novels" else "No novels yet",
+                                                            style = MaterialTheme.typography.titleLarge,
+                                                            textAlign = TextAlign.Center,
+                                                        )
+                                                        if (searchQuery.isBlank()) {
+                                                            Button(onClick = onOpenImportEpub) {
+                                                                Text("Import EPUB")
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                LazyColumn(
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentPadding = PaddingValues(bottom = 88.dp),
+                                                ) {
+                                                    items(
+                                                        items = filteredNovels,
+                                                        key = { it.id },
+                                                    ) { novel: NovelSummary ->
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .clickable { onOpenCreateInstance() }
+                                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                        ) {
+                                                            CoverThumbnail(
+                                                                title = novel.title,
+                                                                localCoverPath = novel.localCoverPath,
+                                                                modifier = Modifier
+                                                                    .width(64.dp)
+                                                                    .height(96.dp),
+                                                            )
+                                                            Spacer(modifier = Modifier.width(16.dp))
+                                                            Column(
+                                                                modifier = Modifier.weight(1f),
+                                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                                            ) {
+                                                                Text(
+                                                                    text = novel.title,
+                                                                    style = MaterialTheme.typography.titleMedium,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    maxLines = 2,
+                                                                    overflow = TextOverflow.Ellipsis,
+                                                                )
+                                                                if (!novel.author.isNullOrBlank()) {
+                                                                    Text(
+                                                                        text = novel.author.orEmpty(),
+                                                                        style = MaterialTheme.typography.bodyMedium,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis,
+                                                                    )
+                                                                }
+                                                                Text(
+                                                                    text = "${novel.chapterCount} chapters",
+                                                                    style = MaterialTheme.typography.labelMedium,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                )
+                                                            }
+                                                        }
+                                                        HorizontalDivider(
+                                                            color = SubtleDivider,
+                                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        PullToRefreshBox(
+                                            isRefreshing = state.isRefreshing,
+                                            onRefresh = onRefresh,
+                                            modifier = Modifier.fillMaxSize(),
+                                        ) {
+                                            if (filteredInstances.isEmpty() && !state.isRefreshing) {
+                                                EmptyLibraryState(
+                                                    isSearchFiltered = searchQuery.isNotBlank(),
+                                                    hasServerNovels = state.novels.isNotEmpty(),
+                                                    onImportEpub = onOpenImportEpub,
+                                                    onAddFromServer = onOpenCreateInstance,
+                                                    onRefresh = onRefresh,
+                                                )
+                                            } else {
+                                                LazyColumn(
+                                                    state = listState,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                    contentPadding = PaddingValues(bottom = 88.dp),
+                                                ) {
+                                                    items(
+                                                        items = filteredInstances,
+                                                        key = { it.instanceKey },
+                                                    ) { instance ->
+                                                        InstanceRow(
+                                                            instance = instance,
+                                                            onClick = { onOpenInstance(instance.instanceKey) },
+                                                            onLongClick = { actionSheetTarget = instance },
+                                                        )
+                                                        HorizontalDivider(
+                                                            color = SubtleDivider,
+                                                            modifier = Modifier.padding(horizontal = 16.dp),
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }

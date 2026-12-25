@@ -109,12 +109,14 @@ private const val PAGE_CHAPTER = 2
 fun TextReaderRoute(
     viewModel: TextReaderViewModel,
     onNavigateBack: () -> Unit,
+    onSwitchToAudio: () -> Unit = {},
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     TextReaderScreen(
         state = state,
         onNavigateBack = onNavigateBack,
+        onSwitchToAudio = onSwitchToAudio,
         onSelectChapter = viewModel::selectChapter,
         onLoadChapter = { ch, force -> viewModel.loadChapter(ch, force) },
         onVisibleChapterChanged = viewModel::onVisibleChapterChanged,
@@ -130,6 +132,7 @@ fun TextReaderRoute(
 fun TextReaderScreen(
     state: TextReaderUiState,
     onNavigateBack: () -> Unit,
+    onSwitchToAudio: () -> Unit = {},
     onSelectChapter: (Int) -> Unit,
     onLoadChapter: (chapterNumber: Int, forceRefresh: Boolean) -> Unit,
     onVisibleChapterChanged: (chapterNumber: Int, scrollOffset: Int) -> Unit,
@@ -256,8 +259,8 @@ fun TextReaderScreen(
                     )
                 },
                 actions = {
-                    if (isChapterPage) {
-                        IconButton(onClick = { /* Audio/Text toggle placeholder */ }) {
+                    if (isChapterPage && state.instance?.isRaw != true) {
+                        IconButton(onClick = onSwitchToAudio) {
                             Icon(
                                 imageVector = Icons.Outlined.Headphones,
                                 contentDescription = "Switch to audio view",
