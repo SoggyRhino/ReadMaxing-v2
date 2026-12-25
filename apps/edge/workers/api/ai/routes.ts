@@ -3,22 +3,28 @@ import { z } from "zod";
 import { sha256Hex } from "../auth/crypto";
 import { requireAdmin, requireAnyRole, type AppEnv } from "../auth/middleware";
 import { assertEntitiesExist } from "../db";
-import { logError, logEvent, unixNow, waitUntilSafe } from "../utils";
+import { isUniqueConstraintError, logError, logEvent, unixNow, waitUntilSafe } from "../utils";
 import {
+  booleanQuerySchema,
+  idParam,
   nonEmptyTrimmedString,
   nullishDefault,
   optionalNullablePreservedString,
+  optionalNullableTrimmedString,
   validateJson,
   validateQuery,
 } from "../validation";
+import { getAiProvider, isAiProviderEnabled, listAiProviders } from "./catalog";
 import {
   aiProviderSchema,
   generateWithProvider,
   temperatureSchema,
+  validateProviderTemperature,
   type AiProvider,
 } from "./providers";
 
 const MAX_MODEL_LENGTH = 200;
+const MAX_DISPLAY_NAME_LENGTH = 200;
 
 interface AiStageRow {
   id: string;
@@ -56,6 +62,34 @@ const clearCacheQuerySchema = z
     "At least one of 'novel_id' or 'ai_stage_id' is required",
   );
 
+const listProvidersQuerySchema = z.object({
+  include_disabled: booleanQuerySchema,
+});
+
+const patchProviderSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    display_name: nonEmptyTrimmedString(MAX_DISPLAY_NAME_LENGTH).optional(),
+    sort_order: z.int().min(0).max(10_000).optional(),
+  })
+  .refine(
+    (data) =>
+      data.enabled !== undefined ||
+      data.display_name !== undefined ||
+      data.sort_order !== undefined,
+    "At least one field ('enabled', 'display_name', 'sort_order') is required",
+  );
+
+const addProviderModelSchema = z.object({
+  model_id: nonEmptyTrimmedString(MAX_MODEL_LENGTH),
+  display_name: optionalNullableTrimmedString(MAX_DISPLAY_NAME_LENGTH),
+  sort_order: nullishDefault(z.int().min(0).max(10_000), 100),
+});
+
+const deleteProviderModelQuerySchema = z.object({
+  model_id: nonEmptyTrimmedString(MAX_MODEL_LENGTH),
+});
+
 export function renderPromptTemplate(
   template: string,
   text: string,
@@ -75,6 +109,173 @@ export function renderPromptTemplate(
 
 export const aiRoutes = new Hono<AppEnv>();
 
+aiRoutes.get("/providers", requireAnyRole, validateQuery(listProvidersQuerySchema), async (c) => {
+  const { include_disabled: includeDisabled } = c.req.valid("query");
+  if (includeDisabled && c.get("auth").role !== "ADMIN") {
+    return c.json({ error: "Forbidden" }, 403);
+  }
+
+  const providers = await listAiProviders(c.env.DB, { includeDisabled });
+  return c.json({ providers });
+});
+
+aiRoutes.patch(
+  "/providers/:id",
+  requireAdmin,
+  idParam("AI provider not found"),
+  validateJson(patchProviderSchema),
+  async (c) => {
+    const rawId = c.get("resourceId");
+    const parsedId = aiProviderSchema.safeParse(rawId);
+    if (!parsedId.success) {
+      return c.json({ error: "AI provider not found" }, 404);
+    }
+
+    const providerId = parsedId.data;
+    const patch = c.req.valid("json");
+    const existing = await c.env.DB.prepare(
+      `SELECT id, display_name, enabled, sort_order
+       FROM ai_providers
+       WHERE id = ?
+       LIMIT 1`,
+    )
+      .bind(providerId)
+      .first<{ id: AiProvider; display_name: string; enabled: number; sort_order: number }>();
+
+    if (!existing) {
+      return c.json({ error: "AI provider not found" }, 404);
+    }
+
+    const nextEnabled = patch.enabled !== undefined ? (patch.enabled ? 1 : 0) : existing.enabled;
+    const nextDisplayName = patch.display_name ?? existing.display_name;
+    const nextSortOrder = patch.sort_order ?? existing.sort_order;
+    const nowSec = unixNow();
+
+    await c.env.DB.prepare(
+      `UPDATE ai_providers
+       SET enabled = ?, display_name = ?, sort_order = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+      .bind(nextEnabled, nextDisplayName, nextSortOrder, nowSec, providerId)
+      .run();
+
+    logEvent("ai_provider_updated", {
+      providerId,
+      enabled: nextEnabled === 1,
+      displayName: nextDisplayName,
+      actor: c.get("auth").name,
+    });
+
+    const updated = await getAiProvider(c.env.DB, providerId);
+    return c.json(updated);
+  },
+);
+
+aiRoutes.post(
+  "/providers/:id/models",
+  requireAdmin,
+  idParam("AI provider not found"),
+  validateJson(addProviderModelSchema),
+  async (c) => {
+    const rawId = c.get("resourceId");
+    const parsedId = aiProviderSchema.safeParse(rawId);
+    if (!parsedId.success) {
+      return c.json({ error: "AI provider not found" }, 404);
+    }
+
+    const providerId = parsedId.data;
+    const exists = await c.env.DB.prepare("SELECT id FROM ai_providers WHERE id = ? LIMIT 1")
+      .bind(providerId)
+      .first<{ id: string }>();
+    if (!exists) {
+      return c.json({ error: "AI provider not found" }, 404);
+    }
+
+    const { model_id: modelId, display_name: displayName, sort_order: sortOrder } = c.req.valid("json");
+    const nowSec = unixNow();
+
+    try {
+      await c.env.DB.prepare(
+        `INSERT INTO ai_provider_models (provider_id, model_id, display_name, sort_order, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+        .bind(providerId, modelId, displayName, sortOrder, nowSec)
+        .run();
+    } catch (err) {
+      if (isUniqueConstraintError(err)) {
+        return c.json(
+          { error: `Model '${modelId}' already exists for provider '${providerId}'` },
+          409,
+        );
+      }
+      throw err;
+    }
+
+    logEvent("ai_provider_model_added", {
+      providerId,
+      modelId,
+      displayName,
+      actor: c.get("auth").name,
+    });
+
+    return c.json(
+      {
+        provider_id: providerId,
+        id: modelId,
+        display_name: displayName,
+      },
+      201,
+    );
+  },
+);
+
+aiRoutes.delete(
+  "/providers/:id/models",
+  requireAdmin,
+  idParam("AI provider not found"),
+  validateQuery(deleteProviderModelQuerySchema),
+  async (c) => {
+    const rawId = c.get("resourceId");
+    const parsedId = aiProviderSchema.safeParse(rawId);
+    if (!parsedId.success) {
+      return c.json({ error: "AI provider not found" }, 404);
+    }
+
+    const providerId = parsedId.data;
+    const { model_id: modelId } = c.req.valid("query");
+
+    const exists = await c.env.DB.prepare("SELECT id FROM ai_providers WHERE id = ? LIMIT 1")
+      .bind(providerId)
+      .first<{ id: string }>();
+    if (!exists) {
+      return c.json({ error: "AI provider not found" }, 404);
+    }
+
+    const res = await c.env.DB.prepare(
+      "DELETE FROM ai_provider_models WHERE provider_id = ? AND model_id = ?",
+    )
+      .bind(providerId, modelId)
+      .run();
+
+    const deletedCount = Number(res.meta?.changes ?? 0);
+    if (deletedCount === 0) {
+      return c.json({ error: "AI model not found" }, 404);
+    }
+
+    logEvent("ai_provider_model_deleted", {
+      providerId,
+      modelId,
+      actor: c.get("auth").name,
+    });
+
+    return c.json({
+      deleted: true,
+      provider_id: providerId,
+      model_id: modelId,
+    });
+  },
+);
+
 aiRoutes.post("/generate", requireAnyRole, validateJson(aiGenerateSchema), async (c) => {
   const {
     provider,
@@ -83,6 +284,15 @@ aiRoutes.post("/generate", requireAnyRole, validateJson(aiGenerateSchema), async
     system_prompt: systemPrompt,
     temperature,
   } = c.req.valid("json");
+
+  const tempError = validateProviderTemperature(provider, temperature);
+  if (tempError) {
+    return c.json({ error: tempError }, 400);
+  }
+
+  if (!(await isAiProviderEnabled(c.env.DB, provider))) {
+    return c.json({ error: `AI provider '${provider}' is currently disabled` }, 503);
+  }
 
   const outcome = await generateWithProvider(c.env, provider, {
     model,
@@ -187,6 +397,10 @@ aiRoutes.post("/run", requireAnyRole, validateJson(aiRunSchema), async (c) => {
         usage: { input_tokens: null, output_tokens: null },
       });
     }
+  }
+
+  if (!(await isAiProviderEnabled(c.env.DB, stage.provider))) {
+    return c.json({ error: `AI provider '${stage.provider}' is currently disabled` }, 503);
   }
 
   const outcome = await generateWithProvider(c.env, stage.provider, {

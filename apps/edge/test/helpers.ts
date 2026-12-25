@@ -1,5 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { expect } from "vitest";
+import { seedDefaultAiCatalog } from "../workers/api/ai/catalog";
 
 export const BOOTSTRAP_SECRET = "rm_boot_test_bootstrap_secret_value_32chars";
 
@@ -55,4 +56,5 @@ const RESET_TABLES = [
 
 export async function resetDatabase(db: D1Database = env.DB): Promise<void> {
   await db.batch(RESET_TABLES.map((table) => db.prepare(`DELETE FROM ${table}`)));
+  await seedDefaultAiCatalog(db);
 }

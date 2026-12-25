@@ -103,17 +103,6 @@ import com.readmaxing.core.StageType
 import java.io.File
 import kotlin.math.abs
 
-private val AiProviderModels = linkedMapOf(
-    "gemini" to listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"),
-    "workers-ai" to listOf(
-        "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
-        "@cf/meta/llama-3.1-8b-instruct",
-        "@cf/qwen/qwen2.5-72b-instruct",
-    ),
-    "openai" to listOf("gpt-4o-mini", "gpt-4o"),
-    "anthropic" to listOf("claude-3-5-sonnet-latest", "claude-3-5-haiku-latest"),
-)
-
 private val TtsEngineModels = linkedMapOf(
     "kokoro" to listOf("kokoro-v1.0", "kokoro-v0.19"),
     "piper" to listOf("en_US-lessac-medium", "en_US-amy-medium"),
@@ -1157,6 +1146,12 @@ fun CreateStageRoute(
     viewModel: HomeViewModel,
     onNavigateBack: () -> Unit,
 ) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        viewModel.loadAiProviders(forceRefresh = true)
+    }
+
     var stageType by remember { mutableStateOf(StageType.AI) }
     var stageName by remember { mutableStateOf("") }
 
@@ -1166,12 +1161,28 @@ fun CreateStageRoute(
     var flags by remember { mutableStateOf("gi") }
 
     // AI state
-    var provider by remember { mutableStateOf(AiProviderModels.keys.first()) }
+    var provider by remember { mutableStateOf("") }
     var providerExpanded by remember { mutableStateOf(false) }
-    var aiModelName by remember { mutableStateOf(AiProviderModels.values.first().first()) }
+    var aiModelName by remember { mutableStateOf("") }
     var aiModelExpanded by remember { mutableStateOf(false) }
     var systemPrompt by remember { mutableStateOf("") }
     var userPromptTemplate by remember { mutableStateOf("Clean up this chapter:\n\n{{content}}") }
+
+    LaunchedEffect(state.aiProviders) {
+        val providers = state.aiProviders
+        if (providers.isEmpty()) {
+            provider = ""
+            return@LaunchedEffect
+        }
+        val matching = providers.firstOrNull { it.id == provider }
+        if (matching == null) {
+            val first = providers.first()
+            provider = first.id
+            aiModelName = first.models.firstOrNull()?.id.orEmpty()
+        } else if (aiModelName.isBlank()) {
+            aiModelName = matching.models.firstOrNull()?.id.orEmpty()
+        }
+    }
 
     // TTS state
     var engineId by remember { mutableStateOf(TtsEngineModels.keys.first()) }
@@ -1180,6 +1191,8 @@ fun CreateStageRoute(
     var ttsModelExpanded by remember { mutableStateOf(false) }
     var audioFormat by remember { mutableStateOf(TtsAudioFormats.first()) }
     var formatExpanded by remember { mutableStateOf(false) }
+
+    val selectedProviderOption = state.aiProviders.firstOrNull { it.id == provider }
 
     val canSubmit = stageName.isNotBlank() && when (stageType) {
         StageType.REGEX -> pattern.isNotBlank()
@@ -1229,7 +1242,7 @@ fun CreateStageRoute(
                                     StageType.AI -> viewModel.createAiStage(
                                         stageName.trim(),
                                         provider,
-                                        aiModelName,
+                                        aiModelName.trim(),
                                         systemPrompt.trim().ifEmpty { null },
                                         userPromptTemplate,
                                         0.2,
@@ -1304,41 +1317,90 @@ fun CreateStageRoute(
                 }
 
                 StageType.AI -> {
+                    if (state.isLoadingAiProviders) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+
+                    val providersError = state.aiProvidersError
+                    if (providersError != null && state.aiProviders.isEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = providersError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = { viewModel.loadAiProviders(forceRefresh = true) }) {
+                                    Text("Retry")
+                                }
+                            }
+                        }
+                    } else if (!state.isLoadingAiProviders && state.aiProviders.isEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = "No AI providers are enabled on Edge. Enable one in Settings → AI Providers & Models.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp),
+                            )
+                        }
+                    }
+
                     CleanDropdownField(
                         label = "Provider",
-                        value = provider,
+                        value = selectedProviderOption?.displayName ?: provider,
                         expanded = providerExpanded,
-                        onExpandedChange = { providerExpanded = it },
+                        onExpandedChange = { expanded ->
+                            if (state.aiProviders.isNotEmpty()) {
+                                providerExpanded = expanded
+                            }
+                        },
                     ) {
-                        AiProviderModels.keys.forEach { option ->
+                        state.aiProviders.forEach { option ->
                             DropdownMenuItem(
-                                text = { Text(option) },
+                                text = {
+                                    Column {
+                                        Text(option.displayName)
+                                        Text(
+                                            text = option.id,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                },
                                 onClick = {
-                                    provider = option
-                                    aiModelName = AiProviderModels[option]?.firstOrNull().orEmpty()
+                                    provider = option.id
+                                    aiModelName = option.models.firstOrNull()?.id.orEmpty()
                                     providerExpanded = false
                                 },
                             )
                         }
                     }
 
-                    val modelsForProvider = AiProviderModels[provider].orEmpty()
-                    CleanDropdownField(
-                        label = "Model",
+                    val modelsForProvider = selectedProviderOption?.models.orEmpty()
+                    EditableModelDropdownField(
+                        label = "Model (pick or type custom ID)",
                         value = aiModelName,
+                        onValueChange = { aiModelName = it },
                         expanded = aiModelExpanded,
                         onExpandedChange = { aiModelExpanded = it },
-                    ) {
-                        modelsForProvider.forEach { model ->
-                            DropdownMenuItem(
-                                text = { Text(model) },
-                                onClick = {
-                                    aiModelName = model
-                                    aiModelExpanded = false
-                                },
-                            )
-                        }
-                    }
+                        suggestions = modelsForProvider,
+                    )
 
                     CleanM3TextField(
                         value = systemPrompt,
@@ -1541,6 +1603,91 @@ private fun CleanDropdownField(
             onDismissRequest = { onExpandedChange(false) },
         ) {
             menuContent()
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditableModelDropdownField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    suggestions: List<com.readmaxing.core.AiModelOption>,
+) {
+    val trimmedQuery = value.trim()
+    val filtered = remember(suggestions, trimmedQuery) {
+        if (trimmedQuery.isEmpty() || suggestions.any { it.id == trimmedQuery }) {
+            suggestions
+        } else {
+            suggestions.filter { option ->
+                option.id.contains(trimmedQuery, ignoreCase = true) ||
+                    (option.displayName?.contains(trimmedQuery, ignoreCase = true) == true)
+            }.ifEmpty { suggestions }
+        }
+    }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded && filtered.isNotEmpty(),
+        onExpandedChange = { next ->
+            if (filtered.isNotEmpty()) {
+                onExpandedChange(next)
+            }
+        },
+    ) {
+        TextField(
+            value = value,
+            onValueChange = { next ->
+                onValueChange(next)
+                if (suggestions.isNotEmpty() && !expanded) {
+                    onExpandedChange(true)
+                }
+            },
+            singleLine = true,
+            label = { Text(label) },
+            trailingIcon = {
+                if (suggestions.isNotEmpty()) {
+                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+                }
+            },
+            shape = RoundedCornerShape(16.dp),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+                disabledIndicatorColor = Color.Transparent,
+            ),
+            modifier = Modifier
+                .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryEditable)
+                .fillMaxWidth(),
+        )
+        ExposedDropdownMenu(
+            expanded = expanded && filtered.isNotEmpty(),
+            onDismissRequest = { onExpandedChange(false) },
+        ) {
+            filtered.forEach { model ->
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(model.label)
+                            if (!model.displayName.isNullOrBlank() && model.displayName != model.id) {
+                                Text(
+                                    text = model.id,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    },
+                    onClick = {
+                        onValueChange(model.id)
+                        onExpandedChange(false)
+                    },
+                )
+            }
         }
     }
 }

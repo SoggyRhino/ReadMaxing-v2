@@ -100,6 +100,39 @@ class HomeViewModelTest {
         collector.cancel()
     }
 
+    @Test
+    fun `loadAiProviders loads catalog and surfaces failures`() = runTest(testDispatcher) {
+        val fakeLibrary = FakeReadMaxingLibrary().apply {
+            aiProviders = listOf(
+                com.readmaxing.core.AiProviderOption(
+                    id = "openai",
+                    displayName = "OpenAI",
+                    enabled = true,
+                    models = listOf(com.readmaxing.core.AiModelOption("gpt-4.1-mini", "GPT-4.1 Mini")),
+                ),
+            )
+        }
+        val vm = HomeViewModel(fakeLibrary, autoSyncOnInit = false)
+        val collector = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.uiState.collect()
+        }
+
+        vm.loadAiProviders(forceRefresh = true)
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isLoadingAiProviders)
+        assertEquals(1, vm.uiState.value.aiProviders.size)
+        assertEquals("openai", vm.uiState.value.aiProviders.first().id)
+        assertEquals(null, vm.uiState.value.aiProvidersError)
+
+        fakeLibrary.aiProvidersError = IllegalStateException("Server offline")
+        vm.loadAiProviders(forceRefresh = true)
+        advanceUntilIdle()
+        assertEquals("Server offline", vm.uiState.value.aiProvidersError)
+
+        collector.cancel()
+    }
+
     private fun sampleInstance(key: String, title: String) = InstanceSummary(
         instanceKey = key,
         novelId = "n1",
@@ -134,6 +167,8 @@ private class FakeReadMaxingLibrary : ReadMaxingLibrary {
     val pipelinesFlow = MutableStateFlow<List<PipelineSummary>>(emptyList())
 
     var syncError: Throwable? = null
+    var aiProviders: List<com.readmaxing.core.AiProviderOption> = emptyList()
+    var aiProvidersError: Throwable? = null
 
     override fun observeInstances(): Flow<List<InstanceSummary>> = instancesFlow
     override fun observeInstance(instanceKey: String): Flow<InstanceSummary?> =
@@ -233,6 +268,22 @@ private class FakeReadMaxingLibrary : ReadMaxingLibrary {
         bitrateKbps: Int,
         audioFormat: String,
     ): StageSummary = StageSummary("s-tts", com.readmaxing.core.StageType.TTS, name)
+
+    override suspend fun listAiProviders(includeDisabled: Boolean): List<com.readmaxing.core.AiProviderOption> {
+        aiProvidersError?.let { throw it }
+        return aiProviders
+    }
+
+    override suspend fun setAiProviderEnabled(providerId: String, enabled: Boolean) =
+        com.readmaxing.core.AiProviderOption(providerId, providerId, enabled)
+
+    override suspend fun addAiProviderModel(
+        providerId: String,
+        modelId: String,
+        displayName: String?,
+    ) = com.readmaxing.core.AiModelOption(modelId, displayName)
+
+    override suspend fun deleteAiProviderModel(providerId: String, modelId: String) = Unit
 
     override suspend fun createPipeline(
         name: String,

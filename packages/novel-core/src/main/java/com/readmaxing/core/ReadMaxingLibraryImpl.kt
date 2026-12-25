@@ -2,6 +2,8 @@ package com.readmaxing.core
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.readmaxing.core.api.AddAiProviderModelRequest
+import com.readmaxing.core.api.AiProviderDto
 import com.readmaxing.core.api.CreateAiStageRequest
 import com.readmaxing.core.api.CreateCursorRequest
 import com.readmaxing.core.api.CreatePipelineRequest
@@ -11,6 +13,7 @@ import com.readmaxing.core.api.CursorDto
 import com.readmaxing.core.api.EdgeApiClient
 import com.readmaxing.core.api.EdgeApiException
 import com.readmaxing.core.api.NovelDto
+import com.readmaxing.core.api.PatchAiProviderRequest
 import com.readmaxing.core.api.PatchCursorRequest
 import com.readmaxing.core.api.PipelineStepInputDto
 import com.readmaxing.core.api.PipelineSummaryDto
@@ -689,6 +692,62 @@ class ReadMaxingLibraryImpl(
             audioFormat = audioFormat.trim().lowercase().ifEmpty { "opus" },
         )
     }
+
+    override suspend fun listAiProviders(includeDisabled: Boolean): List<AiProviderOption> =
+        apiClient.listAiProviders(includeDisabled = includeDisabled).providers.map { it.toDomain() }
+
+    override suspend fun setAiProviderEnabled(
+        providerId: String,
+        enabled: Boolean,
+    ): AiProviderOption =
+        apiClient.patchAiProvider(
+            providerId = providerId.trim().lowercase(),
+            request = PatchAiProviderRequest(enabled = enabled),
+        ).toDomain()
+
+    override suspend fun addAiProviderModel(
+        providerId: String,
+        modelId: String,
+        displayName: String?,
+    ): AiModelOption {
+        val cleanModelId = modelId.trim()
+        require(cleanModelId.isNotEmpty()) { "Model ID is required" }
+        val cleanDisplayName = displayName?.trim()?.takeIf { it.isNotEmpty() }
+        val added = apiClient.addAiProviderModel(
+            providerId = providerId.trim().lowercase(),
+            request = AddAiProviderModelRequest(
+                modelId = cleanModelId,
+                displayName = cleanDisplayName,
+            ),
+        )
+        return AiModelOption(
+            id = added.id,
+            displayName = added.displayName,
+        )
+    }
+
+    override suspend fun deleteAiProviderModel(
+        providerId: String,
+        modelId: String,
+    ) {
+        apiClient.deleteAiProviderModel(
+            providerId = providerId.trim().lowercase(),
+            modelId = modelId.trim(),
+        )
+    }
+
+    private fun AiProviderDto.toDomain(): AiProviderOption =
+        AiProviderOption(
+            id = id,
+            displayName = displayName,
+            enabled = enabled,
+            models = models.map { m ->
+                AiModelOption(
+                    id = m.id,
+                    displayName = m.displayName,
+                )
+            },
+        )
 
     override suspend fun createPipeline(
         name: String,

@@ -301,6 +301,49 @@ class EdgeApiClient(
             responseSerializer = CreatedStageResponse.serializer(),
         )
 
+    suspend fun listAiProviders(includeDisabled: Boolean = false): AiProvidersResponse {
+        val params = if (includeDisabled) mapOf("include_disabled" to "true") else emptyMap()
+        return requestJson(
+            method = "GET",
+            pathSegments = listOf("ai", "providers"),
+            queryParams = params,
+            responseSerializer = AiProvidersResponse.serializer(),
+        )
+    }
+
+    suspend fun patchAiProvider(
+        providerId: String,
+        request: PatchAiProviderRequest,
+    ): AiProviderDto =
+        requestJson(
+            method = "PATCH",
+            pathSegments = listOf("ai", "providers", providerId),
+            requestBody = json.encodeToString(PatchAiProviderRequest.serializer(), request),
+            responseSerializer = AiProviderDto.serializer(),
+        )
+
+    suspend fun addAiProviderModel(
+        providerId: String,
+        request: AddAiProviderModelRequest,
+    ): AddedAiProviderModelResponse =
+        requestJson(
+            method = "POST",
+            pathSegments = listOf("ai", "providers", providerId, "models"),
+            requestBody = json.encodeToString(AddAiProviderModelRequest.serializer(), request),
+            responseSerializer = AddedAiProviderModelResponse.serializer(),
+        )
+
+    suspend fun deleteAiProviderModel(
+        providerId: String,
+        modelId: String,
+    ): DeleteAiProviderModelResponse =
+        requestJson(
+            method = "DELETE",
+            pathSegments = listOf("ai", "providers", providerId, "models"),
+            queryParams = mapOf("model_id" to modelId),
+            responseSerializer = DeleteAiProviderModelResponse.serializer(),
+        )
+
     suspend fun listCursors(): CursorsListResponse =
         requestJson(
             method = "GET",

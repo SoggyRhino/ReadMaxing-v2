@@ -2,13 +2,24 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.table import Table
 
-from api.ai import clear_ai_cache, generate_ai, run_ai_stage
+from api.ai import (
+    add_ai_provider_model,
+    clear_ai_cache,
+    delete_ai_provider_model,
+    generate_ai,
+    list_ai_providers,
+    patch_ai_provider,
+    run_ai_stage,
+)
 from api.client import ValidationError
 from context import get_context
 from ui.formatters import print_summary
 
-app = typer.Typer(help="Run AI generation, AI stages, and manage AI cache.", no_args_is_help=True)
+app = typer.Typer(help="Run AI generation, AI stages, and manage AI providers/cache.", no_args_is_help=True)
+providers_app = typer.Typer(help="List and manage AI providers and suggested models.", no_args_is_help=True)
+app.add_typer(providers_app, name="providers")
 
 
 def _resolve_text_input(text: str | None, file: Path | None, *, flag_name: str) -> str:
@@ -24,10 +35,115 @@ def _resolve_text_input(text: str | None, file: Path | None, *, flag_name: str) 
     raise ValidationError(f"Provide {flag_name} or --file.")
 
 
+@providers_app.command("list")
+def providers_list_cmd(
+    ctx: typer.Context,
+    all_providers: Annotated[
+        bool,
+        typer.Option("--all", help="Include disabled providers (requires ADMIN token)."),
+    ] = False,
+) -> None:
+    """List available AI providers and their catalog models."""
+    state = get_context(ctx)
+    with state.client() as client:
+        data = list_ai_providers(client, include_disabled=all_providers)
+    if state.as_json:
+        state.print_json(data)
+        return
+
+    providers = data.get("providers") or []
+    if not providers:
+        state.console.print("[yellow]No AI providers found.[/yellow]")
+        return
+
+    table = Table(title="AI Providers")
+    table.add_column("ID", style="bold")
+    table.add_column("Name")
+    table.add_column("Status")
+    table.add_column("Models")
+    for p in providers:
+        status = "[green]enabled[/green]" if p.get("enabled") else "[dim]disabled[/dim]"
+        models = ", ".join(str(m.get("id") or "") for m in (p.get("models") or [])) or "(none)"
+        table.add_row(str(p.get("id") or ""), str(p.get("display_name") or ""), status, models)
+    state.console.print(table)
+
+
+@providers_app.command("enable")
+def providers_enable_cmd(
+    ctx: typer.Context,
+    provider: Annotated[str, typer.Argument(help="Provider ID (e.g. openai, anthropic, openrouter).")],
+) -> None:
+    """Enable an AI provider on Edge (requires ADMIN token)."""
+    state = get_context(ctx)
+    with state.client() as client:
+        data = patch_ai_provider(client, provider, enabled=True)
+    if state.as_json:
+        state.print_json(data)
+        return
+    state.console.print(f"[green]Enabled AI provider[/green] '{data.get('id')}'.")
+
+
+@providers_app.command("disable")
+def providers_disable_cmd(
+    ctx: typer.Context,
+    provider: Annotated[str, typer.Argument(help="Provider ID to disable.")],
+) -> None:
+    """Disable an AI provider on Edge (requires ADMIN token)."""
+    state = get_context(ctx)
+    state.confirm(f"disable AI provider '{provider.strip().lower()}'", cancel_message="Disable cancelled.")
+    with state.client() as client:
+        data = patch_ai_provider(client, provider, enabled=False)
+    if state.as_json:
+        state.print_json(data)
+        return
+    state.console.print(f"[yellow]Disabled AI provider[/yellow] '{data.get('id')}'.")
+
+
+@providers_app.command("add-model")
+def providers_add_model_cmd(
+    ctx: typer.Context,
+    provider: Annotated[str, typer.Argument(help="Provider ID.")],
+    model_id: Annotated[str, typer.Argument(help="Model ID (e.g. gpt-4.1-mini or openai/gpt-4.1-mini).")],
+    name: Annotated[str | None, typer.Option("--name", help="Optional display name.")] = None,
+) -> None:
+    """Add a suggested model to an AI provider catalog (requires ADMIN token)."""
+    state = get_context(ctx)
+    with state.client() as client:
+        data = add_ai_provider_model(client, provider, model_id=model_id, display_name=name)
+    if state.as_json:
+        state.print_json(data)
+        return
+    state.console.print(
+        f"[green]Added model[/green] '{data.get('id')}' to provider '{data.get('provider_id')}'.",
+    )
+
+
+@providers_app.command("remove-model")
+def providers_remove_model_cmd(
+    ctx: typer.Context,
+    provider: Annotated[str, typer.Argument(help="Provider ID.")],
+    model_id: Annotated[str, typer.Argument(help="Model ID to remove.")],
+) -> None:
+    """Remove a suggested model from an AI provider catalog (requires ADMIN token)."""
+    state = get_context(ctx)
+    state.confirm(
+        f"remove model '{model_id.strip()}' from provider '{provider.strip().lower()}'",
+        cancel_message="Removal cancelled.",
+    )
+    with state.client() as client:
+        data = delete_ai_provider_model(client, provider, model_id=model_id)
+    if state.as_json:
+        state.print_json(data)
+        return
+    state.console.print(
+        f"[green]Removed model[/green] '{data.get('model_id')}' from provider '{data.get('provider_id')}'.",
+    )
+
+
 @app.command("generate")
 def generate_cmd(
     ctx: typer.Context,
-    provider: Annotated[str, typer.Option("--provider", "-p", help="AI provider (gemini | cloudflare).")],
+    provider: Annotated[str, typer.Option("--provider", "-p", help="Enabled AI provider ID (see `ai providers list`).")],
     model: Annotated[str, typer.Option("--model", "-m", help="Model name.")],
     prompt: Annotated[str | None, typer.Option("--prompt", help="Prompt text.")] = None,
     file: Annotated[Path | None, typer.Option("--file", "-f", help="Read prompt text from file.")] = None,

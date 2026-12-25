@@ -33,6 +33,8 @@ import com.readmaxing.android.ui.pairing.PairingRoute
 import com.readmaxing.android.ui.pairing.PairingViewModel
 import com.readmaxing.android.ui.reader.TextReaderRoute
 import com.readmaxing.android.ui.reader.TextReaderViewModel
+import com.readmaxing.android.ui.settings.AiProvidersSettingsRoute
+import com.readmaxing.android.ui.settings.AiProvidersViewModel
 import com.readmaxing.android.ui.settings.SettingsRoute
 import com.readmaxing.android.ui.settings.SettingsViewModel
 import com.readmaxing.core.ReadMaxingLibrary
@@ -71,6 +73,9 @@ data object CreateStageDestination
 
 @Serializable
 data object SettingsDestination
+
+@Serializable
+data object AiProvidersSettingsDestination
 
 @Serializable
 data class OpenInstanceDestination(
@@ -288,11 +293,20 @@ fun ReadMaxingApp(
                 viewModel = vm,
                 onNavigateBack = { navController.popBackStack() },
                 onNavigateToPairing = { navController.navigate(PairingDestination()) },
+                onOpenAiProviders = { navController.navigate(AiProvidersSettingsDestination) },
                 onSignedOut = {
                     navController.navigate(PairingDestination()) {
                         popUpTo(0) { inclusive = true }
                     }
                 },
+            )
+        }
+
+        composable<AiProvidersSettingsDestination> {
+            val vm: AiProvidersViewModel = viewModel(factory = AiProvidersViewModel.factory(library))
+            AiProvidersSettingsRoute(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() },
             )
         }
 

@@ -77,6 +77,7 @@ fun SettingsRoute(
     viewModel: SettingsViewModel,
     onNavigateBack: () -> Unit,
     onNavigateToPairing: () -> Unit,
+    onOpenAiProviders: () -> Unit,
     onSignedOut: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -85,6 +86,7 @@ fun SettingsRoute(
         onNavigateBack = onNavigateBack,
         onTestConnection = viewModel::testConnection,
         onRePair = onNavigateToPairing,
+        onOpenAiProviders = onOpenAiProviders,
         onSignOut = { clearCache -> viewModel.signOut(clearCache, onSignedOut) },
         onSetDefaultAiProvider = viewModel::setDefaultAiProvider,
         onSetDefaultAiModel = viewModel::setDefaultAiModel,
@@ -111,6 +113,7 @@ fun SettingsScreen(
     onNavigateBack: () -> Unit,
     onTestConnection: () -> Unit,
     onRePair: () -> Unit,
+    onOpenAiProviders: () -> Unit = {},
     onSignOut: (clearLocalCache: Boolean) -> Unit,
     onSetDefaultAiProvider: (String) -> Unit = {},
     onSetDefaultAiModel: (providerId: String, model: String) -> Unit = { _, _ -> },
@@ -313,7 +316,6 @@ fun SettingsScreen(
                 onAddModel = onAddAiModel,
                 onRemoveModel = onRemoveAiModel,
             )
-
             // 3. TTS Management Card
             ProviderManagementCard(
                 title = "TTS Management",
@@ -352,6 +354,21 @@ fun SettingsScreen(
                     }
                 },
             )
+
+            val pairedAuth = state.authState as? AuthState.Paired
+            if (pairedAuth?.role.equals("ADMIN", ignoreCase = true)) {
+                OutlinedCard(
+                    onClick = onOpenAiProviders,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    ListItem(
+                        headlineContent = { Text("AI Providers & Models") },
+                        supportingContent = {
+                            Text("Enable providers and manage suggested models for AI stages")
+                        },
+                    )
+                }
+            }
 
             // 4. Sign Out
             if (state.authState is AuthState.Paired) {
