@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.readmaxing.core.ConnectionTestResult
 import com.readmaxing.core.ReadMaxingLibrary
+import com.readmaxing.core.auth.AiProviderConfig
 import com.readmaxing.core.auth.AuthState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -76,9 +77,11 @@ private val DefaultTtsProviders = listOf(
 
 data class SettingsUiState(
     val authState: AuthState = AuthState.Unpaired,
+    val aiConfig: AiProviderConfig = AiProviderConfig(),
     val isTestingConnection: Boolean = false,
     val connectionResult: ConnectionTestResult? = null,
     val statusError: String? = null,
+    val aiConfigSaved: Boolean = false,
     val isSigningOut: Boolean = false,
     val aiProviders: List<ProviderConfig> = DefaultAiProviders,
     val defaultAiProviderId: String = DefaultAiProviders.first().id,
@@ -95,14 +98,36 @@ class SettingsViewModel(
 
     val uiState: StateFlow<SettingsUiState> = combine(
         library.authState,
+        library.defaultAiConfig,
         localState,
-    ) { auth, local ->
-        local.copy(authState = auth)
+    ) { auth, aiConfig, local ->
+        local.copy(authState = auth, aiConfig = aiConfig)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = SettingsUiState(),
     )
+
+    fun saveDefaultAiConfig(config: AiProviderConfig) {
+        viewModelScope.launch {
+            runCatching { library.setDefaultAiConfig(config) }
+                .onSuccess {
+                    localState.update { it.copy(aiConfigSaved = true, statusError = null) }
+                }
+                .onFailure { err ->
+                    localState.update {
+                        it.copy(
+                            aiConfigSaved = false,
+                            statusError = err.message ?: "Failed to save AI provider settings",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun consumeAiConfigSaved() {
+        localState.update { it.copy(aiConfigSaved = false) }
+    }
 
     fun testConnection() {
         if (localState.value.isTestingConnection) return

@@ -21,6 +21,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.readmaxing.android.ui.audio.AudioPlayerRoute
 import com.readmaxing.android.ui.audio.AudioPlayerViewModel
+import com.readmaxing.android.ui.chat.ChatRoute
+import com.readmaxing.android.ui.chat.ChatViewModel
 import com.readmaxing.android.ui.home.CreateInstanceRoute
 import com.readmaxing.android.ui.home.CreatePipelineWizardRoute
 import com.readmaxing.android.ui.home.CreateStageRoute
@@ -90,6 +92,11 @@ data class TextReaderDestination(
 @Serializable
 data class AudioPlayerDestination(
     val instanceKey: String,
+)
+
+@Serializable
+data class NovelChatDestination(
+    val novelId: String,
 )
 
 private data class LaunchSnapshot(
@@ -197,6 +204,7 @@ fun ReadMaxingApp(
 
         composable<HomeDestination> {
             val vm: HomeViewModel = viewModel(factory = HomeViewModel.factory(library))
+            val chatVm: ChatViewModel = viewModel(factory = ChatViewModel.factory(library))
             HomeRoute(
                 viewModel = vm,
                 onOpenSettings = { navController.navigate(SettingsDestination) },
@@ -209,6 +217,13 @@ fun ReadMaxingApp(
                 onOpenImportEpub = { navController.navigate(ImportEpubDestination) },
                 onOpenCreateInstance = { navController.navigate(CreateInstanceDestination()) },
                 onOpenCreatePipeline = { navController.navigate(CreatePipelineDestination) },
+                chatContent = {
+                    ChatRoute(
+                        viewModel = chatVm,
+                        onOpenSettings = { navController.navigate(SettingsDestination) },
+                        includeNavigationBarPadding = false,
+                    )
+                },
             )
         }
 
@@ -328,6 +343,25 @@ fun ReadMaxingApp(
                 onOpenAudioPlayer = { key ->
                     navController.navigate(AudioPlayerDestination(instanceKey = key))
                 },
+                onOpenChat = { novelId ->
+                    navController.navigate(NovelChatDestination(novelId = novelId))
+                },
+            )
+        }
+
+        composable<NovelChatDestination> { backStackEntry ->
+            val dest = backStackEntry.toRoute<NovelChatDestination>()
+            val vm: ChatViewModel = viewModel(
+                factory = ChatViewModel.factory(
+                    library = library,
+                    initialNovelId = dest.novelId,
+                ),
+            )
+            ChatRoute(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() },
+                onOpenSettings = { navController.navigate(SettingsDestination) },
+                includeNavigationBarPadding = true,
             )
         }
 

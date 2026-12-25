@@ -3,6 +3,7 @@ package com.readmaxing.core.auth
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -14,6 +15,36 @@ import kotlinx.coroutines.flow.map
 private val Context.readMaxingAuthDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "readmaxing_auth_prefs",
 )
+
+data class AiProviderConfig(
+    val provider: String = AiProviderDefaults.DEFAULT_PROVIDER,
+    val model: String = AiProviderDefaults.DEFAULT_MODEL,
+    val temperature: Double = AiProviderDefaults.DEFAULT_TEMPERATURE,
+)
+
+object AiProviderDefaults {
+    const val DEFAULT_PROVIDER = "gemini"
+    const val DEFAULT_MODEL = "gemini-2.5-flash"
+    const val DEFAULT_TEMPERATURE = 0.4
+
+    // TODO(edge-ai): Fetch supported providers & models dynamically once Edge exposes a
+    // providers/capabilities endpoint (parallel multi-provider Edge work).
+    val PRESET_MODELS: Map<String, List<String>> = linkedMapOf(
+        "gemini" to listOf(
+            "gemini-2.5-flash",
+            "gemini-2.5-pro",
+            "gemini-2.0-flash",
+        ),
+        "cloudflare" to listOf(
+            "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+            "@cf/meta/llama-3.1-8b-instruct-fast",
+            "@cf/qwen/qwen2.5-72b-instruct",
+        ),
+    )
+
+    fun defaultModelFor(provider: String): String =
+        PRESET_MODELS[provider.trim().lowercase()]?.firstOrNull() ?: DEFAULT_MODEL
+}
 
 sealed interface AuthState {
     data object Unpaired : AuthState
@@ -53,6 +84,20 @@ class AuthStore(
 
     val activeInstanceKey: Flow<String?> = dataStore.data.map { prefs ->
         prefs[KEY_ACTIVE_INSTANCE]?.takeIf { it.isNotBlank() }
+    }
+
+    val defaultAiConfig: Flow<AiProviderConfig> = dataStore.data.map { prefs ->
+        val provider = prefs[KEY_AI_PROVIDER]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: AiProviderDefaults.DEFAULT_PROVIDER
+        val model = prefs[KEY_AI_MODEL]?.trim()?.takeIf { it.isNotEmpty() }
+            ?: AiProviderDefaults.defaultModelFor(provider)
+        val temperature = (prefs[KEY_AI_TEMPERATURE] ?: AiProviderDefaults.DEFAULT_TEMPERATURE)
+            .coerceIn(0.0, 2.0)
+        AiProviderConfig(
+            provider = provider,
+            model = model,
+            temperature = temperature,
+        )
     }
 
     override suspend fun getBaseUrl(): String? =
@@ -101,6 +146,17 @@ class AuthStore(
         }
     }
 
+    suspend fun setDefaultAiConfig(config: AiProviderConfig) {
+        val cleanProvider = config.provider.trim().lowercase().ifEmpty { AiProviderDefaults.DEFAULT_PROVIDER }
+        val cleanModel = config.model.trim().ifEmpty { AiProviderDefaults.defaultModelFor(cleanProvider) }
+        val cleanTemp = config.temperature.coerceIn(0.0, 2.0)
+        dataStore.edit { prefs ->
+            prefs[KEY_AI_PROVIDER] = cleanProvider
+            prefs[KEY_AI_MODEL] = cleanModel
+            prefs[KEY_AI_TEMPERATURE] = cleanTemp
+        }
+    }
+
     companion object {
         private val KEY_SERVER_URL = stringPreferencesKey("server_url")
         private val KEY_ENCRYPTED_TOKEN = stringPreferencesKey("encrypted_token")
@@ -108,5 +164,8 @@ class AuthStore(
         private val KEY_DEVICE_NAME = stringPreferencesKey("device_name")
         private val KEY_ROLE = stringPreferencesKey("role")
         private val KEY_ACTIVE_INSTANCE = stringPreferencesKey("active_instance_key")
+        private val KEY_AI_PROVIDER = stringPreferencesKey("default_ai_provider")
+        private val KEY_AI_MODEL = stringPreferencesKey("default_ai_model")
+        private val KEY_AI_TEMPERATURE = doublePreferencesKey("default_ai_temperature")
     }
 }

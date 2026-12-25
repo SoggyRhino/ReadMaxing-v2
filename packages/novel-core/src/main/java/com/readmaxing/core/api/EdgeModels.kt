@@ -195,6 +195,17 @@ data class StageSummaryDto(
     val id: String,
     val type: String,
     val name: String,
+    val rules: List<RegexRuleDto>? = null,
+    val provider: String? = null,
+    @SerialName("model_name") val modelName: String? = null,
+    @SerialName("system_prompt") val systemPrompt: String? = null,
+    @SerialName("user_prompt_template") val userPromptTemplate: String? = null,
+    val temperature: Double? = null,
+    @SerialName("engine_id") val engineId: String? = null,
+    @SerialName("sample_rate_hz") val sampleRateHz: Int? = null,
+    @SerialName("bitrate_kbps") val bitrateKbps: Int? = null,
+    @SerialName("audio_format") val audioFormat: String? = null,
+    val config: JsonObject? = null,
     @SerialName("created_at") val createdAt: Long = 0L,
 )
 
@@ -202,6 +213,44 @@ data class StageSummaryDto(
 data class StagesPageResponse(
     val stages: List<StageSummaryDto> = emptyList(),
     val pagination: PaginationMeta = PaginationMeta(),
+)
+
+@Serializable
+data class TtsEngineDto(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    @SerialName("param_schema") val paramSchema: JsonObject? = null,
+    @SerialName("created_at") val createdAt: Long = 0L,
+)
+
+@Serializable
+data class TtsEnginesPageResponse(
+    val engines: List<TtsEngineDto> = emptyList(),
+    val pagination: PaginationMeta = PaginationMeta(),
+)
+
+@Serializable
+data class AiGenerateRequest(
+    val provider: String,
+    val model: String,
+    val prompt: String,
+    @SerialName("system_prompt") val systemPrompt: String? = null,
+    val temperature: Double? = null,
+)
+
+@Serializable
+data class AiUsageDto(
+    @SerialName("input_tokens") val inputTokens: Int? = null,
+    @SerialName("output_tokens") val outputTokens: Int? = null,
+)
+
+@Serializable
+data class AiGenerateResponse(
+    val text: String,
+    val provider: String,
+    val model: String,
+    val usage: AiUsageDto = AiUsageDto(),
 )
 
 @Serializable

@@ -128,6 +128,7 @@ fun HomeRoute(
     onOpenImportEpub: () -> Unit,
     onOpenCreateInstance: () -> Unit,
     onOpenCreatePipeline: () -> Unit,
+    chatContent: @Composable () -> Unit = { ChatTabPage() },
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -188,6 +189,7 @@ fun HomeRoute(
         onRemoveInstance = viewModel::removeInstance,
         onDeleteNovelFromServer = viewModel::deleteNovelFromServer,
         onConsumeMessage = viewModel::consumeMessage,
+        chatContent = chatContent,
     )
 }
 
@@ -209,6 +211,7 @@ fun HomeScreen(
     onRemoveInstance: (instanceKey: String, deleteEdgeCursor: Boolean) -> Unit,
     onDeleteNovelFromServer: (novelId: String) -> Unit,
     onConsumeMessage: () -> Unit,
+    chatContent: @Composable () -> Unit = { ChatTabPage() },
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
@@ -352,10 +355,7 @@ fun HomeScreen(
                     }
 
                     HomeTab.CHAT -> {
-                        TopAppBar(
-                            colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
-                            title = { Text("Chat", fontWeight = FontWeight.Bold) },
-                        )
+                        // ChatScreen owns its own TopAppBar and ModalNavigationDrawer header.
                     }
                 }
             },
@@ -626,7 +626,7 @@ fun HomeScreen(
                         }
 
                         HomeTab.CHAT -> {
-                            ChatTabPage()
+                            chatContent()
                         }
                     }
                 }

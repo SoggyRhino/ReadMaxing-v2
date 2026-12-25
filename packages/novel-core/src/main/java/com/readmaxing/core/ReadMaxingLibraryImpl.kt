@@ -18,9 +18,18 @@ import com.readmaxing.core.api.PatchCursorRequest
 import com.readmaxing.core.api.PipelineStepInputDto
 import com.readmaxing.core.api.PipelineSummaryDto
 import com.readmaxing.core.api.RegexRuleDto
+import com.readmaxing.core.auth.AiProviderConfig
 import com.readmaxing.core.auth.AuthState
 import com.readmaxing.core.auth.AuthStore
 import com.readmaxing.core.auth.PairingDeepLink
+import com.readmaxing.core.chat.ChatCompletionClient
+import com.readmaxing.core.chat.ChatMessageItem
+import com.readmaxing.core.chat.ChatMutationCallbacks
+import com.readmaxing.core.chat.ChatOrchestrator
+import com.readmaxing.core.chat.ChatSessionSummary
+import com.readmaxing.core.chat.ChatToolExecutor
+import com.readmaxing.core.chat.ChatTurnProgress
+import com.readmaxing.core.chat.EdgeGenerateChatClient
 import com.readmaxing.core.db.ChapterAudioCacheEntity
 import com.readmaxing.core.db.ChapterEntity
 import com.readmaxing.core.db.ChapterVariantEntity
@@ -41,6 +50,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -61,13 +71,92 @@ class ReadMaxingLibraryImpl(
     private val epubTransferService: EpubTransferService,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
+    chatCompletionClient: ChatCompletionClient = EdgeGenerateChatClient(apiClient),
 ) : ReadMaxingLibrary {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    private val chatToolExecutor = ChatToolExecutor(
+        database = database,
+        apiClient = apiClient,
+        listStagesFn = { listStages() },
+        syncChapterListFn = { instanceKey -> syncChapterList(instanceKey) },
+        clockSeconds = clockSeconds,
+    )
+
+    private val chatOrchestrator = ChatOrchestrator(
+        database = database,
+        defaultAiConfigFlow = authStore.defaultAiConfig,
+        completionClient = chatCompletionClient,
+        toolExecutor = chatToolExecutor,
+        mutations = object : ChatMutationCallbacks {
+            override suspend fun createRegexStage(
+                name: String,
+                pattern: String,
+                replacement: String,
+                flags: String,
+            ): StageSummary = this@ReadMaxingLibraryImpl.createRegexStage(name, pattern, replacement, flags)
+
+            override suspend fun createAiStage(
+                name: String,
+                provider: String,
+                modelName: String,
+                systemPrompt: String?,
+                userPromptTemplate: String,
+                temperature: Double,
+            ): StageSummary = this@ReadMaxingLibraryImpl.createAiStage(
+                name = name,
+                provider = provider,
+                modelName = modelName,
+                systemPrompt = systemPrompt,
+                userPromptTemplate = userPromptTemplate,
+                temperature = temperature,
+            )
+
+            override suspend fun createTtsStage(
+                name: String,
+                engineId: String,
+                modelName: String,
+                sampleRateHz: Int,
+                bitrateKbps: Int,
+                audioFormat: String,
+            ): StageSummary = this@ReadMaxingLibraryImpl.createTtsStage(
+                name = name,
+                engineId = engineId,
+                modelName = modelName,
+                sampleRateHz = sampleRateHz,
+                bitrateKbps = bitrateKbps,
+                audioFormat = audioFormat,
+            )
+
+            override suspend fun createPipeline(
+                name: String,
+                description: String?,
+                steps: List<StageSummary>,
+            ): PipelineSummary = this@ReadMaxingLibraryImpl.createPipeline(name, description, steps)
+
+            override suspend fun createInstance(
+                novelId: String,
+                pipelineId: String?,
+                startImmediately: Boolean,
+            ): String = this@ReadMaxingLibraryImpl.createInstance(
+                novelId = novelId,
+                pipelineId = pipelineId,
+                startImmediately = startImmediately,
+            )
+
+            override suspend fun syncFromEdge() = this@ReadMaxingLibraryImpl.syncFromEdge()
+        },
+        clockSeconds = clockSeconds,
+    )
+
     override val authState: Flow<AuthState> = authStore.authState
 
     override val activeInstanceKey: Flow<String?> = authStore.activeInstanceKey
+
+    override val defaultAiConfig: Flow<AiProviderConfig> = authStore.defaultAiConfig
+
+    override val chatTurnProgress: StateFlow<ChatTurnProgress?> = chatOrchestrator.turnProgress
 
     override fun observeInstances(): Flow<List<InstanceSummary>> =
         database.instanceDao().observeInstanceCards().map { rows -> rows.map { it.toSummary() } }
@@ -601,10 +690,20 @@ class ReadMaxingLibraryImpl(
 
     override suspend fun listStages(): List<StageSummary> =
         apiClient.listAllStages().map { dto ->
+            val firstRule = dto.rules?.firstOrNull()
             StageSummary(
                 id = dto.id,
                 type = StageType.fromRaw(dto.type),
                 name = dto.name,
+                provider = dto.provider,
+                modelName = dto.modelName,
+                engineId = dto.engineId,
+                audioFormat = dto.audioFormat,
+                systemPrompt = dto.systemPrompt,
+                userPromptTemplate = dto.userPromptTemplate,
+                pattern = firstRule?.pattern,
+                replacement = firstRule?.replacement,
+                flags = firstRule?.flags,
             )
         }
 
@@ -1182,6 +1281,48 @@ class ReadMaxingLibraryImpl(
             lastOpenedAt = lastOpenedAt,
             updatedAt = updatedAt,
         )
+
+    override suspend fun setDefaultAiConfig(config: AiProviderConfig) {
+        authStore.setDefaultAiConfig(config)
+    }
+
+    override fun observeChatSessions(novelId: String): Flow<List<ChatSessionSummary>> =
+        chatOrchestrator.observeSessionsForNovel(novelId)
+
+    override fun observeAllChatSessions(): Flow<List<ChatSessionSummary>> =
+        chatOrchestrator.observeAllSessions()
+
+    override fun observeChatMessages(sessionId: String): Flow<List<ChatMessageItem>> =
+        chatOrchestrator.observeMessages(sessionId)
+
+    override suspend fun createChatSession(novelId: String, title: String): String =
+        chatOrchestrator.createSession(novelId = novelId, title = title)
+
+    override suspend fun renameChatSession(sessionId: String, title: String) {
+        chatOrchestrator.renameSession(sessionId = sessionId, title = title)
+    }
+
+    override suspend fun deleteChatSession(sessionId: String) {
+        chatOrchestrator.deleteSession(sessionId = sessionId)
+    }
+
+    override suspend fun sendChatMessage(sessionId: String, text: String) {
+        chatOrchestrator.sendMessage(sessionId = sessionId, userText = text)
+    }
+
+    override suspend fun approveChatProposal(
+        messageId: String,
+        attachToNovelOverride: Boolean?,
+    ) {
+        chatOrchestrator.approveProposal(
+            messageId = messageId,
+            attachToNovelOverride = attachToNovelOverride,
+        )
+    }
+
+    override suspend fun rejectChatProposal(messageId: String, feedback: String?) {
+        chatOrchestrator.rejectProposal(messageId = messageId, feedback = feedback)
+    }
 
     companion object {
         fun create(context: Context): ReadMaxingLibrary {

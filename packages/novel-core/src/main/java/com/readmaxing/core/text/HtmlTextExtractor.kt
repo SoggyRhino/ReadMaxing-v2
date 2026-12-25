@@ -19,6 +19,9 @@ object HtmlTextExtractor {
         "tr", "hr", "pre",
     )
 
+    fun extractPlainText(raw: String): String =
+        extractParagraphs(raw).joinToString("\n\n")
+
     fun extractParagraphs(raw: String): List<String> {
         val normalized = raw.replace("\r\n", "\n").replace('\r', '\n').trim()
         if (normalized.isEmpty()) return emptyList()

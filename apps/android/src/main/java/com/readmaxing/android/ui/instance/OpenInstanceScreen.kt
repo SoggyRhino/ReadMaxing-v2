@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -256,6 +257,7 @@ fun OpenInstanceRoute(
     onNavigateBackToHome: () -> Unit,
     onOpenTextReader: (String) -> Unit,
     onOpenAudioPlayer: (String) -> Unit,
+    onOpenChat: (novelId: String) -> Unit = {},
 ) {
     val instanceFlow = remember(instanceKey) { library.observeInstance(instanceKey) }
     val instance by instanceFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -302,6 +304,9 @@ fun OpenInstanceRoute(
             } else {
                 onOpenAudioPlayer(instanceKey)
             }
+        },
+        onOpenChat = {
+            instance?.novelId?.let(onOpenChat)
         },
         onSyncChapters = {
             if (!isWorking) {
@@ -355,6 +360,7 @@ fun OpenInstanceScreen(
     onOpenTextReader: () -> Unit,
     onOpenChapterInReader: (Int) -> Unit = { onOpenTextReader() },
     onOpenAudioPlayer: () -> Unit,
+    onOpenChat: () -> Unit = {},
     onSyncChapters: () -> Unit,
     onStartOrResumeCursor: () -> Unit,
     onStopCursor: () -> Unit,
@@ -546,6 +552,32 @@ fun OpenInstanceScreen(
                     onClick = { onOpenChapterInReader(ch.chapterNumber) },
                 )
                 HorizontalDivider(color = SubtleDivider)
+            }
+
+            OutlinedCard(
+                onClick = onOpenChat,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.Chat,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Chat about this novel", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Ask AI about chapters, test regex rules, or build & review pipelines",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
             }
         }
     }

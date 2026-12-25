@@ -1,7 +1,8 @@
-package com.readmaxing.android.ui.settings
+﻿package com.readmaxing.android.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +37,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,12 +50,18 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,7 +76,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.readmaxing.android.ui.theme.PitchBlack
 import com.readmaxing.android.ui.theme.ReadMaxingTheme
 import com.readmaxing.android.ui.theme.SubtleDivider
+import com.readmaxing.core.auth.AiProviderConfig
+import com.readmaxing.core.auth.AiProviderDefaults
 import com.readmaxing.core.auth.AuthState
+import java.util.Locale
+import kotlin.math.roundToInt
 
 private val AudioFormatOptions = listOf("opus", "mp3", "wav", "aac")
 
@@ -87,6 +99,8 @@ fun SettingsRoute(
         onTestConnection = viewModel::testConnection,
         onRePair = onNavigateToPairing,
         onOpenAiProviders = onOpenAiProviders,
+        onSaveAiConfig = viewModel::saveDefaultAiConfig,
+        onConsumeAiConfigSaved = viewModel::consumeAiConfigSaved,
         onSignOut = { clearCache -> viewModel.signOut(clearCache, onSignedOut) },
         onSetDefaultAiProvider = viewModel::setDefaultAiProvider,
         onSetDefaultAiModel = viewModel::setDefaultAiModel,
@@ -114,6 +128,8 @@ fun SettingsScreen(
     onTestConnection: () -> Unit,
     onRePair: () -> Unit,
     onOpenAiProviders: () -> Unit = {},
+    onSaveAiConfig: (AiProviderConfig) -> Unit = {},
+    onConsumeAiConfigSaved: () -> Unit = {},
     onSignOut: (clearLocalCache: Boolean) -> Unit,
     onSetDefaultAiProvider: (String) -> Unit = {},
     onSetDefaultAiModel: (providerId: String, model: String) -> Unit = { _, _ -> },
@@ -133,6 +149,22 @@ fun SettingsScreen(
 ) {
     var showSignOutDialog by remember { mutableStateOf(false) }
     var clearCacheOnSignOut by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    var providerInput by remember(state.aiConfig) { mutableStateOf(state.aiConfig.provider) }
+    var modelInput by remember(state.aiConfig) { mutableStateOf(state.aiConfig.model) }
+    var temperatureInput by remember(state.aiConfig) { mutableDoubleStateOf(state.aiConfig.temperature) }
+
+    val aiDirty = providerInput.trim().lowercase() != state.aiConfig.provider ||
+        modelInput.trim() != state.aiConfig.model ||
+        kotlin.math.abs(temperatureInput - state.aiConfig.temperature) > 0.01
+
+    LaunchedEffect(state.aiConfigSaved) {
+        if (state.aiConfigSaved) {
+            snackbarHostState.showSnackbar("Saved default AI provider")
+            onConsumeAiConfigSaved()
+        }
+    }
 
     Scaffold(
         containerColor = PitchBlack,
@@ -150,6 +182,7 @@ fun SettingsScreen(
                 },
             )
         },
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -280,7 +313,7 @@ fun SettingsScreen(
                                                 style = MaterialTheme.typography.labelLarge,
                                             )
                                             Text(
-                                                text = "${result.deviceName} · ${result.role}",
+                                                text = "${result.deviceName} Â· ${result.role}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -356,7 +389,7 @@ fun SettingsScreen(
             )
 
             val pairedAuth = state.authState as? AuthState.Paired
-            if (pairedAuth?.role.equals("ADMIN", ignoreCase = true)) {
+            if (pairedAuth?.role?.equals("ADMIN", ignoreCase = true) == true) {
                 OutlinedCard(
                     onClick = onOpenAiProviders,
                     modifier = Modifier.fillMaxWidth(),
@@ -370,8 +403,137 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. Sign Out
             if (state.authState is AuthState.Paired) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                // Default AI Provider section for Novel Chat.
+                // TODO(edge-ai): Populate provider & model options dynamically from Edge's
+                // supported-providers endpoint once multi-provider discovery lands.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = "Default AI Provider",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                }
+
+                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = "Used by Novel Chat via your Edge worker. Custom providers added on Edge can be entered directly.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            AiProviderDefaults.PRESET_MODELS.keys.forEach { preset ->
+                                FilterChip(
+                                    selected = providerInput.trim().equals(preset, ignoreCase = true),
+                                    onClick = {
+                                        providerInput = preset
+                                        modelInput = AiProviderDefaults.defaultModelFor(preset)
+                                    },
+                                    label = { Text(preset) },
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = providerInput,
+                            onValueChange = { providerInput = it },
+                            label = { Text("Provider ID") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        val presetModels = AiProviderDefaults.PRESET_MODELS[providerInput.trim().lowercase()].orEmpty()
+                        if (presetModels.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                presetModels.forEach { modelOption ->
+                                    FilterChip(
+                                        selected = modelInput.trim() == modelOption,
+                                        onClick = { modelInput = modelOption },
+                                        label = { Text(modelOption) },
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = modelInput,
+                            onValueChange = { modelInput = it },
+                            label = { Text("Default Model") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Temperature", style = MaterialTheme.typography.bodySmall)
+                                Text(
+                                    text = String.format(Locale.US, "%.1f", temperatureInput),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Slider(
+                                value = temperatureInput.toFloat(),
+                                onValueChange = { raw ->
+                                    temperatureInput = ((raw * 10f).roundToInt() / 10.0).coerceIn(0.0, 1.0)
+                                },
+                                valueRange = 0f..1f,
+                                steps = 9,
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            Button(
+                                enabled = aiDirty && providerInput.isNotBlank() && modelInput.isNotBlank(),
+                                onClick = {
+                                    onSaveAiConfig(
+                                        AiProviderConfig(
+                                            provider = providerInput.trim().lowercase(),
+                                            model = modelInput.trim(),
+                                            temperature = temperatureInput,
+                                        ),
+                                    )
+                                },
+                            ) {
+                                Text("Save AI Default")
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
                 OutlinedButton(
                     onClick = { showSignOutDialog = true },
                     enabled = !state.isSigningOut,
@@ -567,7 +729,7 @@ private fun ProviderManagementCard(
                                     }
                                 }
                                 Text(
-                                    text = "${provider.defaultModel} · ${provider.models.size} model${if (provider.models.size == 1) "" else "s"}",
+                                    text = "${provider.defaultModel} Â· ${provider.models.size} model${if (provider.models.size == 1) "" else "s"}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,

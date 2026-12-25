@@ -1,7 +1,12 @@
 package com.readmaxing.core
 
+import com.readmaxing.core.auth.AiProviderConfig
 import com.readmaxing.core.auth.AuthState
+import com.readmaxing.core.chat.ChatMessageItem
+import com.readmaxing.core.chat.ChatSessionSummary
+import com.readmaxing.core.chat.ChatTurnProgress
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import java.io.InputStream
 import java.io.OutputStream
 
@@ -331,4 +336,20 @@ interface ReadMaxingLibrary {
         outputStream: OutputStream,
         onProgress: (TransferProgress) -> Unit = {},
     ): ExportResult
+
+    val defaultAiConfig: Flow<AiProviderConfig>
+    val chatTurnProgress: StateFlow<ChatTurnProgress?>
+
+    suspend fun setDefaultAiConfig(config: AiProviderConfig)
+
+    fun observeChatSessions(novelId: String): Flow<List<ChatSessionSummary>>
+    fun observeAllChatSessions(): Flow<List<ChatSessionSummary>>
+    fun observeChatMessages(sessionId: String): Flow<List<ChatMessageItem>>
+
+    suspend fun createChatSession(novelId: String, title: String = "New chat"): String
+    suspend fun renameChatSession(sessionId: String, title: String)
+    suspend fun deleteChatSession(sessionId: String)
+    suspend fun sendChatMessage(sessionId: String, text: String)
+    suspend fun approveChatProposal(messageId: String, attachToNovelOverride: Boolean? = null)
+    suspend fun rejectChatProposal(messageId: String, feedback: String? = null)
 }

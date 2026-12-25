@@ -229,4 +229,19 @@ private class ReaderFakeLibrary : ReadMaxingLibrary {
         outputStream: OutputStream,
         onProgress: (TransferProgress) -> Unit,
     ) = ExportResult("Dune", "Clean", 10, 10, 0)
+
+    override val defaultAiConfig = MutableStateFlow(com.readmaxing.core.auth.AiProviderConfig())
+    override val chatTurnProgress = MutableStateFlow<com.readmaxing.core.chat.ChatTurnProgress?>(null)
+    override suspend fun setDefaultAiConfig(config: com.readmaxing.core.auth.AiProviderConfig) {
+        defaultAiConfig.value = config
+    }
+    override fun observeChatSessions(novelId: String) = MutableStateFlow(emptyList<com.readmaxing.core.chat.ChatSessionSummary>())
+    override fun observeAllChatSessions() = MutableStateFlow(emptyList<com.readmaxing.core.chat.ChatSessionSummary>())
+    override fun observeChatMessages(sessionId: String) = MutableStateFlow(emptyList<com.readmaxing.core.chat.ChatMessageItem>())
+    override suspend fun createChatSession(novelId: String, title: String) = "sess-1"
+    override suspend fun renameChatSession(sessionId: String, title: String) = Unit
+    override suspend fun deleteChatSession(sessionId: String) = Unit
+    override suspend fun sendChatMessage(sessionId: String, text: String) = Unit
+    override suspend fun approveChatProposal(messageId: String, attachToNovelOverride: Boolean?) = Unit
+    override suspend fun rejectChatProposal(messageId: String, feedback: String?) = Unit
 }
