@@ -20,6 +20,9 @@ _EPUB_SOURCE_PATHS: tuple[Path, ...] = (
     REPO_ROOT / "packages" / "epub" / "build.gradle.kts",
 )
 
+GRADLE_BUILD_TIMEOUT_S = 300.0
+EPUB_CLI_TIMEOUT_S = 120.0
+
 
 def epub_cli_binary() -> Path:
     bin_name = "epub-cli.bat" if os.name == "nt" else "epub-cli"
@@ -74,11 +77,17 @@ def ensure_epub_cli_built(
     if on_build_start is not None:
         on_build_start()
 
-    proc = subprocess.run(
-        [str(gradlew), ":tools:epub-cli:installDist"],
-        cwd=str(REPO_ROOT),
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            [str(gradlew), ":tools:epub-cli:installDist"],
+            cwd=str(REPO_ROOT),
+            check=False,
+            timeout=GRADLE_BUILD_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"Gradle build for :tools:epub-cli timed out after {GRADLE_BUILD_TIMEOUT_S:.0f}s",
+        ) from exc
     if proc.returncode != 0 or not binary.is_file():
         raise RuntimeError("Failed to build :tools:epub-cli via Gradle")
     return binary
@@ -137,14 +146,20 @@ def parse_epub_with_cli(
     if simplify_html:
         cmd.append("--simplify-html")
 
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=EPUB_CLI_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"epub-cli parse timed out after {EPUB_CLI_TIMEOUT_S:.0f}s",
+        ) from exc
     if proc.returncode != 0:
         raise RuntimeError(f"epub-cli failed: {_extract_epub_cli_error(proc)}")
 
@@ -170,15 +185,21 @@ def build_epub_with_cli(
     binary = ensure_epub_cli_built(on_build_start=on_build_start)
     serialized = json.dumps(payload, ensure_ascii=False)
 
-    proc = subprocess.run(
-        [str(binary), "build", "--out", str(resolved_output)],
-        input=serialized,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            [str(binary), "build", "--out", str(resolved_output)],
+            input=serialized,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=EPUB_CLI_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"epub-cli build timed out after {EPUB_CLI_TIMEOUT_S:.0f}s",
+        ) from exc
     if proc.returncode != 0:
         raise RuntimeError(f"epub-cli build failed: {_extract_epub_cli_error(proc)}")
 

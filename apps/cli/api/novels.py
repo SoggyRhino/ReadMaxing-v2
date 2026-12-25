@@ -1,7 +1,8 @@
+import os
 from pathlib import Path
 from typing import Any, Callable
 
-from api.client import EdgeClient, ValidationError, quote_segment
+from api.client import ApiError, EdgeClient, ValidationError, quote_segment
 from integrations.epub_cli import normalize_chapters
 
 
@@ -82,6 +83,7 @@ def download_novel(
     from_chapter: int | None = None,
     to_chapter: int | None = None,
     page_limit: int = 100,
+    max_pages: int = 1000,
     on_page: Callable[[int, int, int], None] | None = None,
 ) -> dict[str, Any]:
     page = 1
@@ -117,8 +119,13 @@ def download_novel(
         if on_page is not None:
             on_page(page, max(total_pages, page), len(all_chapters))
 
-        if not pagination.get("has_next"):
+        if not chapters or not pagination.get("has_next"):
             break
+        if page >= max_pages:
+            raise ApiError(
+                client.url(f"/novels/{quote_segment(novel_id)}/download"),
+                f"Pagination exceeded max_pages ({max_pages})",
+            )
         page += 1
 
     return {
@@ -188,16 +195,22 @@ def download_chapter_audio(
 ) -> int:
     destination = output_path.expanduser().resolve()
     destination.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = destination.with_name(f".{destination.name}.part")
     written = 0
-    with client.stream_download(
-        f"/novels/{quote_segment(novel_id)}/chapters/{chapter_number}/audio",
-        params={"pipeline_id": pipeline_id},
-        timeout=timeout,
-    ) as resp:
-        with destination.open("wb") as fh:
-            for chunk in resp.iter_bytes():
-                fh.write(chunk)
-                written += len(chunk)
+    try:
+        with client.stream_download(
+            f"/novels/{quote_segment(novel_id)}/chapters/{chapter_number}/audio",
+            params={"pipeline_id": pipeline_id},
+            timeout=timeout,
+        ) as resp:
+            with tmp_path.open("wb") as fh:
+                for chunk in resp.iter_bytes():
+                    fh.write(chunk)
+                    written += len(chunk)
+        os.replace(tmp_path, destination)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
     return written
 
 

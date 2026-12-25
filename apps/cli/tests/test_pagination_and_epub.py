@@ -145,3 +145,80 @@ def test_novel_create_and_download_with_epub_cli_fixtures(
     out_epub = tmp_path / "out.epub"
     assert invoke_json(["--json", "novel", "download", "nov-42", "--out", str(out_epub)])["size_bytes"] == 10
     assert out_epub.read_bytes() == b"EPUB-BYTES"
+
+
+def test_download_chapter_audio_is_atomic_and_cleans_part_file(tmp_path: Path) -> None:
+    from api.client import ApiError
+    from api.novels import download_chapter_audio
+
+    class _FailingStream(httpx.SyncByteStream):
+        def __iter__(self):
+            yield b"partial-"
+            raise httpx.ReadError("connection dropped")
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.params.get("pipeline_id") == "ok":
+            return httpx.Response(200, content=b"full-audio-bytes")
+        return httpx.Response(200, stream=_FailingStream())
+
+    out_file = tmp_path / "ch1.ogg"
+    part_file = tmp_path / ".ch1.ogg.part"
+
+    with EdgeClient("https://edge.test", "tok", transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(ApiError):
+            download_chapter_audio(client, "n1", 1, pipeline_id="fail", output_path=out_file)
+        assert not out_file.exists()
+        assert not part_file.exists()
+
+        written = download_chapter_audio(client, "n1", 1, pipeline_id="ok", output_path=out_file)
+        assert written == len(b"full-audio-bytes")
+        assert out_file.read_bytes() == b"full-audio-bytes"
+        assert not part_file.exists()
+
+
+def test_download_novel_respects_max_pages_and_empty_page() -> None:
+    from api.client import ApiError
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/novels/empty/download":
+            return httpx.Response(
+                200,
+                json={"novel": {"id": "empty"}, "chapters": [], "pagination": {"has_next": True, "total_pages": 99}},
+            )
+        page = int(req.url.params.get("page", "1"))
+        return httpx.Response(
+            200,
+            json={
+                "novel": {"id": "inf"},
+                "chapters": [{"chapter_number": page, "content": "x"}],
+                "pagination": {"has_next": True, "total_pages": 9999},
+            },
+        )
+
+    with EdgeClient("https://edge.test", "tok", transport=httpx.MockTransport(handler)) as client:
+        assert download_novel(client, "empty")["chapters"] == []
+        with pytest.raises(ApiError, match="max_pages"):
+            download_novel(client, "inf", max_pages=2)
+
+
+def test_epub_cli_timeouts_raise_runtime_error(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    fake_epub = tmp_path / "book.epub"
+    fake_epub.write_bytes(b"PK")
+    fake_bin = tmp_path / "epub-cli"
+    fake_bin.write_text("", encoding="utf-8")
+
+    monkeypatch.setattr(epub_cli, "ensure_epub_cli_built", lambda **kwargs: fake_bin)
+    seen_timeouts: list[object] = []
+
+    def _timeout_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen_timeouts.append(kwargs.get("timeout"))
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=float(kwargs.get("timeout") or 0))
+
+    monkeypatch.setattr(epub_cli.subprocess, "run", _timeout_run)
+
+    with pytest.raises(RuntimeError, match="timed out"):
+        epub_cli.parse_epub_with_cli(fake_epub)
+    with pytest.raises(RuntimeError, match="timed out"):
+        epub_cli.build_epub_with_cli({"title": "T", "chapters": []}, tmp_path / "out.epub")
+
+    assert seen_timeouts == [epub_cli.EPUB_CLI_TIMEOUT_S, epub_cli.EPUB_CLI_TIMEOUT_S]
