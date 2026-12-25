@@ -10,8 +10,13 @@ from deploy_worker import _resolve_host, _resolve_setting, _ssh_base_cmd
 def build_ssh_command(extra_args: Sequence[str] = ()) -> list[str]:
     user = _resolve_setting(None, "ORACLE_SSH_USER", "ubuntu")
     key_path = _resolve_setting(None, "ORACLE_SSH_KEY")
+    known_hosts = _resolve_setting(None, "ORACLE_SSH_KNOWN_HOSTS")
+    batch_mode = _resolve_setting(None, "ORACLE_SSH_BATCH_MODE").lower() in ("1", "true", "yes")
     host = _resolve_host(None)
-    return [*_ssh_base_cmd(user, host, key_path), *extra_args]
+    return [
+        *_ssh_base_cmd(user, host, key_path, batch_mode=batch_mode, known_hosts=known_hosts),
+        *extra_args,
+    ]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

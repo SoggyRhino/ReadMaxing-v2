@@ -58,9 +58,30 @@ runcmd:
     mkdir -p /opt/readmaxing-worker/releases /opt/readmaxing-worker/models /var/lib/readmaxing
     chown -R readmaxing:readmaxing /opt/readmaxing-worker /var/lib/readmaxing
 
-    # Install uv system-wide for worker deployments
+    # Install pinned uv binary system-wide with SHA-256 verification
     if ! command -v uv >/dev/null 2>&1; then
-      env UV_INSTALL_DIR=/usr/local/bin curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+      UV_VERSION="0.13.5"
+      case "$(uname -m)" in
+        x86_64)
+          UV_ARCH="x86_64-unknown-linux-gnu"
+          UV_SHA256="f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f"
+          ;;
+        aarch64|arm64)
+          UV_ARCH="aarch64-unknown-linux-gnu"
+          UV_SHA256="4bb69cf95ed13f23713bb7bc09f241896ea0c75b7c557e615a20604b82f9c403"
+          ;;
+        *)
+          echo "Unsupported architecture for uv: $(uname -m)" >&2
+          exit 1
+          ;;
+      esac
+      TMP_UV_DIR="$(mktemp -d)"
+      curl -fsSL -o "$TMP_UV_DIR/uv.tar.gz" "https://github.com/astral-sh/uv/releases/download/$${UV_VERSION}/uv-$${UV_ARCH}.tar.gz"
+      echo "$${UV_SHA256}  $TMP_UV_DIR/uv.tar.gz" | sha256sum -c -
+      tar -xzf "$TMP_UV_DIR/uv.tar.gz" -C "$TMP_UV_DIR"
+      install -m 755 "$TMP_UV_DIR/uv-$${UV_ARCH}/uv" /usr/local/bin/uv
+      install -m 755 "$TMP_UV_DIR/uv-$${UV_ARCH}/uvx" /usr/local/bin/uvx
+      rm -rf "$TMP_UV_DIR"
     fi
 
     systemctl restart systemd-journald || true

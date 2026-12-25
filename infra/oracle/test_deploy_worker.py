@@ -1,7 +1,10 @@
 import io
 import os
+import tarfile
+import tempfile
 import unittest
 from contextlib import redirect_stdout
+from pathlib import Path
 from unittest import mock
 
 import deploy_worker
@@ -16,6 +19,31 @@ class DeployWorkerTest(unittest.TestCase):
         for bad in ("", " ", "../evil", "a/b", "name;rm -rf /", "-leading-dash", "a" * 65):
             with self.assertRaises(ValueError, msg=f"Should reject {bad!r}"):
                 deploy_worker._validate_service_name(bad)
+
+    def test_validate_remote_dir_accepts_valid_and_rejects_unsafe(self) -> None:
+        self.assertEqual("/opt/readmaxing-worker", deploy_worker._validate_remote_dir("/opt/readmaxing-worker/"))
+        for bad in ("", "relative/path", "/opt/../etc", "/opt/foo;bar", "/opt/a b"):
+            with self.assertRaises(ValueError, msg=f"Should reject {bad!r}"):
+                deploy_worker._validate_remote_dir(bad)
+
+    def test_build_worker_tarball_bundles_edge_client(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            worker_dir = root / "worker"
+            edge_dir = root / "edge-client"
+            worker_dir.mkdir()
+            (edge_dir / "src" / "edge_client").mkdir(parents=True)
+            (worker_dir / "main.py").write_text("print('worker')\n", encoding="utf-8")
+            (edge_dir / "pyproject.toml").write_text("[project]\nname='readmaxing-edge-client'\n", encoding="utf-8")
+            (edge_dir / "src" / "edge_client" / "__init__.py").write_text("", encoding="utf-8")
+
+            raw = deploy_worker._build_worker_tarball(worker_dir, edge_dir)
+            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
+                names = set(tar.getnames())
+
+            self.assertIn("main.py", names)
+            self.assertIn("vendor/edge-client/pyproject.toml", names)
+            self.assertIn("vendor/edge-client/src/edge_client/__init__.py", names)
 
     def test_systemd_unit_uses_current_symlink_and_hardening_directives(self) -> None:
         unit = deploy_worker._build_systemd_unit(
@@ -50,12 +78,23 @@ class DeployWorkerTest(unittest.TestCase):
             visibility_timeout=300,
             skip_tests=False,
             no_start=False,
+            staged_env_path="/etc/readmaxing-worker.env.staged",
         )
         self.assertNotIn("dnf", script)
         self.assertNotIn("yum", script)
+        self.assertNotIn("astral.sh/uv/install.sh", script)
+        self.assertIn("sha256sum -c -", script)
+        self.assertIn(deploy_worker.UV_VERSION, script)
+        self.assertIn("/vendor/edge-client", script)
+        self.assertIn("chown -R root:readmaxing", script)
+        self.assertIn("chown -R readmaxing:readmaxing /opt/readmaxing-worker/models /var/lib/readmaxing", script)
+        self.assertIn("rolling back to previous release", script)
+        self.assertIn("PREV_ENV_BACKUP", script)
+        self.assertIn("PREV_UNIT_BACKUP", script)
+        self.assertIn("find /opt/readmaxing-worker/releases -mindepth 1 -maxdepth 1 -type d -printf", script)
+        self.assertLess(script.index("unittest discover"), script.index("mv -f /etc/readmaxing-worker.env.staged"))
         self.assertLess(script.index("unittest discover"), script.index("ln -sfn"))
         self.assertLess(script.index("ln -sfn"), script.index("systemctl restart"))
-        self.assertIn("tail -n +4", script)
 
     def test_atomic_env_write_creates_0600_temp_before_tee(self) -> None:
         cmd = deploy_worker._build_atomic_env_write_cmd(
@@ -67,6 +106,30 @@ class DeployWorkerTest(unittest.TestCase):
         self.assertIn("sudo install -m 600 -o root -g root /dev/null /etc/readmaxing-worker.env.tmp", cmd)
         self.assertIn("sudo mv -f /etc/readmaxing-worker.env.tmp /etc/readmaxing-worker.env", cmd)
         self.assertLess(cmd.index("install -m 600"), cmd.index("sudo tee"))
+
+    def test_ssh_base_cmd_supports_batch_mode_and_known_hosts(self) -> None:
+        cmd = deploy_worker._ssh_base_cmd(
+            "ubuntu",
+            "203.0.113.10",
+            "/tmp/key",
+            batch_mode=True,
+            known_hosts="/tmp/known_hosts",
+        )
+        self.assertEqual(
+            [
+                "ssh",
+                "-o",
+                "BatchMode=yes",
+                "-o",
+                "StrictHostKeyChecking=yes",
+                "-o",
+                "UserKnownHostsFile=/tmp/known_hosts",
+                "-i",
+                "/tmp/key",
+                "ubuntu@203.0.113.10",
+            ],
+            cmd,
+        )
 
     def test_dry_run_does_not_silently_reuse_local_worker_token(self) -> None:
         buf = io.StringIO()
@@ -88,6 +151,10 @@ class DeployWorkerTest(unittest.TestCase):
 
     def test_invalid_service_name_returns_exit_code_2(self) -> None:
         rc = deploy_worker.main(["--service-name", "../escape", "--dry-run"])
+        self.assertEqual(2, rc)
+
+    def test_invalid_remote_dir_returns_exit_code_2(self) -> None:
+        rc = deploy_worker.main(["--remote-dir", "/opt/../evil", "--dry-run"])
         self.assertEqual(2, rc)
 
     def test_ssh_vm_builds_command_with_key_and_extra_args(self) -> None:

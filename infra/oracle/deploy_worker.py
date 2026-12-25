@@ -14,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 TF_DIR = REPO_ROOT / "infra" / "oracle"
 CLI_DIR = REPO_ROOT / "apps" / "cli"
 WORKER_DIR = REPO_ROOT / "apps" / "worker"
+EDGE_CLIENT_DIR = REPO_ROOT / "packages" / "edge-client"
 ENV_LOCAL_PATH = REPO_ROOT / ".env.local"
 LIVE_TOKEN_PREFIX = "rm_live_"
 WORKER_SYSTEM_USER = "readmaxing"
@@ -21,6 +22,12 @@ WORKER_STATE_DIR = "/var/lib/readmaxing"
 DEFAULT_REMOTE_DIR = "/opt/readmaxing-worker"
 RELEASES_TO_KEEP = 3
 SERVICE_NAME_REGEX = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+REMOTE_DIR_REGEX = re.compile(r"^/[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$")
+UV_VERSION = "0.13.5"
+UV_SHA256 = {
+    "x86_64": "f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f",
+    "aarch64": "4bb69cf95ed13f23713bb7bc09f241896ea0c75b7c557e615a20604b82f9c403",
+}
 
 ENGINE_PACKAGES: dict[str, list[str]] = {
     "phonon": ["ptts"],
@@ -37,6 +44,17 @@ def _validate_service_name(service_name: str) -> str:
         raise ValueError(
             f"Invalid --service-name '{service_name}': must match {SERVICE_NAME_REGEX.pattern}",
         )
+    return cleaned
+
+
+def _validate_remote_dir(remote_dir: str) -> str:
+    cleaned = remote_dir.strip().rstrip("/")
+    if not cleaned or not REMOTE_DIR_REGEX.fullmatch(cleaned):
+        raise ValueError(
+            f"Invalid --remote-dir '{remote_dir}': must match {REMOTE_DIR_REGEX.pattern}",
+        )
+    if ".." in cleaned.split("/"):
+        raise ValueError(f"Invalid --remote-dir '{remote_dir}': '..' segments are not allowed")
     return cleaned
 
 
@@ -81,8 +99,25 @@ def _resolve_host(cli_host: str | None) -> str:
     )
 
 
-def _ssh_base_cmd(user: str, host: str, key_path: str) -> list[str]:
-    cmd = ["ssh", "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=accept-new"]
+def _ssh_base_cmd(
+    user: str,
+    host: str,
+    key_path: str,
+    *,
+    batch_mode: bool = False,
+    known_hosts: str = "",
+    strict_host_key_checking: str | None = None,
+) -> list[str]:
+    batch_val = "yes" if batch_mode else "no"
+    if strict_host_key_checking:
+        strict_val = strict_host_key_checking
+    elif known_hosts:
+        strict_val = "yes"
+    else:
+        strict_val = "accept-new"
+    cmd = ["ssh", "-o", f"BatchMode={batch_val}", "-o", f"StrictHostKeyChecking={strict_val}"]
+    if known_hosts:
+        cmd.extend(["-o", f"UserKnownHostsFile={known_hosts}"])
     if key_path:
         cmd.extend(["-i", key_path])
     cmd.append(f"{user}@{host}")
@@ -112,15 +147,22 @@ def _remote_has_worker_token(ssh_base: list[str], env_path: str) -> bool:
     return proc.returncode == 0
 
 
-def _build_worker_tarball(worker_dir: Path) -> bytes:
+def _add_dir_to_tar(tar: tarfile.TarFile, source_dir: Path, prefix: str = "") -> None:
+    for path in sorted(source_dir.rglob("*")):
+        rel = path.relative_to(source_dir)
+        if any(part in EXCLUDE_DIR_NAMES for part in rel.parts) or path.suffix in (".pyc", ".pyo"):
+            continue
+        if path.is_file():
+            arcname = f"{prefix}/{rel.as_posix()}" if prefix else rel.as_posix()
+            tar.add(path, arcname=arcname)
+
+
+def _build_worker_tarball(worker_dir: Path, edge_client_dir: Path | None = None) -> bytes:
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for path in sorted(worker_dir.rglob("*")):
-            rel = path.relative_to(worker_dir)
-            if any(part in EXCLUDE_DIR_NAMES for part in rel.parts) or path.suffix in (".pyc", ".pyo"):
-                continue
-            if path.is_file():
-                tar.add(path, arcname=rel.as_posix())
+        _add_dir_to_tar(tar, worker_dir)
+        if edge_client_dir is not None and edge_client_dir.is_dir():
+            _add_dir_to_tar(tar, edge_client_dir, prefix="vendor/edge-client")
     return buf.getvalue()
 
 
@@ -184,9 +226,17 @@ def _build_remote_env_file(
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def _build_atomic_env_write_cmd(*, env_path: str, remote_dir: str, preserve_existing_token: bool) -> str:
+def _build_atomic_env_write_cmd(
+    *,
+    env_path: str,
+    remote_dir: str,
+    preserve_existing_token: bool,
+    target_path: str | None = None,
+) -> str:
     quoted_env = shlex.quote(env_path)
-    quoted_tmp = shlex.quote(f"{env_path}.tmp")
+    dest_path = target_path or env_path
+    quoted_dest = shlex.quote(dest_path)
+    quoted_tmp = shlex.quote(f"{dest_path}.tmp")
     quoted_dir = shlex.quote(remote_dir)
     preserve_line = (
         f" && sudo grep '^WORKER_TOKEN=' {quoted_env} | sudo tee -a {quoted_tmp} >/dev/null"
@@ -198,7 +248,7 @@ def _build_atomic_env_write_cmd(*, env_path: str, remote_dir: str, preserve_exis
         f"sudo install -m 600 -o root -g root /dev/null {quoted_tmp} && "
         f"sudo tee {quoted_tmp} >/dev/null"
         f"{preserve_line} && "
-        f"sudo mv -f {quoted_tmp} {quoted_env} && "
+        f"sudo mv -f {quoted_tmp} {quoted_dest} && "
         f"sudo rm -f {quoted_dir}/.env"
     )
 
@@ -210,6 +260,8 @@ def _build_systemd_unit(
     poll_interval: float,
     visibility_timeout: int,
 ) -> str:
+    remote_dir = _validate_remote_dir(remote_dir)
+    service_name = _validate_service_name(service_name)
     current_dir = f"{remote_dir}/current"
     protect_home = "read-only" if remote_dir.startswith("/home/") else "true"
     return f"""[Unit]
@@ -253,28 +305,61 @@ def _build_remote_release_script(
     visibility_timeout: int,
     skip_tests: bool,
     no_start: bool,
+    staged_env_path: str | None = None,
 ) -> str:
+    remote_dir = _validate_remote_dir(remote_dir)
+    service_name = _validate_service_name(service_name)
     quoted_dir = shlex.quote(remote_dir)
     quoted_release = shlex.quote(release_dir)
     quoted_current = shlex.quote(f"{remote_dir}/current")
     quoted_releases = shlex.quote(f"{remote_dir}/releases")
     quoted_state = shlex.quote(WORKER_STATE_DIR)
     quoted_service = shlex.quote(service_name)
+    quoted_unit_path = shlex.quote(f"/etc/systemd/system/{service_name}.service")
+    quoted_env_path = shlex.quote(f"/etc/{service_name}.env")
+    quoted_staged_env = shlex.quote(staged_env_path) if staged_env_path else ""
     quoted_pkgs = " ".join(shlex.quote(p) for p in packages)
 
+    install_targets = [f"{quoted_release}/vendor/edge-client"]
+    if quoted_pkgs:
+        install_targets.append(quoted_pkgs)
     install_pkgs_line = (
-        f'"$UV_BIN" pip install --python {quoted_release}/.venv {quoted_pkgs}' if packages else "true"
+        f'"$UV_BIN" pip install --python {quoted_release}/.venv {" ".join(install_targets)}'
     )
     test_line = (
         'echo "Skipping remote unit tests (--skip-tests)"'
         if skip_tests
         else f"sudo -u {WORKER_SYSTEM_USER} {quoted_release}/.venv/bin/python -m unittest discover -s {quoted_release}/tests -v"
     )
-    service_action = (
-        f"sudo systemctl enable {quoted_service} && sudo systemctl stop {quoted_service} || true"
-        if no_start
-        else f"sudo systemctl enable {quoted_service} && sudo systemctl restart {quoted_service} && sudo systemctl status {quoted_service} --no-pager -l"
+    env_swap_line = (
+        f"if sudo test -f {quoted_staged_env}; then sudo mv -f {quoted_staged_env} {quoted_env_path}; fi"
+        if staged_env_path
+        else "true"
     )
+    if no_start:
+        service_action = (
+            f"sudo systemctl enable {quoted_service} && sudo systemctl stop {quoted_service} || true"
+        )
+    else:
+        service_action = f"""if ! (sudo systemctl enable {quoted_service} && sudo systemctl restart {quoted_service} && sudo systemctl is-active --quiet {quoted_service}); then
+  echo "ERROR: {service_name} failed to start; rolling back to previous release..." >&2
+  if [ -n "$PREV_RELEASE" ]; then
+    sudo ln -sfn "$PREV_RELEASE" {quoted_current}
+  fi
+  if [ -n "$PREV_UNIT_BACKUP" ] && sudo test -f "$PREV_UNIT_BACKUP"; then
+    sudo cp -a "$PREV_UNIT_BACKUP" {quoted_unit_path}
+  fi
+  if [ -n "$PREV_ENV_BACKUP" ] && sudo test -f "$PREV_ENV_BACKUP"; then
+    sudo cp -a "$PREV_ENV_BACKUP" {quoted_env_path}
+  fi
+  sudo systemctl daemon-reload
+  if [ -n "$PREV_RELEASE" ]; then
+    sudo systemctl restart {quoted_service} || true
+  fi
+  sudo rm -rf "$BACKUP_DIR"
+  exit 1
+fi
+sudo systemctl status {quoted_service} --no-pager -l"""
     unit_content = _build_systemd_unit(
         remote_dir=remote_dir,
         service_name=service_name,
@@ -285,7 +370,7 @@ def _build_remote_release_script(
     return f"""set -euo pipefail
 export PATH="/usr/local/bin:$HOME/.local/bin:$PATH"
 
-echo "[1/5] Ensuring Ubuntu prerequisites (readmaxing user, ffmpeg, uv)..."
+echo "[1/5] Ensuring Ubuntu prerequisites (readmaxing user, ffmpeg, pinned uv)..."
 if ! id -u {WORKER_SYSTEM_USER} >/dev/null 2>&1; then
   sudo useradd --system --home-dir {quoted_state} --create-home --shell /usr/sbin/nologin {WORKER_SYSTEM_USER}
 fi
@@ -294,29 +379,75 @@ if ! command -v ffmpeg >/dev/null 2>&1; then
   sudo apt-get update -y && sudo apt-get install -y ffmpeg
 fi
 if ! command -v uv >/dev/null 2>&1; then
-  curl -LsSf https://astral.sh/uv/install.sh | sh
-  export PATH="$HOME/.local/bin:$PATH"
+  UV_VERSION="{UV_VERSION}"
+  case "$(uname -m)" in
+    x86_64)
+      UV_ARCH="x86_64-unknown-linux-gnu"
+      UV_SHA256="{UV_SHA256['x86_64']}"
+      ;;
+    aarch64|arm64)
+      UV_ARCH="aarch64-unknown-linux-gnu"
+      UV_SHA256="{UV_SHA256['aarch64']}"
+      ;;
+    *)
+      echo "Unsupported architecture for uv: $(uname -m)" >&2
+      exit 1
+      ;;
+  esac
+  TMP_UV_DIR="$(mktemp -d)"
+  curl -fsSL -o "$TMP_UV_DIR/uv.tar.gz" "https://github.com/astral-sh/uv/releases/download/${{UV_VERSION}}/uv-${{UV_ARCH}}.tar.gz"
+  echo "${{UV_SHA256}}  $TMP_UV_DIR/uv.tar.gz" | sha256sum -c -
+  tar -xzf "$TMP_UV_DIR/uv.tar.gz" -C "$TMP_UV_DIR"
+  sudo install -m 755 "$TMP_UV_DIR/uv-${{UV_ARCH}}/uv" /usr/local/bin/uv
+  sudo install -m 755 "$TMP_UV_DIR/uv-${{UV_ARCH}}/uvx" /usr/local/bin/uvx
+  rm -rf "$TMP_UV_DIR"
 fi
 UV_BIN="$(command -v uv)"
 
 echo "[2/5] Building venv in staged release ({release_dir})..."
 "$UV_BIN" venv --python 3.12 {quoted_release}/.venv
 {install_pkgs_line}
-sudo chown -R {WORKER_SYSTEM_USER}:{WORKER_SYSTEM_USER} {quoted_release} {quoted_dir}/models {quoted_state}
+sudo chown -R root:{WORKER_SYSTEM_USER} {quoted_release}
+sudo chmod -R g+rX,o-w {quoted_release}
+sudo chown -R {WORKER_SYSTEM_USER}:{WORKER_SYSTEM_USER} {quoted_dir}/models {quoted_state}
 
 echo "[3/5] Verifying staged release unit tests..."
 cd {quoted_release}
 {test_line}
 
-echo "[4/5] Activating release symlink and systemd unit ({service_name})..."
-sudo tee /etc/systemd/system/{service_name}.service >/dev/null <<'EOF'
+echo "[4/5] Activating release symlink, env, and systemd unit ({service_name})..."
+BACKUP_DIR="$(mktemp -d)"
+PREV_RELEASE=""
+PREV_UNIT_BACKUP=""
+PREV_ENV_BACKUP=""
+if [ -L {quoted_current} ]; then
+  PREV_RELEASE="$(readlink -f {quoted_current} || true)"
+fi
+if sudo test -f {quoted_unit_path}; then
+  PREV_UNIT_BACKUP="$BACKUP_DIR/prev.service"
+  sudo cp -a {quoted_unit_path} "$PREV_UNIT_BACKUP"
+fi
+if sudo test -f {quoted_env_path}; then
+  PREV_ENV_BACKUP="$BACKUP_DIR/prev.env"
+  sudo cp -a {quoted_env_path} "$PREV_ENV_BACKUP"
+fi
+{env_swap_line}
+sudo tee {quoted_unit_path} >/dev/null <<'EOF'
 {unit_content}EOF
 sudo ln -sfn {quoted_release} {quoted_current}
 sudo systemctl daemon-reload
 {service_action}
+sudo rm -rf "$BACKUP_DIR"
 
 echo "[5/5] Pruning old releases (keeping latest {RELEASES_TO_KEEP})..."
-ls -1dt {quoted_releases}/* 2>/dev/null | tail -n +{RELEASES_TO_KEEP + 1} | xargs -r sudo rm -rf
+idx=0
+while IFS= read -r -d '' entry; do
+  rel_path="${{entry#* }}"
+  idx=$((idx + 1))
+  if [ "$idx" -gt {RELEASES_TO_KEEP} ]; then
+    sudo rm -rf "$rel_path"
+  fi
+done < <(find {quoted_releases} -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\\0' | sort -zrn)
 """
 
 
@@ -328,6 +459,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", help="Oracle VM IP/hostname (defaults to ORACLE_SSH_HOST or Terraform public_ip).")
     parser.add_argument("--user", help="SSH username (defaults to ORACLE_SSH_USER or 'ubuntu').")
     parser.add_argument("--key", help="Optional SSH private key path (defaults to ORACLE_SSH_KEY if set).")
+    parser.add_argument("--known-hosts", help="Optional SSH known_hosts file (defaults to ORACLE_SSH_KNOWN_HOSTS if set).")
+    parser.add_argument("--batch-mode", action="store_true", help="Enable SSH BatchMode=yes for non-interactive deploys.")
     parser.add_argument("--remote-dir", default=DEFAULT_REMOTE_DIR, help=f"Remote root dir (default: {DEFAULT_REMOTE_DIR}).")
     parser.add_argument("--service-name", default="readmaxing-worker", help="systemd service name.")
     parser.add_argument("--engines", default="phonon,kokoro", help="Comma-separated TTS engines: phonon, kokoro, zonos3, all, none.")
@@ -349,6 +482,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
         service_name = _validate_service_name(args.service_name)
+        remote_dir = _validate_remote_dir(args.remote_dir or DEFAULT_REMOTE_DIR)
         packages = _resolve_engine_packages(args.engines)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
@@ -356,10 +490,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     user = _resolve_setting(args.user, "ORACLE_SSH_USER", "ubuntu")
     key_path = _resolve_setting(args.key, "ORACLE_SSH_KEY")
+    known_hosts = _resolve_setting(args.known_hosts, "ORACLE_SSH_KNOWN_HOSTS")
+    batch_mode = bool(args.batch_mode or _resolve_setting(None, "ORACLE_SSH_BATCH_MODE").lower() in ("1", "true", "yes"))
     worker_url = _resolve_setting(args.worker_url, "WORKER_URL")
     explicit_token = (args.token or "").strip()
     hf_token = _resolve_setting(args.hf_token, "HF_TOKEN")
-    remote_dir = args.remote_dir.strip() or DEFAULT_REMOTE_DIR
 
     if not worker_url:
         print("WORKER_URL is required (set in .env.local or pass --worker-url).", file=sys.stderr)
@@ -374,7 +509,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     device_name = args.device_name.strip() or f"oracle-{host}"
     release_id = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     release_dir = f"{remote_dir}/releases/{release_id}"
-    tarball = _build_worker_tarball(WORKER_DIR)
+    tarball = _build_worker_tarball(WORKER_DIR, EDGE_CLIENT_DIR)
 
     if args.dry_run:
         if explicit_token:
@@ -392,8 +527,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Tarball     : {len(tarball)} bytes")
         return 0
 
-    ssh_base = _ssh_base_cmd(user, host, key_path)
+    ssh_base = _ssh_base_cmd(user, host, key_path, batch_mode=batch_mode, known_hosts=known_hosts)
     env_path = f"/etc/{service_name}.env"
+    staged_env_path = f"{env_path}.staged"
 
     preserve_existing_token = False
     worker_token: str | None = explicit_token or None
@@ -422,7 +558,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         stdin_bytes=tarball,
     )
 
-    print(f"Writing {env_path} atomically (0600 root:root)...")
+    print(f"Staging {staged_env_path} atomically (0600 root:root)...")
     env_bytes = _build_remote_env_file(
         worker_url=worker_url,
         worker_token=worker_token,
@@ -435,6 +571,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             env_path=env_path,
             remote_dir=remote_dir,
             preserve_existing_token=preserve_existing_token,
+            target_path=staged_env_path,
         ),
         stdin_bytes=env_bytes,
     )
@@ -449,6 +586,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         visibility_timeout=args.visibility_timeout,
         skip_tests=args.skip_tests,
         no_start=args.no_start,
+        staged_env_path=staged_env_path,
     )
     _run_ssh(ssh_base, "bash -s", stdin_bytes=script.encode("utf-8"))
     print(f"Worker deployed and running on {user}@{host}. View logs with: just ssh-worker-logs")
