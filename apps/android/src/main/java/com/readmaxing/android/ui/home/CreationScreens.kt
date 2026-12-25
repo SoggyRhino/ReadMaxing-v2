@@ -173,7 +173,7 @@ fun ImportEpubRoute(
                         horizontalArrangement = Arrangement.End,
                     ) {
                         Button(
-                            enabled = selectedFile != null,
+                            enabled = selectedFile != null && uploadToCloud,
                             shape = RoundedCornerShape(999.dp),
                             onClick = {
                                 val file = selectedFile ?: return@Button
@@ -326,9 +326,17 @@ fun ImportEpubRoute(
                         ) {
                             Text("Upload to Cloud", style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                text = "Sync parsed chapters and cover to Edge",
+                                text = if (uploadToCloud) {
+                                    "Sync parsed chapters and cover to Edge"
+                                } else {
+                                    "Local-only import is not supported yet — enable Cloud upload to continue"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (uploadToCloud) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                },
                             )
                         }
                         Switch(checked = uploadToCloud, onCheckedChange = { uploadToCloud = it })

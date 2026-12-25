@@ -1,5 +1,6 @@
 package com.readmaxing.android.ui.reader
 
+import com.readmaxing.core.runCatchingCancellable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -91,7 +92,7 @@ class TextReaderViewModel(
         if (localState.value.isSyncingToc) return
         localState.update { it.copy(isSyncingToc = true) }
         viewModelScope.launch {
-            runCatching { library.syncChapterList(instanceKey) }
+            runCatchingCancellable { library.syncChapterList(instanceKey) }
                 .onSuccess {
                     localState.update { it.copy(isSyncingToc = false) }
                 }
@@ -135,7 +136,7 @@ class TextReaderViewModel(
             )
         }
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 library.getChapterContent(
                     instanceKey = instanceKey,
                     chapterNumber = chapterNumber,
@@ -194,7 +195,7 @@ class TextReaderViewModel(
 
     private fun persistProgress(chapterNumber: Int, scrollOffset: Int) {
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 library.saveReadingProgress(
                     instanceKey = instanceKey,
                     chapterNumber = chapterNumber,

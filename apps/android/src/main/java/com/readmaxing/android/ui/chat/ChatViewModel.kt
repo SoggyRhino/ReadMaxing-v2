@@ -1,5 +1,6 @@
 package com.readmaxing.android.ui.chat
 
+import com.readmaxing.core.runCatchingCancellable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -171,7 +172,7 @@ class ChatViewModel(
         val novelId = uiState.value.selectedNovel?.id ?: return
         cancelActiveTurn()
         viewModelScope.launch {
-            runCatching { library.createChatSession(novelId = novelId) }
+            runCatchingCancellable { library.createChatSession(novelId = novelId) }
                 .onSuccess { newId ->
                     activeSessionIdFlow.value = newId
                     localState.update { it.copy(errorMessage = null) }
@@ -184,7 +185,7 @@ class ChatViewModel(
 
     fun renameSession(sessionId: String, newTitle: String) {
         viewModelScope.launch {
-            runCatching { library.renameChatSession(sessionId, newTitle) }
+            runCatchingCancellable { library.renameChatSession(sessionId, newTitle) }
                 .onFailure { err ->
                     localState.update { it.copy(errorMessage = err.message ?: "Failed to rename chat") }
                 }
@@ -197,7 +198,7 @@ class ChatViewModel(
             activeSessionIdFlow.value = null
         }
         viewModelScope.launch {
-            runCatching { library.deleteChatSession(sessionId) }
+            runCatchingCancellable { library.deleteChatSession(sessionId) }
                 .onFailure { err ->
                     localState.update { it.copy(errorMessage = err.message ?: "Failed to delete chat") }
                 }
@@ -237,7 +238,7 @@ class ChatViewModel(
 
     fun approveProposal(messageId: String, attachToNovelOverride: Boolean? = null) {
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 library.approveChatProposal(
                     messageId = messageId,
                     attachToNovelOverride = attachToNovelOverride,

@@ -1,5 +1,6 @@
 package com.readmaxing.android.ui.instance
 
+import com.readmaxing.core.runCatchingCancellable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -113,7 +114,7 @@ fun NovelOverviewRoute(
         if (isWorking || novel == null) return
         isWorking = true
         scope.launch {
-            runCatching {
+            runCatchingCancellable {
                 val rawKey = library.createInstance(
                     novelId = novel.id,
                     pipelineId = null,
@@ -269,7 +270,7 @@ fun OpenInstanceRoute(
     var isWorking by remember { mutableStateOf(false) }
 
     LaunchedEffect(instanceKey) {
-        runCatching { library.syncChapterList(instanceKey) }
+        runCatchingCancellable { library.syncChapterList(instanceKey) }
     }
 
     OpenInstanceScreen(
@@ -279,14 +280,14 @@ fun OpenInstanceRoute(
         snackbarHostState = snackbarHostState,
         onNavigateBack = {
             scope.launch {
-                runCatching { library.setActiveInstance(null) }
+                runCatchingCancellable { library.setActiveInstance(null) }
                 onNavigateBackToHome()
             }
         },
         onOpenTextReader = { onOpenTextReader(instanceKey) },
         onOpenChapterInReader = { chapterNumber ->
             scope.launch {
-                runCatching {
+                runCatchingCancellable {
                     library.saveReadingProgress(
                         instanceKey = instanceKey,
                         chapterNumber = chapterNumber,
@@ -313,7 +314,7 @@ fun OpenInstanceRoute(
             if (!isWorking) {
                 isWorking = true
                 scope.launch {
-                    runCatching {
+                    runCatchingCancellable {
                         library.syncFromEdge()
                         library.syncChapterList(instanceKey)
                     }.onSuccess {
@@ -329,7 +330,7 @@ fun OpenInstanceRoute(
             if (!isWorking) {
                 isWorking = true
                 scope.launch {
-                    runCatching { library.startOrResumeCursor(instanceKey) }
+                    runCatchingCancellable { library.startOrResumeCursor(instanceKey) }
                         .onSuccess { snackbarHostState.showSnackbar("Processing started") }
                         .onFailure { err -> snackbarHostState.showSnackbar(err.message ?: "Failed") }
                     isWorking = false
@@ -340,7 +341,7 @@ fun OpenInstanceRoute(
             if (!isWorking) {
                 isWorking = true
                 scope.launch {
-                    runCatching { library.stopCursor(instanceKey) }
+                    runCatchingCancellable { library.stopCursor(instanceKey) }
                         .onSuccess { snackbarHostState.showSnackbar("Processing stopped") }
                         .onFailure { err -> snackbarHostState.showSnackbar(err.message ?: "Failed") }
                     isWorking = false

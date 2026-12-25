@@ -1,5 +1,6 @@
 package com.readmaxing.android.ui.home
 
+import com.readmaxing.core.runCatchingCancellable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -87,7 +88,7 @@ class HomeViewModel(
         if (transientState.value.isRefreshing) return
         transientState.update { it.copy(isRefreshing = true) }
         viewModelScope.launch {
-            runCatching { library.syncFromEdge() }
+            runCatchingCancellable { library.syncFromEdge() }
                 .onSuccess {
                     transientState.update { it.copy(isRefreshing = false) }
                 }
@@ -104,7 +105,7 @@ class HomeViewModel(
 
     fun openInstance(instanceKey: String, onOpened: (String) -> Unit) {
         viewModelScope.launch {
-            runCatching { library.setActiveInstance(instanceKey) }
+            runCatchingCancellable { library.setActiveInstance(instanceKey) }
             onOpened(instanceKey)
         }
     }
@@ -120,7 +121,7 @@ class HomeViewModel(
             it.copy(activeTransfer = TransferProgress(message = "Opening EPUB..."))
         }
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 val stream = openInputStream()
                     ?: throw IllegalStateException("Could not open selected EPUB file")
                 stream.use { input ->
@@ -159,7 +160,7 @@ class HomeViewModel(
         seekChapter: Int? = null,
     ) {
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 library.createInstance(
                     novelId = novelId,
                     pipelineId = pipelineId,
@@ -180,7 +181,7 @@ class HomeViewModel(
         if (transientState.value.isLoadingStages) return
         transientState.update { it.copy(isLoadingStages = true) }
         viewModelScope.launch {
-            runCatching { library.listStages() }
+            runCatchingCancellable { library.listStages() }
                 .onSuccess { stages ->
                     transientState.update { it.copy(stages = stages, isLoadingStages = false) }
                 }
@@ -203,7 +204,7 @@ class HomeViewModel(
             it.copy(isLoadingAiProviders = true, aiProvidersError = null)
         }
         viewModelScope.launch {
-            runCatching { library.listAiProviders(includeDisabled = false) }
+            runCatchingCancellable { library.listAiProviders(includeDisabled = false) }
                 .onSuccess { providers ->
                     transientState.update {
                         it.copy(
@@ -230,7 +231,7 @@ class HomeViewModel(
         steps: List<StageSummary>,
     ) {
         viewModelScope.launch {
-            runCatching { library.createPipeline(name, description, steps) }
+            runCatchingCancellable { library.createPipeline(name, description, steps) }
                 .onSuccess { created ->
                     transientState.update {
                         it.copy(userMessage = "Created pipeline \"${created.name}\"")
@@ -246,7 +247,7 @@ class HomeViewModel(
 
     fun createRegexStage(name: String, pattern: String, replacement: String, flags: String) {
         viewModelScope.launch {
-            runCatching { library.createRegexStage(name, pattern, replacement, flags) }
+            runCatchingCancellable { library.createRegexStage(name, pattern, replacement, flags) }
                 .onSuccess { created ->
                     transientState.update {
                         it.copy(
@@ -272,7 +273,7 @@ class HomeViewModel(
         temperature: Double,
     ) {
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 library.createAiStage(
                     name = name,
                     provider = provider,
@@ -303,7 +304,7 @@ class HomeViewModel(
         audioFormat: String,
     ) {
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 library.createTtsStage(
                     name = name,
                     engineId = engineId,
@@ -334,7 +335,7 @@ class HomeViewModel(
             it.copy(activeTransfer = TransferProgress(message = "Preparing export..."))
         }
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 val out = openOutputStream()
                     ?: throw IllegalStateException("Could not open destination file")
                 library.exportInstanceAsEpub(
@@ -370,7 +371,7 @@ class HomeViewModel(
         mediaType: String?,
     ) {
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 val stream = openInputStream()
                     ?: throw IllegalStateException("Could not read selected image")
                 library.setNovelCover(novelId, stream, mediaType)
@@ -386,7 +387,7 @@ class HomeViewModel(
 
     fun startOrResumeCursor(instanceKey: String) {
         viewModelScope.launch {
-            runCatching { library.startOrResumeCursor(instanceKey) }
+            runCatchingCancellable { library.startOrResumeCursor(instanceKey) }
                 .onSuccess {
                     transientState.update { it.copy(userMessage = "Processing started") }
                 }
@@ -400,7 +401,7 @@ class HomeViewModel(
 
     fun stopCursor(instanceKey: String) {
         viewModelScope.launch {
-            runCatching { library.stopCursor(instanceKey) }
+            runCatchingCancellable { library.stopCursor(instanceKey) }
                 .onSuccess {
                     transientState.update { it.copy(userMessage = "Processing stopped") }
                 }
@@ -414,7 +415,7 @@ class HomeViewModel(
 
     fun removeInstance(instanceKey: String, deleteEdgeCursor: Boolean) {
         viewModelScope.launch {
-            runCatching { library.removeInstance(instanceKey, deleteEdgeCursor) }
+            runCatchingCancellable { library.removeInstance(instanceKey, deleteEdgeCursor) }
                 .onSuccess {
                     transientState.update { it.copy(userMessage = "Instance removed") }
                 }
@@ -428,7 +429,7 @@ class HomeViewModel(
 
     fun deleteNovelFromServer(novelId: String) {
         viewModelScope.launch {
-            runCatching { library.deleteNovelFromServer(novelId) }
+            runCatchingCancellable { library.deleteNovelFromServer(novelId) }
                 .onSuccess {
                     transientState.update { it.copy(userMessage = "Novel deleted from server") }
                 }

@@ -1,5 +1,6 @@
 package com.readmaxing.android.ui.pairing
 
+import com.readmaxing.core.runCatchingCancellable
 import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -67,13 +68,13 @@ class PairingViewModel(
 
         _uiState.update { it.copy(isSubmitting = true, errorMessage = null) }
         viewModelScope.launch {
-            runCatching {
+            runCatchingCancellable {
                 library.redeemPairingCode(
                     serverUrl = state.serverUrl,
                     pairingCode = state.pairingCode,
                     deviceName = state.deviceName,
                 )
-                runCatching { library.syncFromEdge() }
+                runCatchingCancellable { library.syncFromEdge() }
             }.onSuccess {
                 _uiState.update { it.copy(isSubmitting = false, pairedSuccess = true) }
             }.onFailure { err ->
