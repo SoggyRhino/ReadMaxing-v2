@@ -1,6 +1,6 @@
 # ReadMaxing
 
-EPUB-to-audiobook pipeline built on Cloudflare Workers, a Python TTS worker, a Python management CLI, and a Kotlin EPUB library.
+EPUB-to-audiobook pipeline and synced reader/player built on Cloudflare Workers, a Python TTS worker (local or Oracle Cloud), a Python management CLI, a Kotlin EPUB library, and an Android Compose client.
 
 ## Layout
 
@@ -62,11 +62,18 @@ Run `just --list` for all recipes. Key commands:
 | `just edge-check` | Typecheck `apps/edge` |
 | `just edge-deploy` | Deploy Cloudflare Workers |
 | `just cli` | Launch the interactive CLI |
+| `just cli-test` | Run Python CLI unit tests |
+| `just edge-client-test` | Run shared Python `edge-client` unit tests |
 | `just worker` | Run the Python TTS worker |
 | `just worker-test` | Run Python worker unit tests |
-| `./gradlew test` | Run Kotlin EPUB tests |
+| `just epub-test` | Run Kotlin EPUB library and `epub-cli` tests |
+| `just tf-validate` | Format-check and validate Oracle Terraform config |
 
 ## Environment Variables
 
 - **Root `.env.local`** (see `.env.local.example`): used by `.justfile`, `apps/cli`, `apps/worker`, and `infra/oracle/deploy_worker.py` (`WORKER_URL`, `BOOTSTRAP_SECRET`, `ADMIN_TOKEN`, `WORKER_TOKEN`, `CLOUDFLARE_API_TOKEN`, optional `READMAXING_MODELS_DIR` and `ORACLE_SSH_*`).
 - **Edge `apps/edge/.dev.vars`** (see `apps/edge/.dev.vars.example`): local Wrangler secrets (`BOOTSTRAP_SECRET`, `CF_ACCOUNT_ID`, `CF_AIG_TOKEN`, `CF_QUEUE_ID`, `CF_QUEUE_API_TOKEN`).
+
+## Contributing & Agents
+
+See [AGENTS.md](AGENTS.md) for architecture notes, repository conventions, verification commands, and commit guidelines.
