@@ -710,9 +710,13 @@ describe("pipeline stages API", () => {
     expect(patchRx.status).toBe(200);
     expect(await patchRx.json()).toMatchObject({ id: "rx-1", name: "Rx Renamed" });
 
-    const patchTts = await req("/stages/tts/tts-1", "PATCH", { audio_format: "mp3" });
+    // Changing audio_format while chapter_audio references the stage is blocked (EDGE-09)
+    const conflictTts = await req("/stages/tts/tts-1", "PATCH", { audio_format: "mp3" });
+    expect(conflictTts.status).toBe(409);
+
+    const patchTts = await req("/stages/tts/tts-1", "PATCH", { bitrate_kbps: 64 });
     expect(patchTts.status).toBe(200);
-    expect(await patchTts.json()).toMatchObject({ id: "tts-1", audio_format: "mp3" });
+    expect(await patchTts.json()).toMatchObject({ id: "tts-1", bitrate_kbps: 64, audio_format: "opus" });
 
     // Unknown engine on TTS PATCH -> 400
     expect((await req("/stages/tts/tts-1", "PATCH", { engine_id: "nope" })).status).toBe(400);
@@ -739,5 +743,138 @@ describe("pipeline stages API", () => {
     expect((await req("/stages/ai/ai-1", "DELETE")).status).toBe(404);
     expect((await req("/stages/tts/tts-1", "DELETE")).status).toBe(404);
     expect((await req("/stages/tts/engines/eng-1", "DELETE")).status).toBe(404);
+  });
+
+  it("clears ai_artifact_cache when PATCH /stages/ai/:id changes generation fields (EDGE-02)", async () => {
+    await env.DB.prepare(
+      "INSERT INTO novels (id, title, author, metadata_json, created_at) VALUES ('n-cache', 'Cache Novel', NULL, NULL, 1000)",
+    ).run();
+    const createRes = await exports.default.fetch("http://example.com/stages/ai", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.99",
+      },
+      body: JSON.stringify({
+        name: "Cache Stage",
+        provider: "gemini",
+        model_name: "gemini-2.5-pro",
+        system_prompt: "Old system",
+        user_prompt_template: "Clean: {{text}}",
+        temperature: 0.2,
+      }),
+    });
+    expect(createRes.status).toBe(201);
+    const { id: stageId } = (await createRes.json()) as { id: string };
+
+    await env.DB.prepare(
+      `INSERT INTO ai_artifact_cache (ai_stage_id, input_hash, novel_id, output_content, created_at, last_accessed_at)
+       VALUES (?, 'hash-1', 'n-cache', 'cached output', 1000, 1000)`,
+    )
+      .bind(stageId)
+      .run();
+
+    // Name-only patch must preserve cache
+    const namePatch = await exports.default.fetch(`http://example.com/stages/ai/${stageId}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.99",
+      },
+      body: JSON.stringify({ name: "Renamed Stage" }),
+    });
+    expect(namePatch.status).toBe(200);
+    const afterName = await env.DB.prepare(
+      "SELECT COUNT(*) AS total FROM ai_artifact_cache WHERE ai_stage_id = ?",
+    )
+      .bind(stageId)
+      .first<{ total: number }>();
+    expect(Number(afterName?.total)).toBe(1);
+
+    // Changing temperature must invalidate cache
+    const tempPatch = await exports.default.fetch(`http://example.com/stages/ai/${stageId}`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.99",
+      },
+      body: JSON.stringify({ temperature: 0.7 }),
+    });
+    expect(tempPatch.status).toBe(200);
+    const afterTemp = await env.DB.prepare(
+      "SELECT COUNT(*) AS total FROM ai_artifact_cache WHERE ai_stage_id = ?",
+    )
+      .bind(stageId)
+      .first<{ total: number }>();
+    expect(Number(afterTemp?.total)).toBe(0);
+  });
+
+  it("rejects unsafe ReDoS patterns and excessive rules/pattern length on regex stages (EDGE-07)", async () => {
+    const req = (body: unknown) =>
+      exports.default.fetch("http://example.com/stages/regex", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.98",
+        },
+        body: JSON.stringify(body),
+      });
+
+    // Nested quantifier ReDoS
+    expect((await req({ name: "Bad1", rules: [{ pattern: "(a+)+", replacement: "" }] })).status).toBe(400);
+    expect((await req({ name: "Bad2", rules: [{ pattern: "(.*)*", replacement: "" }] })).status).toBe(400);
+    // Repeated identical alternation inside repeating group
+    expect((await req({ name: "Bad3", rules: [{ pattern: "(a|a)+", replacement: "" }] })).status).toBe(400);
+    // Pattern length > 500
+    expect((await req({ name: "TooLong", rules: [{ pattern: "a".repeat(501), replacement: "" }] })).status).toBe(400);
+    // Rules count > 100
+    const tooMany = Array.from({ length: 101 }, (_, i) => ({ pattern: `word${i}`, replacement: "" }));
+    expect((await req({ name: "TooMany", rules: tooMany })).status).toBe(400);
+    // Safe regex still accepted
+    expect((await req({ name: "Safe", rules: [{ pattern: "^Chapter\\s+\\d+", replacement: "" }] })).status).toBe(201);
+  });
+
+  it("blocks changing audio_format when chapter_audio rows reference the TTS stage (EDGE-09)", async () => {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO novels (id, title, author, metadata_json, created_at) VALUES ('n-fmt', 'Fmt', NULL, NULL, 1000)"),
+      env.DB.prepare("INSERT INTO chapters (id, novel_id, chapter_number, chapter_title, raw_content, created_at) VALUES ('ch-fmt', 'n-fmt', 1, 'Ch 1', 'Text', 1000)"),
+      env.DB.prepare("INSERT INTO tts_engines (id, name, description, param_schema_json, created_at) VALUES ('eng-fmt', 'Eng', NULL, '{}', 1000)"),
+      env.DB.prepare(
+        `INSERT INTO tts_stages (id, name, engine_id, model_name, sample_rate_hz, bitrate_kbps, audio_format, config_json, created_at)
+         VALUES ('tts-fmt', 'Stage', 'eng-fmt', 'm1', 24000, 32, 'opus', '{}', 1000)`,
+      ),
+      env.DB.prepare("INSERT INTO pipelines (id, name, description, created_at) VALUES ('p-fmt', 'Pipe', NULL, 1000)"),
+      env.DB.prepare(
+        `INSERT INTO chapter_audio (id, novel_id, chapter_number, pipeline_id, tts_stage_id, r2_key, sha256_hash, size_bytes, expires_at, created_at)
+         VALUES ('a-fmt', 'n-fmt', 1, 'p-fmt', 'tts-fmt', 'audio/n-fmt/p-fmt/1.opus', 'h', 10, 9999999999, 1000)`,
+      ),
+    ]);
+
+    const conflictRes = await exports.default.fetch("http://example.com/stages/tts/tts-fmt", {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.97",
+      },
+      body: JSON.stringify({ audio_format: "mp3" }),
+    });
+    expect(conflictRes.status).toBe(409);
+
+    // Same format or name change is still allowed
+    const okRes = await exports.default.fetch("http://example.com/stages/tts/tts-fmt", {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${adminToken}`,
+        "Content-Type": "application/json",
+        "CF-Connecting-IP": "198.51.100.97",
+      },
+      body: JSON.stringify({ name: "Stage Renamed", audio_format: "opus" }),
+    });
+    expect(okRes.status).toBe(200);
   });
 });

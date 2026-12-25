@@ -126,32 +126,33 @@ authRoutes.post("/pair", requireAdminOrBootstrap, validateJson(pairSchema), asyn
 authRoutes.post("/redeem", validateJson(redeemSchema), async (c) => {
   const { code: normalizedCode, device_name: deviceName } = c.req.valid("json");
   const nowSec = unixNow();
-
-  const redeemed = await c.env.DB.prepare(
-    `UPDATE pairing_codes
-     SET used_at = ?
-     WHERE code = ?
-       AND used_at IS NULL
-       AND expires_at > ?
-     RETURNING code, role, label`,
-  )
-    .bind(nowSec, normalizedCode, nowSec)
-    .first<RedeemedPairingRow>();
-
-  if (!redeemed) {
-    return c.json({ error: "Invalid, expired, or already used pairing code" }, 401);
-  }
-
   const tokenId = crypto.randomUUID();
   const plaintextToken = generateBearerToken();
   const tokenHash = await sha256Hex(plaintextToken);
 
-  await c.env.DB.prepare(
-    `INSERT INTO auth_tokens (id, name, role, token_hash, created_at, last_used_at, revoked_at)
-     VALUES (?, ?, ?, ?, ?, NULL, NULL)`,
-  )
-    .bind(tokenId, deviceName, redeemed.role, tokenHash, nowSec)
-    .run();
+  const [, redeemRes] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `INSERT INTO auth_tokens (id, name, role, token_hash, created_at, last_used_at, revoked_at)
+       SELECT ?, ?, role, ?, ?, NULL, NULL
+       FROM pairing_codes
+       WHERE code = ?
+         AND used_at IS NULL
+         AND expires_at > ?`,
+    ).bind(tokenId, deviceName, tokenHash, nowSec, normalizedCode, nowSec),
+    c.env.DB.prepare(
+      `UPDATE pairing_codes
+       SET used_at = ?
+       WHERE code = ?
+         AND used_at IS NULL
+         AND expires_at > ?
+       RETURNING code, role, label`,
+    ).bind(nowSec, normalizedCode, nowSec),
+  ]);
+
+  const redeemed = redeemRes.results[0] as RedeemedPairingRow | undefined;
+  if (!redeemed) {
+    return c.json({ error: "Invalid, expired, or already used pairing code" }, 401);
+  }
 
   logEvent("auth_token_issued", {
     tokenId,

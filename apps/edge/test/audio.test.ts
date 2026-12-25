@@ -475,4 +475,36 @@ describe("chapter audio R2 upload, streaming, listing, deletion, and receipt lin
     expect(listBody.pagination.total).toBe(1);
     expect(listBody.audio.map((a) => a.chapter_number)).toEqual([2]);
   });
+
+  it("ignores spoofed client Content-Type and serves allowlisted type with nosniff (EDGE-11)", async () => {
+    await seedAudioFixtures();
+
+    const payloadBytes = new TextEncoder().encode("OggS-audio-content-type-check");
+    const uploadRes = await exports.default.fetch(
+      "https://example.com/novels/novel-audio/chapters/1/audio?pipeline_id=pipe-tts",
+      {
+        method: "PUT",
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "Content-Type": "text/html",
+          "CF-Connecting-IP": "198.51.100.126",
+        },
+        body: payloadBytes,
+      },
+    );
+    expect(uploadRes.status).toBe(201);
+
+    const getRes = await exports.default.fetch(
+      "https://example.com/novels/novel-audio/chapters/1/audio?pipeline_id=pipe-tts",
+      {
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "CF-Connecting-IP": "198.51.100.126",
+        },
+      },
+    );
+    expect(getRes.status).toBe(200);
+    expect(getRes.headers.get("content-type")).toBe("audio/ogg; codecs=opus");
+    expect(getRes.headers.get("x-content-type-options")).toBe("nosniff");
+  });
 });

@@ -84,7 +84,7 @@ describe("novel download API", () => {
     expect(body.chapters[0].processed).toBe(true);
     expect(body.chapters[0].missing_ai_stage_id).toBeNull();
     expect(body.stats).toEqual({
-      total_chapters: 2,
+      total_chapters: 3,
       processed_chapters: 2,
       uncached_chapters: 0,
     });

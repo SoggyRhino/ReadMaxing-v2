@@ -385,6 +385,23 @@ ttsStageRoutes.patch(
       }
     }
 
+    if (patch.audio_format !== undefined && patch.audio_format !== existing.audio_format) {
+      const audioRef = await c.env.DB.prepare(
+        "SELECT COUNT(*) AS total FROM chapter_audio WHERE tts_stage_id = ?",
+      )
+        .bind(stageId)
+        .first<{ total: number }>();
+      const audioRefCount = Number(audioRef?.total ?? 0);
+      if (audioRefCount > 0) {
+        return c.json(
+          {
+            error: `Cannot change audio_format while ${audioRefCount} chapter audio record(s) reference this TTS stage`,
+          },
+          409,
+        );
+      }
+    }
+
     const nextName = patch.name ?? existing.name;
     const nextEngineId = patch.engine_id ?? existing.engine_id;
     const nextModelName = patch.model_name ?? existing.model_name;

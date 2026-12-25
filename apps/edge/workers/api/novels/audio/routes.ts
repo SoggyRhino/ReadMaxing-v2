@@ -17,6 +17,7 @@ import {
 } from "../../validation";
 
 const MAX_AUDIO_BYTES = 50 * 1024 * 1024; // 50 MiB
+const MULTIPART_PART_SIZE = 5 * 1024 * 1024; // 5 MiB (R2 minimum multipart part size)
 const DEFAULT_AUDIO_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
 const MIN_AUDIO_TTL_SECONDS = 60;
 const MAX_AUDIO_TTL_SECONDS = 365 * 24 * 60 * 60;
@@ -339,7 +340,7 @@ chapterAudioRoutes.put(
     }
 
     const audioFormat = ttsStage.audio_format;
-    const contentType = c.req.header("content-type")?.trim() || contentTypeForFormat(audioFormat);
+    const contentType = contentTypeForFormat(audioFormat);
     const r2Key = `audio/${novelId}/${pipelineId}/${chapterNumber}.${audioFormat}`;
     const nowSec = unixNow();
     const expiresAt = nowSec + (ttlSeconds ?? DEFAULT_AUDIO_TTL_SECONDS);
@@ -438,7 +439,7 @@ chapterAudioRoutes.put(
       }
     } else {
       const { stream: capStream, getTotalBytes } = createByteCapStream(MAX_AUDIO_BYTES);
-      const [hashBranch, bufferBranch] = rawBody.pipeThrough(capStream).tee();
+      const [hashBranch, uploadBranch] = rawBody.pipeThrough(capStream).tee();
       const digestStream = new crypto.DigestStream("SHA-256");
 
       const hashPromise = hashBranch
@@ -446,62 +447,134 @@ chapterAudioRoutes.put(
         .then(() => digestStream.digest)
         .then((buf) => bytesToHex(buf));
 
-      const chunksPromise = (async () => {
-        const reader = bufferBranch.getReader();
-        const chunks: Uint8Array[] = [];
+      let multipartUpload: R2MultipartUpload | null = null;
+      const uploadedParts: R2UploadedPart[] = [];
+      let nextPartNumber = 1;
+      let pendingChunks: Uint8Array[] = [];
+      let pendingBytes = 0;
+
+      const flushPart = async (exactPartSize?: number): Promise<void> => {
+        if (pendingBytes === 0) return;
+        const sizeToFlush = exactPartSize ?? pendingBytes;
+        const partBytes = new Uint8Array(sizeToFlush);
+        let offset = 0;
+        let remaining = sizeToFlush;
+        while (remaining > 0 && pendingChunks.length > 0) {
+          const head = pendingChunks[0];
+          if (head.byteLength <= remaining) {
+            partBytes.set(head, offset);
+            offset += head.byteLength;
+            remaining -= head.byteLength;
+            pendingChunks.shift();
+          } else {
+            partBytes.set(head.subarray(0, remaining), offset);
+            pendingChunks[0] = head.subarray(remaining);
+            offset += remaining;
+            remaining = 0;
+          }
+        }
+        pendingBytes -= sizeToFlush;
+
+        if (!multipartUpload) {
+          multipartUpload = await c.env.BUCKET.createMultipartUpload(r2Key, {
+            httpMetadata: { contentType },
+            customMetadata: {
+              novel_id: novelId,
+              pipeline_id: pipelineId,
+              chapter_number: String(chapterNumber),
+              tts_stage_id: ttsStage.id,
+            },
+          });
+        }
+        const part = await multipartUpload.uploadPart(nextPartNumber++, partBytes);
+        uploadedParts.push(part);
+      };
+
+      const uploadPromise = (async () => {
+        const reader = uploadBranch.getReader();
         try {
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
-            if (value) chunks.push(value);
+            if (!value || value.byteLength === 0) continue;
+            pendingChunks.push(value);
+            pendingBytes += value.byteLength;
+            while (pendingBytes >= MULTIPART_PART_SIZE) {
+              await flushPart(MULTIPART_PART_SIZE);
+            }
           }
         } finally {
           reader.releaseLock();
         }
-        return chunks;
       })();
 
-      const [hashRes, chunksRes] = await Promise.allSettled([hashPromise, chunksPromise]);
+      const [hashRes, uploadRes] = await Promise.allSettled([hashPromise, uploadPromise]);
 
       if (
         (hashRes.status === "rejected" && hashRes.reason instanceof PayloadTooLargeError) ||
-        (chunksRes.status === "rejected" && chunksRes.reason instanceof PayloadTooLargeError)
+        (uploadRes.status === "rejected" && uploadRes.reason instanceof PayloadTooLargeError)
       ) {
+        if (multipartUpload) {
+          await (multipartUpload as R2MultipartUpload).abort().catch(() => {});
+        }
         return c.json(
           { error: `Audio payload exceeds maximum size of ${MAX_AUDIO_BYTES} bytes` },
           413,
         );
       }
-      if (hashRes.status === "rejected") throw hashRes.reason;
-      if (chunksRes.status === "rejected") throw chunksRes.reason;
+      if (hashRes.status === "rejected") {
+        if (multipartUpload) {
+          await (multipartUpload as R2MultipartUpload).abort().catch(() => {});
+        }
+        throw hashRes.reason;
+      }
+      if (uploadRes.status === "rejected") {
+        if (multipartUpload) {
+          await (multipartUpload as R2MultipartUpload).abort().catch(() => {});
+        }
+        throw uploadRes.reason;
+      }
 
       sizeBytes = getTotalBytes();
       if (sizeBytes === 0) {
+        if (multipartUpload) {
+          await (multipartUpload as R2MultipartUpload).abort().catch(() => {});
+        }
         return c.json({ error: "Audio body must not be empty" }, 400);
       }
 
       sha256Hash = hashRes.value;
       if (expectedHash && expectedHash !== sha256Hash) {
+        if (multipartUpload) {
+          await (multipartUpload as R2MultipartUpload).abort().catch(() => {});
+        }
         return c.json(
           { error: "Uploaded audio SHA-256 does not match X-Audio-Sha256 header" },
           400,
         );
       }
 
-      const audioBytes = concatChunks(chunksRes.value, sizeBytes);
-      await c.env.BUCKET.put(r2Key, audioBytes, {
-        sha256: sha256Hash,
-        httpMetadata: {
-          contentType,
-        },
-        customMetadata: {
-          novel_id: novelId,
-          pipeline_id: pipelineId,
-          chapter_number: String(chapterNumber),
-          tts_stage_id: ttsStage.id,
+      if (multipartUpload) {
+        if (pendingBytes > 0) {
+          await flushPart();
+        }
+        await (multipartUpload as R2MultipartUpload).complete(uploadedParts);
+      } else {
+        const audioBytes = concatChunks(pendingChunks, pendingBytes);
+        await c.env.BUCKET.put(r2Key, audioBytes, {
           sha256: sha256Hash,
-        },
-      });
+          httpMetadata: {
+            contentType,
+          },
+          customMetadata: {
+            novel_id: novelId,
+            pipeline_id: pipelineId,
+            chapter_number: String(chapterNumber),
+            tts_stage_id: ttsStage.id,
+            sha256: sha256Hash,
+          },
+        });
+      }
     }
 
     const existing = existingRes.results[0] as { id: string; r2_key: string } | undefined;
@@ -631,10 +704,8 @@ chapterAudioRoutes.get(
     }
 
     const headers = new Headers();
-    headers.set(
-      "Content-Type",
-      object.httpMetadata?.contentType || contentTypeForFormat(row.audio_format),
-    );
+    headers.set("Content-Type", contentTypeForFormat(row.audio_format));
+    headers.set("X-Content-Type-Options", "nosniff");
     headers.set("Accept-Ranges", "bytes");
     headers.set("ETag", object.httpEtag);
     headers.set("X-Audio-Sha256", row.sha256_hash);
