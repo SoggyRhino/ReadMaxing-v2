@@ -10,8 +10,131 @@ export type { RegexRule };
 
 const MAX_NAME_LENGTH = 200;
 const MAX_FLAGS_LENGTH = 20;
+export const MAX_REGEX_RULES = 100;
+export const MAX_REGEX_PATTERN_LENGTH = 500;
 const DEFAULT_FLAGS = "m";
 const SUPPORTED_REGEX_FLAGS = new Set(["i", "m", "s"]);
+
+function readQuantifier(pattern: string, start: number): { end: number; repeating: boolean } | null {
+  const ch = pattern[start];
+  if (ch === "+" || ch === "*") {
+    const end = pattern[start + 1] === "?" ? start + 2 : start + 1;
+    return { end, repeating: true };
+  }
+  if (ch === "?") {
+    return { end: start + 1, repeating: false };
+  }
+  if (ch === "{") {
+    const match = /^\{(\d+)(?:,(\d*))?\}\??/.exec(pattern.slice(start));
+    if (!match) return null;
+    const min = Number(match[1]);
+    const max = match[2] === undefined ? min : match[2] === "" ? Infinity : Number(match[2]);
+    return { end: start + match[0].length, repeating: max > 1 };
+  }
+  return null;
+}
+
+/**
+ * Conservative static ReDoS check rejecting nested repeating quantifiers
+ * (e.g. `(a+)+`, `(.*)*`, `(a+){2,}`) and obvious overlapping alternations
+ * inside a repeating group (e.g. `(a|a)+`).
+ */
+export function isUnsafeRegexPattern(pattern: string): boolean {
+  interface GroupFrame {
+    hasQuantifier: boolean;
+    hasAlternation: boolean;
+    branches: string[];
+    branchStart: number;
+  }
+
+  const stack: GroupFrame[] = [{ hasQuantifier: false, hasAlternation: false, branches: [], branchStart: 0 }];
+  let lastPopped: GroupFrame | null = null;
+  let inCharClass = false;
+
+  for (let i = 0; i < pattern.length; ) {
+    const ch = pattern[i];
+    if (ch === "\\") {
+      i += 2;
+      lastPopped = null;
+      continue;
+    }
+    if (inCharClass) {
+      if (ch === "]") inCharClass = false;
+      i++;
+      continue;
+    }
+    if (ch === "[") {
+      inCharClass = true;
+      lastPopped = null;
+      i++;
+      continue;
+    }
+    if (ch === "(") {
+      let openEnd = i + 1;
+      if (pattern[openEnd] === "?") {
+        if (pattern[openEnd + 1] === ":" || pattern[openEnd + 1] === "=" || pattern[openEnd + 1] === "!") {
+          openEnd += 2;
+        } else if (pattern[openEnd + 1] === "<") {
+          const closeAngle = pattern.indexOf(">", openEnd + 2);
+          if (closeAngle !== -1) openEnd = closeAngle + 1;
+        }
+      }
+      stack.push({ hasQuantifier: false, hasAlternation: false, branches: [], branchStart: openEnd });
+      lastPopped = null;
+      i = openEnd;
+      continue;
+    }
+    if (ch === "|") {
+      const top = stack[stack.length - 1];
+      top.branches.push(pattern.slice(top.branchStart, i));
+      top.branchStart = i + 1;
+      top.hasAlternation = true;
+      lastPopped = null;
+      i++;
+      continue;
+    }
+    if (ch === ")") {
+      if (stack.length > 1) {
+        const popped = stack.pop()!;
+        popped.branches.push(pattern.slice(popped.branchStart, i));
+        lastPopped = popped;
+        const parent = stack[stack.length - 1];
+        if (popped.hasQuantifier) parent.hasQuantifier = true;
+      } else {
+        lastPopped = null;
+      }
+      i++;
+      continue;
+    }
+
+    const q = readQuantifier(pattern, i);
+    if (q) {
+      if (q.repeating) {
+        if (lastPopped) {
+          if (lastPopped.hasQuantifier) {
+            return true;
+          }
+          if (lastPopped.hasAlternation) {
+            const seen = new Set<string>();
+            for (const branch of lastPopped.branches) {
+              if (seen.has(branch)) return true;
+              seen.add(branch);
+            }
+          }
+        }
+        stack[stack.length - 1].hasQuantifier = true;
+      }
+      lastPopped = null;
+      i = q.end;
+      continue;
+    }
+
+    lastPopped = null;
+    i++;
+  }
+
+  return false;
+}
 
 export function buildJsRegexFlags(rawFlags: string): string {
   const flags = new Set<string>(["g"]);
@@ -28,7 +151,7 @@ export function buildJsRegexFlags(rawFlags: string): string {
 
 const regexRuleSchema = z
   .object({
-    pattern: z.string().min(1),
+    pattern: z.string().min(1).max(MAX_REGEX_PATTERN_LENGTH),
     replacement: z.string(),
     flags: nullishDefault(z.string().trim().max(MAX_FLAGS_LENGTH), DEFAULT_FLAGS),
   })
@@ -53,18 +176,27 @@ const regexRuleSchema = z
         path: ["pattern"],
         message: `Invalid regex pattern: ${err instanceof Error ? err.message : String(err)}`,
       });
+      return;
+    }
+
+    if (isUnsafeRegexPattern(rule.pattern)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["pattern"],
+        message: "Unsafe regex pattern: nested quantifiers or catastrophic backtracking detected",
+      });
     }
   });
 
 const createRegexStageSchema = z.object({
   name: nonEmptyTrimmedString(MAX_NAME_LENGTH),
-  rules: z.array(regexRuleSchema).min(1),
+  rules: z.array(regexRuleSchema).min(1).max(MAX_REGEX_RULES),
 });
 
 const patchRegexStageSchema = z
   .object({
     name: nonEmptyTrimmedString(MAX_NAME_LENGTH).optional(),
-    rules: z.array(regexRuleSchema).min(1).optional(),
+    rules: z.array(regexRuleSchema).min(1).max(MAX_REGEX_RULES).optional(),
   })
   .refine(
     (data) => data.name !== undefined || data.rules !== undefined,

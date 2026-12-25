@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { requireAdmin, requireAnyRole, type AppEnv } from "../auth/middleware";
-import { logEvent, unixNow } from "../utils";
+import { isUniqueConstraintError, logEvent, unixNow } from "../utils";
 import {
   idParam,
   nonEmptyTrimmedString,
@@ -194,7 +194,41 @@ function formatCursor(row: EnrichedCursorRow) {
 
 async function fetchCursorById(db: D1Database, cursorId: string) {
   const row = await db
-    .prepare(`${ENRICHED_CURSOR_SELECT} WHERE c.id = ? LIMIT 1`)
+    .prepare(
+      `SELECT
+         c.id,
+         c.novel_id,
+         c.pipeline_id,
+         c.status,
+         c.priority,
+         c.seek_chapter,
+         c.loop_to_start,
+         c.auto_advance,
+         c.window_size,
+         c.created_at,
+         c.updated_at,
+         n.title AS novel_title,
+         n.author AS novel_author,
+         p.name AS pipeline_name,
+         (SELECT COUNT(*) FROM chapters ch WHERE ch.novel_id = c.novel_id) AS total_chapters,
+         (SELECT MIN(ch.chapter_number) FROM chapters ch WHERE ch.novel_id = c.novel_id) AS min_chapter,
+         (SELECT MAX(ch.chapter_number) FROM chapters ch WHERE ch.novel_id = c.novel_id) AS max_chapter,
+         (SELECT COUNT(*) FROM chapter_receipts r
+          WHERE r.novel_id = c.novel_id AND r.pipeline_id = c.pipeline_id) AS completed_chapters,
+         (SELECT COUNT(*) FROM chapter_dispatches d
+          LEFT JOIN chapter_receipts cr
+            ON cr.novel_id = d.novel_id
+           AND cr.pipeline_id = d.pipeline_id
+           AND cr.chapter_number = d.chapter_number
+          WHERE d.novel_id = c.novel_id
+            AND d.pipeline_id = c.pipeline_id
+            AND cr.novel_id IS NULL) AS in_flight_chapters
+       FROM novel_cursors c
+       JOIN novels n ON n.id = c.novel_id
+       JOIN pipelines p ON p.id = c.pipeline_id
+       WHERE c.id = ?
+       LIMIT 1`,
+    )
     .bind(cursorId)
     .first<EnrichedCursorRow>();
   return row ? formatCursor(row) : null;
@@ -341,8 +375,11 @@ cursorRoutes.post("/", requireAdmin, validateJson(createCursorSchema), async (c)
   if (status === "ACTIVE") {
     stmts.push(
       c.env.DB.prepare(
-        "UPDATE novel_cursors SET status = 'PENDING', updated_at = ? WHERE status = 'ACTIVE'",
-      ).bind(nowSec),
+        `UPDATE novel_cursors
+         SET status = 'PENDING', updated_at = ?
+         WHERE status = 'ACTIVE'
+           AND (SELECT COUNT(*) FROM novel_cursors) < ?`,
+      ).bind(nowSec, MAX_CURSORS),
     );
   }
   stmts.push(
@@ -350,7 +387,9 @@ cursorRoutes.post("/", requireAdmin, validateJson(createCursorSchema), async (c)
       `INSERT INTO novel_cursors (
          id, novel_id, pipeline_id, status, priority, seek_chapter,
          loop_to_start, auto_advance, window_size, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       )
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM novel_cursors) < ?`,
     ).bind(
       cursorId,
       novelId,
@@ -363,10 +402,30 @@ cursorRoutes.post("/", requireAdmin, validateJson(createCursorSchema), async (c)
       windowSize,
       nowSec,
       nowSec,
+      MAX_CURSORS,
     ),
   );
 
-  await c.env.DB.batch(stmts);
+  let batchResults: D1Result[];
+  try {
+    batchResults = await c.env.DB.batch(stmts);
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      return c.json(
+        { error: "A cursor already exists for this novel and pipeline" },
+        409,
+      );
+    }
+    throw err;
+  }
+
+  const insertRes = batchResults[batchResults.length - 1];
+  if (Number(insertRes.meta?.changes ?? 0) === 0) {
+    return c.json(
+      { error: `Cursor limit reached (max ${MAX_CURSORS}). Delete an existing cursor first.` },
+      409,
+    );
+  }
 
   let feed: FeedResult | null = null;
   if (trigger) {
