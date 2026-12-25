@@ -1,78 +1,103 @@
 package com.readmaxing.android.ui.reader
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.VerticalAlignTop
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CloudDownload
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.readmaxing.android.ui.home.CoverThumbnail
+import com.readmaxing.android.ui.theme.PitchBlack
+import com.readmaxing.android.ui.theme.ProcessCyan
 import com.readmaxing.android.ui.theme.ReadMaxingTheme
+import com.readmaxing.android.ui.theme.SubtleDivider
 import com.readmaxing.core.ChapterContent
 import com.readmaxing.core.ChapterListItem
 import com.readmaxing.core.InstanceStatus
 import com.readmaxing.core.InstanceSummary
 import com.readmaxing.core.ReadingMode
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -93,7 +118,6 @@ fun TextReaderRoute(
         onSelectChapter = viewModel::selectChapter,
         onLoadChapter = { ch, force -> viewModel.loadChapter(ch, force) },
         onVisibleChapterChanged = viewModel::onVisibleChapterChanged,
-        onSyncToc = { viewModel.syncToc(showError = true) },
         onToggleInfiniteScroll = viewModel::setInfiniteScroll,
         onFontSizeChanged = viewModel::setFontSizeSp,
         onLineHeightChanged = viewModel::setLineHeightMultiplier,
@@ -109,7 +133,6 @@ fun TextReaderScreen(
     onSelectChapter: (Int) -> Unit,
     onLoadChapter: (chapterNumber: Int, forceRefresh: Boolean) -> Unit,
     onVisibleChapterChanged: (chapterNumber: Int, scrollOffset: Int) -> Unit,
-    onSyncToc: () -> Unit,
     onToggleInfiniteScroll: (Boolean) -> Unit,
     onFontSizeChanged: (Float) -> Unit,
     onLineHeightChanged: (Float) -> Unit,
@@ -118,7 +141,20 @@ fun TextReaderScreen(
     val pagerState = rememberPagerState(initialPage = PAGE_CHAPTER, pageCount = { 3 })
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    var showSettingsSheet by remember { mutableStateOf(false) }
+
+    var showChrome by remember { mutableStateOf(true) }
+    var expandSettingsShelf by remember { mutableStateOf(false) }
+    var scrollToTopSignal by remember { mutableIntStateOf(0) }
+
+    val isChapterPage = pagerState.currentPage == PAGE_CHAPTER
+    val totalChapters = state.instance?.totalChapters ?: state.chapters.size
+
+    LaunchedEffect(pagerState.currentPage) {
+        if (pagerState.currentPage != PAGE_CHAPTER) {
+            showChrome = true
+            expandSettingsShelf = false
+        }
+    }
 
     LaunchedEffect(state.userMessage) {
         val msg = state.userMessage
@@ -128,158 +164,256 @@ fun TextReaderScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            Column {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = state.instance?.novelTitle ?: "Reader",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    navigationIcon = {
-                        IconButton(onClick = onNavigateBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                            )
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = { showSettingsSheet = true }) {
-                            Icon(Icons.Outlined.Tune, contentDescription = "Reader settings")
-                        }
-                    },
-                )
-                PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
-                    Tab(
-                        selected = pagerState.currentPage == PAGE_COVER,
-                        onClick = { scope.launch { pagerState.animateScrollToPage(PAGE_COVER) } },
-                        text = { Text("Cover") },
-                    )
-                    Tab(
-                        selected = pagerState.currentPage == PAGE_TOC,
-                        onClick = { scope.launch { pagerState.animateScrollToPage(PAGE_TOC) } },
-                        text = { Text("Contents") },
-                    )
-                    Tab(
-                        selected = pagerState.currentPage == PAGE_CHAPTER,
-                        onClick = { scope.launch { pagerState.animateScrollToPage(PAGE_CHAPTER) } },
-                        text = { Text("Ch. ${state.currentChapterNumber}") },
-                    )
-                }
-            }
-        },
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-    ) { innerPadding ->
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(PitchBlack),
+    ) {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier = Modifier.fillMaxSize(),
         ) { page ->
             when (page) {
                 PAGE_COVER -> CoverPage(
                     instance = state.instance,
                     currentChapterNumber = state.currentChapterNumber,
-                    onContinueReading = {
-                        scope.launch { pagerState.animateScrollToPage(PAGE_CHAPTER) }
-                    },
-                    onOpenToc = {
-                        scope.launch { pagerState.animateScrollToPage(PAGE_TOC) }
-                    },
                 )
 
                 PAGE_TOC -> TableOfContentsPage(
                     chapters = state.chapters,
                     totalChaptersFallback = state.instance?.totalChapters ?: 0,
                     currentChapterNumber = state.currentChapterNumber,
-                    isSyncing = state.isSyncingToc,
-                    onSyncToc = onSyncToc,
                     onSelectChapter = { ch ->
                         onSelectChapter(ch)
                         scope.launch { pagerState.animateScrollToPage(PAGE_CHAPTER) }
                     },
                 )
 
-                PAGE_CHAPTER -> {
+                else -> {
                     if (state.infiniteScroll) {
                         InfiniteChapterReaderPage(
                             state = state,
+                            scrollToTopSignal = scrollToTopSignal,
                             onLoadChapter = { ch -> onLoadChapter(ch, false) },
                             onRetryChapter = { ch -> onLoadChapter(ch, true) },
                             onVisibleChapterChanged = onVisibleChapterChanged,
+                            onUserScrollDown = {
+                                if (showChrome) {
+                                    showChrome = false
+                                    expandSettingsShelf = false
+                                }
+                            },
+                            onTapReader = {
+                                showChrome = !showChrome
+                                if (!showChrome) expandSettingsShelf = false
+                            },
                         )
                     } else {
                         SingleChapterReaderPage(
                             state = state,
-                            onSelectChapter = onSelectChapter,
+                            scrollToTopSignal = scrollToTopSignal,
                             onRetryChapter = { ch -> onLoadChapter(ch, true) },
+                            onUserScrollDown = {
+                                if (showChrome) {
+                                    showChrome = false
+                                    expandSettingsShelf = false
+                                }
+                            },
+                            onTapReader = {
+                                showChrome = !showChrome
+                                if (!showChrome) expandSettingsShelf = false
+                            },
                         )
                     }
                 }
             }
         }
-    }
 
-    if (showSettingsSheet) {
-        ModalBottomSheet(onDismissRequest = { showSettingsSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+        // Overlay TopAppBar (hides on scroll in chapter page, reappears on tap)
+        AnimatedVisibility(
+            visible = !isChapterPage || showChrome,
+            enter = fadeIn() + slideInVertically { -it },
+            exit = fadeOut() + slideOutVertically { -it },
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Black.copy(alpha = 0.88f),
+                ),
+                navigationIcon = {
+                    IconButton(onClick = onNavigateBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                        )
+                    }
+                },
+                title = {
+                    Text(
+                        text = state.instance?.novelTitle ?: "Reader",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                actions = {
+                    if (isChapterPage) {
+                        IconButton(onClick = { /* Audio/Text toggle placeholder */ }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Headphones,
+                                contentDescription = "Switch to audio view",
+                            )
+                        }
+                    }
+                },
+            )
+        }
+
+        // Expandable Bottom Shelf on Chapter Page (shown on tap)
+        AnimatedVisibility(
+            visible = isChapterPage && showChrome,
+            enter = fadeIn() + slideInVertically { it },
+            exit = fadeOut() + slideOutVertically { it },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                tonalElevation = 4.dp,
+                shadowElevation = 12.dp,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Text("Reader Settings", style = MaterialTheme.typography.titleMedium)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding(),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Infinite vertical scroll", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            "Continuously load subsequent chapters as you scroll",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    AnimatedVisibility(visible = expandSettingsShelf) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Infinite chapter scroll", style = MaterialTheme.typography.bodyMedium)
+                                Switch(
+                                    checked = state.infiniteScroll,
+                                    onCheckedChange = onToggleInfiniteScroll,
+                                )
+                            }
+
+                            Column {
+                                Text(
+                                    text = "Font size (${state.fontSizeSp.roundToInt()} sp)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                Slider(
+                                    value = state.fontSizeSp,
+                                    onValueChange = onFontSizeChanged,
+                                    valueRange = 13f..28f,
+                                )
+                            }
+
+                            Column {
+                                Text(
+                                    text = "Line spacing (${"%.2f".format(state.lineHeightMultiplier)}x)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                )
+                                Slider(
+                                    value = state.lineHeightMultiplier,
+                                    onValueChange = onLineHeightChanged,
+                                    valueRange = 1.2f..2.2f,
+                                )
+                            }
+                        }
+                    }
+
+                    if (expandSettingsShelf) {
+                        HorizontalDivider(color = SubtleDivider)
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ShelfActionButton(
+                            label = "Prev",
+                            icon = Icons.AutoMirrored.Filled.ArrowBack,
+                            enabled = state.currentChapterNumber > 1,
+                            onClick = { onSelectChapter(state.currentChapterNumber - 1) },
+                        )
+                        ShelfActionButton(
+                            label = "Top",
+                            icon = Icons.Default.VerticalAlignTop,
+                            enabled = true,
+                            onClick = { scrollToTopSignal += 1 },
+                        )
+                        ShelfActionButton(
+                            label = "Settings",
+                            icon = Icons.Outlined.Tune,
+                            selected = expandSettingsShelf,
+                            enabled = true,
+                            onClick = { expandSettingsShelf = !expandSettingsShelf },
+                        )
+                        ShelfActionButton(
+                            label = "Next",
+                            icon = Icons.AutoMirrored.Filled.ArrowForward,
+                            enabled = totalChapters == 0 || state.currentChapterNumber < totalChapters,
+                            onClick = { onSelectChapter(state.currentChapterNumber + 1) },
                         )
                     }
-                    Switch(
-                        checked = state.infiniteScroll,
-                        onCheckedChange = onToggleInfiniteScroll,
-                    )
                 }
-
-                Column {
-                    Text(
-                        text = "Font size: ${state.fontSizeSp.roundToInt()} sp",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Slider(
-                        value = state.fontSizeSp,
-                        onValueChange = onFontSizeChanged,
-                        valueRange = 13f..26f,
-                    )
-                }
-
-                Column {
-                    Text(
-                        text = "Line spacing: ${"%.1f".format(state.lineHeightMultiplier)}x",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Slider(
-                        value = state.lineHeightMultiplier,
-                        onValueChange = onLineHeightChanged,
-                        valueRange = 1.3f..2.2f,
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
             }
         }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding(),
+        )
+    }
+}
+
+@Composable
+private fun ShelfActionButton(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    selected: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val tint = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = tint,
+        )
     }
 }
 
@@ -287,8 +421,6 @@ fun TextReaderScreen(
 private fun CoverPage(
     instance: InstanceSummary?,
     currentChapterNumber: Int,
-    onContinueReading: () -> Unit,
-    onOpenToc: () -> Unit,
 ) {
     if (instance == null) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -297,57 +429,127 @@ private fun CoverPage(
         return
     }
 
+    var expandPipeline by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(top = 72.dp, start = 24.dp, end = 24.dp, bottom = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Spacer(modifier = Modifier.height(12.dp))
         CoverThumbnail(
             title = instance.novelTitle,
             localCoverPath = instance.localCoverPath,
             modifier = Modifier
-                .width(180.dp)
-                .height(270.dp),
+                .width(224.dp)
+                .height(332.dp),
         )
         Text(
             text = instance.novelTitle,
             style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
         )
         instance.novelAuthor?.takeIf { it.isNotBlank() }?.let { author ->
             Text(
                 text = author,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
         }
         Text(
-            text = instance.displayPipelineName,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Text(
             text = "Chapter $currentChapterNumber of ${instance.totalChapters} · ${instance.cachedTextChapters} cached locally",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(8.dp))
-        Button(
-            onClick = onContinueReading,
-            modifier = Modifier.fillMaxWidth(0.75f),
-        ) {
-            Text(if (instance.lastReadChapter != null) "Continue Reading (Ch. $currentChapterNumber)" else "Start Reading")
-        }
-        OutlinedButton(
-            onClick = onOpenToc,
-            modifier = Modifier.fillMaxWidth(0.75f),
-        ) {
-            Text("Table of Contents")
+
+        if (!instance.isRaw) {
+            Spacer(modifier = Modifier.height(4.dp))
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { expandPipeline = !expandPipeline }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = instance.displayPipelineName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            LinearProgressIndicator(
+                                progress = { instance.processingProgressFraction.coerceIn(0f, 1f) },
+                                color = ProcessCyan,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                strokeCap = StrokeCap.Round,
+                                drawStopIndicator = {},
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Icon(
+                            imageVector = if (expandPipeline) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (expandPipeline) "Collapse pipeline" else "Expand pipeline",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+
+                    AnimatedVisibility(visible = expandPipeline) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "Status: ${instance.status.name}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "Processed: ${instance.edgeCompletedChapters} / ${instance.totalChapters} chapters",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (instance.edgeInFlightChapters > 0) {
+                                Text(
+                                    text = "In-flight: ${instance.edgeInFlightChapters} chapters",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (instance.cachedAudioChapters > 0) {
+                                Text(
+                                    text = "Audio cached: ${instance.cachedAudioChapters} chapters",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -357,8 +559,6 @@ private fun TableOfContentsPage(
     chapters: List<ChapterListItem>,
     totalChaptersFallback: Int,
     currentChapterNumber: Int,
-    isSyncing: Boolean,
-    onSyncToc: () -> Unit,
     onSelectChapter: (Int) -> Unit,
 ) {
     val displayChapters = remember(chapters, totalChaptersFallback) {
@@ -377,31 +577,21 @@ private fun TableOfContentsPage(
             emptyList()
         }
     }
+    val listState = rememberLazyListState()
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "${displayChapters.size} chapters",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            TextButton(onClick = onSyncToc, enabled = !isSyncing) {
-                Icon(
-                    imageVector = Icons.Outlined.Sync,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(if (isSyncing) "Syncing..." else "Refresh TOC")
-            }
-        }
-        HorizontalDivider()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(top = 64.dp),
+    ) {
+        Text(
+            text = "${displayChapters.size} chapters",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+        )
+        HorizontalDivider(color = SubtleDivider)
 
         if (displayChapters.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -412,72 +602,125 @@ private fun TableOfContentsPage(
                 )
             }
         } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-            ) {
-                items(
-                    items = displayChapters,
-                    key = { it.chapterNumber },
-                ) { ch ->
-                    val isCurrent = ch.chapterNumber == currentChapterNumber
-                    ListItem(
-                        headlineContent = {
-                            Text(
-                                text = ch.title?.takeIf { it.isNotBlank() } ?: "Chapter ${ch.chapterNumber}",
-                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        supportingContent = {
-                            Text("Chapter ${ch.chapterNumber}")
-                        },
-                        trailingContent = {
-                            if (ch.isCached) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CheckCircle,
-                                    contentDescription = "Cached",
-                                    tint = if (ch.isProcessed) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(18.dp),
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(end = 10.dp, bottom = 24.dp),
+                ) {
+                    items(
+                        items = displayChapters,
+                        key = { it.chapterNumber },
+                    ) { ch ->
+                        val isCurrent = ch.chapterNumber == currentChapterNumber
+                        ListItem(
+                            headlineContent = {
+                                Text(
+                                    text = ch.title?.takeIf { it.isNotBlank() } ?: "Chapter ${ch.chapterNumber}",
+                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            supportingContent = {
+                                Text("Chapter ${ch.chapterNumber}")
+                            },
+                            trailingContent = {
+                                if (ch.isCached) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CheckCircle,
+                                        contentDescription = "Cached",
+                                        tint = if (ch.isProcessed) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.CloudDownload,
+                                        contentDescription = "On server",
+                                        tint = MaterialTheme.colorScheme.outline,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            },
+                            colors = if (isCurrent) {
+                                ListItemDefaults.colors(
+                                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
                                 )
                             } else {
-                                Icon(
-                                    imageVector = Icons.Outlined.CloudDownload,
-                                    contentDescription = "On server",
-                                    tint = MaterialTheme.colorScheme.outline,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        },
-                        colors = if (isCurrent) {
-                            ListItemDefaults.colors(
-                                containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
-                            )
-                        } else {
-                            ListItemDefaults.colors()
-                        },
-                        modifier = Modifier.clickable { onSelectChapter(ch.chapterNumber) },
-                    )
-                    HorizontalDivider()
+                                ListItemDefaults.colors(containerColor = PitchBlack)
+                            },
+                            modifier = Modifier.clickable { onSelectChapter(ch.chapterNumber) },
+                        )
+                        HorizontalDivider(color = SubtleDivider)
+                    }
                 }
+
+                VerticalListIndicator(
+                    listState = listState,
+                    totalItems = displayChapters.size,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .padding(vertical = 8.dp, horizontal = 3.dp),
+                )
             }
         }
     }
 }
 
 @Composable
+private fun VerticalListIndicator(
+    listState: LazyListState,
+    totalItems: Int,
+    modifier: Modifier = Modifier,
+) {
+    if (totalItems <= 1) return
+
+    val scrollFraction by remember(listState, totalItems) {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val visibleCount = layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
+            val maxFirst = (totalItems - visibleCount).coerceAtLeast(1)
+            (listState.firstVisibleItemIndex.toFloat() / maxFirst.toFloat()).coerceIn(0f, 1f)
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier.width(4.dp)) {
+        val trackHeightPx = constraints.maxHeight.toFloat()
+        val thumbHeightDp = 44.dp
+        val thumbHeightPx = with(androidx.compose.ui.platform.LocalDensity.current) { thumbHeightDp.toPx() }
+        val maxOffset = (trackHeightPx - thumbHeightPx).coerceAtLeast(0f)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(999.dp))
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.5f)),
+        )
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(0, (scrollFraction * maxOffset).roundToInt()) }
+                .fillMaxWidth()
+                .height(thumbHeightDp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)),
+        )
+    }
+}
+
+@Composable
 private fun SingleChapterReaderPage(
     state: TextReaderUiState,
-    onSelectChapter: (Int) -> Unit,
+    scrollToTopSignal: Int,
     onRetryChapter: (Int) -> Unit,
+    onUserScrollDown: () -> Unit,
+    onTapReader: () -> Unit,
 ) {
     val chapterNum = state.currentChapterNumber
-    val totalChapters = state.instance?.totalChapters ?: state.chapters.size
     val content = state.loadedChapters[chapterNum]
     val isLoading = chapterNum in state.loadingChapters
     val error = state.chapterErrors[chapterNum]
@@ -487,10 +730,42 @@ private fun SingleChapterReaderPage(
         listState.scrollToItem(0)
     }
 
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0) {
+            listState.animateScrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(listState) {
+        var prevIndex = 0
+        var prevOffset = 0
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .collect { (index, offset) ->
+                val scrolledDown = index > prevIndex || (index == prevIndex && offset > prevOffset + 24)
+                if (scrolledDown && (index > 0 || offset > 40)) {
+                    onUserScrollDown()
+                }
+                prevIndex = index
+                prevOffset = offset
+            }
+    }
+
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onTapReader,
+            ),
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            top = 80.dp,
+            bottom = 96.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         when {
@@ -534,94 +809,79 @@ private fun SingleChapterReaderPage(
                 }
             }
         }
-
-        item(key = "nav_footer") {
-            HorizontalDivider(modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                OutlinedButton(
-                    onClick = { onSelectChapter(chapterNum - 1) },
-                    enabled = chapterNum > 1,
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Previous")
-                }
-
-                Button(
-                    onClick = { onSelectChapter(chapterNum + 1) },
-                    enabled = totalChapters == 0 || chapterNum < totalChapters,
-                ) {
-                    Text("Next")
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(24.dp))
-        }
     }
 }
 
 @Composable
 private fun InfiniteChapterReaderPage(
     state: TextReaderUiState,
+    scrollToTopSignal: Int,
     onLoadChapter: (Int) -> Unit,
     onRetryChapter: (Int) -> Unit,
     onVisibleChapterChanged: (Int, Int) -> Unit,
+    onUserScrollDown: () -> Unit,
+    onTapReader: () -> Unit,
 ) {
     val totalChapters = maxOf(state.instance?.totalChapters ?: 0, state.chapters.size, state.currentChapterNumber)
     val startChapter = state.currentChapterNumber
-    val loadedRange = remember(state.loadedChapters, startChapter, totalChapters) {
-        val maxLoaded = state.loadedChapters.keys.maxOrNull() ?: startChapter
-        val end = minOf(maxOf(startChapter, maxLoaded) + 1, totalChapters)
-        (startChapter..end).toList()
+    val chapterNumbers = remember(startChapter, totalChapters) {
+        if (totalChapters <= 0) listOf(startChapter) else (startChapter..totalChapters).toList()
     }
     val listState = rememberLazyListState()
 
-    val lastVisibleChapter by remember(listState, loadedRange) {
-        derivedStateOf {
-            val lastKey = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.key as? String
-            lastKey?.substringAfter('_')?.substringBefore('_')?.toIntOrNull()
+    LaunchedEffect(scrollToTopSignal) {
+        if (scrollToTopSignal > 0) {
+            listState.animateScrollToItem(0)
         }
     }
 
-    val firstVisibleChapter by remember(listState) {
-        derivedStateOf {
-            val firstKey = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? String
-            firstKey?.substringAfter('_')?.substringBefore('_')?.toIntOrNull()
-        }
+    LaunchedEffect(listState) {
+        var prevIndex = 0
+        var prevOffset = 0
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .collect { (index, offset) ->
+                val scrolledDown = index > prevIndex || (index == prevIndex && offset > prevOffset + 24)
+                if (scrolledDown && (index > 0 || offset > 40)) {
+                    onUserScrollDown()
+                }
+                prevIndex = index
+                prevOffset = offset
+            }
     }
 
-    LaunchedEffect(lastVisibleChapter, totalChapters) {
-        val visible = lastVisibleChapter ?: return@LaunchedEffect
-        val next = visible + 1
-        if (next <= totalChapters) {
-            onLoadChapter(next)
-        }
+    val firstVisibleKey by remember {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key?.toString() }
     }
-
-    LaunchedEffect(firstVisibleChapter) {
-        val visible = firstVisibleChapter ?: return@LaunchedEffect
-        onVisibleChapterChanged(visible, listState.firstVisibleItemScrollOffset)
+    LaunchedEffect(firstVisibleKey) {
+        val key = firstVisibleKey ?: return@LaunchedEffect
+        val chMatch = Regex("^ch_(\\d+)_").find(key)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        if (chMatch != null) {
+            onVisibleChapterChanged(chMatch, listState.firstVisibleItemScrollOffset)
+            if (chMatch + 1 <= totalChapters && chMatch + 1 !in state.loadedChapters) {
+                onLoadChapter(chMatch + 1)
+            }
+        }
     }
 
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onTapReader,
+            ),
+        contentPadding = PaddingValues(
+            start = 20.dp,
+            end = 20.dp,
+            top = 80.dp,
+            bottom = 96.dp,
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        for (chNum in loadedRange) {
+        chapterNumbers.forEach { chNum ->
             val content = state.loadedChapters[chNum]
             val isLoading = chNum in state.loadingChapters
             val error = state.chapterErrors[chNum]
@@ -629,7 +889,7 @@ private fun InfiniteChapterReaderPage(
             if (content != null) {
                 item(key = "ch_${chNum}_header") {
                     if (chNum > startChapter) {
-                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 16.dp))
                     }
                     ChapterHeader(content = content, isRaw = state.instance?.isRaw == true)
                 }
@@ -679,17 +939,12 @@ private fun ChapterHeader(
     isRaw: Boolean,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        val displayTitle = content.title?.takeIf { it.isNotBlank() } ?: "Chapter ${content.chapterNumber}"
         Text(
-            text = "Chapter ${content.chapterNumber}",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
+            text = displayTitle,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
         )
-        content.title?.takeIf { it.isNotBlank() }?.let { title ->
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineSmall,
-            )
-        }
         if (!isRaw && !content.isProcessed) {
             Text(
                 text = "Showing raw fallback (pipeline processing not yet cached on Edge)",
@@ -777,7 +1032,6 @@ private fun TextReaderScreenPreview() {
             onSelectChapter = {},
             onLoadChapter = { _, _ -> },
             onVisibleChapterChanged = { _, _ -> },
-            onSyncToc = {},
             onToggleInfiniteScroll = {},
             onFontSizeChanged = {},
             onLineHeightChanged = {},
