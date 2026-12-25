@@ -133,3 +133,98 @@ Dependency-ordered commit checklist. Each track can be tackled independently onc
 2. **Oracle deployment (`T6.3`):** Keep bare-metal `cloud-init` + `systemd`, or containerize `apps/worker` with Docker?
 3. **Shared Python client (`T4.1`):** Okay with adding an internal `packages/edge-client` workspace package (with `httpx` + `python-dotenv`), or prefer keeping zero third-party HTTP deps in `apps/worker`?
 4. **EPUB CLI JSON casing (`T5.8`):** Confirm `snake_case` everywhere as the canonical schema across `epub-cli`, `apps/cli`, and `apps/edge`?
+
+---
+
+## Active External Work & Baseline (`master` @ `33ee3ca`)
+
+- **Code review fixes** (`EDGE-01..16`, `PY-01..19`, `AND-01..22`, `INFRA-01..16`), **Chat**, **Cloud page & charts**, and **Worker telemetry** are now merged on `master` (D1 migrations at `0009`, Room schema at `v2`).
+- **Swarm design review (`impeccable` skill)** — still in progress (`T11.2` waits for its final recommendations).
+- See [`WORKTREE_PLAN.md`](WORKTREE_PLAN.md) for the Wave 0 pre-work setup and parallel sub-agent worktree execution plan.
+
+---
+
+## Track 7 — Audio Storage, Compression & Export
+
+- [ ] **T7.1 `feat(audio): default TTS stages to Opus (24–32 kbps) with MB/hr encoding warnings`**
+  - Default new TTS stages to `opus` @ 24 kHz / 24–32 kbps (~11–14 MB/hr) in `apps/edge/workers/api/stages/tts/routes.ts`, `apps/worker/stages/models/model.py`, `apps/cli/commands/stages.py`, and Android stage creation UI; drop AAC as a recommended preset (do not hard-block other formats).
+  - Add a live estimated MB/hr readout + warning badge when format/bitrate exceeds a configurable threshold.
+- [ ] **T7.2 `feat(audio): treat R2 as a rolling buffer with delete-on-ack and async Android downloads`**
+  - In `apps/edge/workers/api/novels/audio/routes.ts` and `apps/edge/workers/cron-feeder.ts`: add shorter configurable TTL and an ack/release endpoint so audio downloaded by the client can be purged from R2 promptly (avoiding the ~500-chapter R2 cap).
+  - In `packages/novel-core/src/main/java/com/readmaxing/core/storage/AudioStore.kt` & Android: replace eager full-instance downloads with a background async downloader (sliding window ahead of the current chapter) with pause/resume/retry and local cache status.
+- [ ] **T7.3 `feat(edge): add pluggable audio storage router (R2 default + S3-compatible overflow)`**
+  - Add a storage router interface in `apps/edge` keyed by a `backend_id` column on `chapter_audio` (D1 migration).
+  - Default to R2, and support a second S3-compatible backend (e.g., Backblaze B2 or Oracle Object Storage) for overflow or longer retention.
+- [ ] **T7.4 `feat(tts): improve audio stage configuration and add voice/preset samples`**
+  - Render engine `param_schema_json` controls cleanly in Android stage creation UI and CLI.
+  - Add short sample audio playback previews per engine/voice/bitrate before creating a stage.
+- [ ] **T7.5 `feat(android): add user-selectable audio export (TBD format matrix)`**
+  - Export downloaded chapter audio via Android Storage Access Framework (SAF).
+  - *Decision needed before implementation:* confirm exact export formats (e.g., M4B, ZIP of MP3/Opus, per-chapter folder) and whether on-device transcoding is required.
+
+---
+
+## Track 8 — Worker Concurrency, Backpressure & Edge Light Stages
+
+- [ ] **T8.1 `feat(worker): add configurable concurrency with shared in-memory ModelManager`**
+  - Refactor `SimpleRunner` / `apps/worker/main.py` and `apps/worker/stages/models/__init__.py` to support configurable I/O + inference threads sharing a single loaded `ModelManager` instance (thread-safe inference lock / work queue) so model weights are not duplicated in RAM.
+  - Overlap chapter prefetching and audio upload I/O with TTS synthesis.
+- [ ] **T8.2 `feat(worker,edge): extend worker telemetry with speed/RTF reporting and self-non-acceptance`**
+  - Extend `apps/worker/telemetry.py` and `apps/edge/workers/api/work/routes.ts` (building on `0008_cloud_telemetry.sql`'s `worker_nodes`) to track rolling processing speed (chars/sec, RTF) and memory pressure.
+  - Allow slow or overloaded workers to decline/skip leasing jobs for stages they cannot process efficiently, preventing slow nodes from bottlenecking the queue.
+- [ ] **T8.3 `feat(edge): offload regex-only and AI-only pipelines to Cloudflare Workers`**
+  - Add an Edge queue consumer execution path in `apps/edge` that processes pipelines containing only `regex` and/or `ai` stages directly on Cloudflare Workers without invoking a Python TTS worker.
+- [ ] **T8.4 `spike(tts): design live TTS streaming from workers via secondary queue`** *(deferred until `T7.2` and `T8.1` land)*
+  - Define chunk framing and a secondary queue/channel so workers can stream audio chunks while synthesizing and clients can play/buffer ahead of chapter completion.
+
+---
+
+## Track 9 — Pipeline & Novel Data Model Extensions
+
+- [ ] **T9.1 `feat(epub): add start/end chapter range filtering on EPUB import`**
+  - Support optional `start_chapter` / `end_chapter` selection during Import EPUB across `packages/epub`, `tools/epub-cli`, `apps/cli`, `packages/novel-core/.../EpubTransferService.kt`, and Android Import EPUB UI (importing into a single novel; auto-split into multiple parts can be layered later).
+- [ ] **T9.2 `feat(pipeline): add read-only lookback of previous N chapters for compute stages`**
+  - Allow compute stages (e.g., AI stages) to declare a read-only `lookback_chapters` count (e.g., 1–3 prior chapters) so context flows deterministically without mutable cross-novel state invalidation issues.
+- [ ] **T9.3 `feat(android): improve local vs. cloud storage management and deletion`**
+  - Clearly distinguish **Local Only**, **Synced**, and **Cloud Only** states for novels, instances, and cached audio in `packages/novel-core` and Android UI (`HomeScreen.kt`, `OpenInstanceScreen.kt`).
+  - Add granular delete actions: *Delete local audio*, *Delete local book*, *Delete cloud audio/instance*, and *Delete everywhere*.
+
+---
+
+## Track 10 — Edge Stats, Usage Limits & Image Generation Endpoint
+
+- [ ] **T10.1 `fix(cloud): unify 1d / 7d / 30d stats chart rendering`**
+  - Fix `val useBars = points.size <= 7` in `apps/android/src/main/java/com/readmaxing/android/ui/cloud/CloudCharts.kt` (line 169), which forces the 7-day daily series into a bar histogram while 1d (24 hourly points) and 30d (30 daily points) render as smooth area/line curves; unify chart style across all windows.
+- [ ] **T10.2 `feat(cloud): add dedicated processing queue window and improved cloud stats`**
+  - Extend `apps/edge/workers/api/cloud/{routes,analytics}.ts` and `apps/android/src/main/java/com/readmaxing/android/ui/cloud/{CloudScreen,CloudSheets,CloudViewModel}.kt` with a clear Processing Queue window showing active dispatches, pending cursor backlog, retries, and failures (`GET/DELETE /work/failures`).
+  - Surface R2 storage usage, estimated buffered chapters remaining, and worker throughput.
+- [ ] **T10.3 `feat(edge): enforce R2 storage and daily AI usage limits`**
+  - Add configurable limits for: (1) R2 storage bytes & max buffered chapters, and (2) daily AI request / token budget (leveraging `ai_usage_events` from `0008_cloud_telemetry.sql`), returning clear `429`/`403` errors with Cloud UI indicators.
+- [ ] **T10.4 `feat(edge,android): add dedicated image generation endpoint and novel cover tool`**
+  - Add a dedicated image endpoint (e.g., `POST /images/generate` + novel cover attachment route) separate from text-focused `/ai/generate` so future in-chapter images can reuse it.
+  - Add Android UI to generate or manually set/upload a novel cover via `CoverStore.kt`.
+
+---
+
+## Track 11 — Android UI, UX & Performance
+
+- [ ] **T11.1 `fix(android): lazy-create chats and align instance stage pipeline card`**
+  - In `apps/android/src/main/java/com/readmaxing/android/ui/chat/{ChatViewModel,ChatScreen}.kt`: only persist/create a new chat session when a prompt is actually run (not on screen open / new-chat tap), and fix remaining chat bugs (state, scroll, focus).
+  - Align the "Create Instance Stage Pipeline" UI component with `apps/android/src/main/java/com/readmaxing/android/ui/components/PipelineReviewCard.kt` (the display-pipeline skill card rendered inside the chat window).
+- [ ] **T11.2 `refactor(android): clean up general UI, Cloud page, and Settings`** *(awaits swarm design review)*
+  - Apply post-design-review polish across general UI, `CloudScreen.kt`, and `SettingsScreen.kt`.
+- [ ] **T11.3 `feat(android): add toggle to hide top system bar (clock/battery/icons)`**
+  - Persist toggle in `apps/android/src/main/java/com/readmaxing/android/data/ReaderPreferences.kt` and wire an immersive status-bar toggle in `TextReaderScreen.kt` / `AudioPlayerScreen.kt` using `WindowInsetsControllerCompat`.
+- [ ] **T11.4 `perf(android): improve app responsiveness and fix back-navigation lag`**
+  - Profile Compose recompositions, synchronous Room/disk reads, and screen teardown during back navigation (`ReadMaxingNavHost.kt`, `HomeViewModel.kt`, `TextReaderViewModel.kt`, `AudioPlayerViewModel.kt`).
+- [ ] **T11.5 `feat(android): add OLED black theming with variable accent color`**
+  - Extend `apps/android/src/main/java/com/readmaxing/android/ui/theme/Theme.kt` and `ReaderPreferences.kt` (or theme prefs) + `SettingsScreen.kt` to offer a pitch-black OLED theme mode with user-selectable variable accent color.
+
+---
+
+## Track 12 — Exploratory Spikes
+
+- [ ] **T12.1 `spike(mcp): evaluate remote MCP control from the Gemini app`**
+  - Assess exposing ReadMaxing's Edge API as a remote MCP server (novels, cursors, queue status, triggers, cover generation) and verify Gemini app auth/compatibility requirements.
+
+
