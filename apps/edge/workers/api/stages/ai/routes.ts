@@ -173,28 +173,43 @@ aiStageRoutes.patch(
       return c.json({ error: `AI provider '${nextProvider}' is currently disabled` }, 400);
     }
 
-    await c.env.DB.prepare(
+    const generationChanged =
+      nextProvider !== existing.provider ||
+      nextModelName !== existing.model_name ||
+      nextSystemPrompt !== existing.system_prompt ||
+      nextUserPromptTemplate !== existing.user_prompt_template ||
+      nextTemperature !== existing.temperature;
+
+    const updateStmt = c.env.DB.prepare(
       `UPDATE ai_stages
        SET name = ?, provider = ?, model_name = ?, system_prompt = ?,
            user_prompt_template = ?, temperature = ?
        WHERE id = ?`,
-    )
-      .bind(
-        nextName,
-        nextProvider,
-        nextModelName,
-        nextSystemPrompt,
-        nextUserPromptTemplate,
-        nextTemperature,
-        stageId,
-      )
-      .run();
+    ).bind(
+      nextName,
+      nextProvider,
+      nextModelName,
+      nextSystemPrompt,
+      nextUserPromptTemplate,
+      nextTemperature,
+      stageId,
+    );
+
+    if (generationChanged) {
+      await c.env.DB.batch([
+        updateStmt,
+        c.env.DB.prepare("DELETE FROM ai_artifact_cache WHERE ai_stage_id = ?").bind(stageId),
+      ]);
+    } else {
+      await updateStmt.run();
+    }
 
     logEvent("ai_stage_updated", {
       stageId,
       name: nextName,
       provider: nextProvider,
       modelName: nextModelName,
+      cacheInvalidated: generationChanged,
       actor: c.get("auth").name,
     });
 

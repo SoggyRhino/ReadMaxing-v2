@@ -4,7 +4,7 @@ import { z } from "zod";
 import { requireAdmin, requireAnyRole, type AppEnv } from "../auth/middleware";
 import { assertEntitiesExist, type EntityCheck } from "../db";
 import { paginateQuery, paginationQueryFields, toPaginationParams } from "../pagination";
-import { logError, logEvent, unixNow } from "../utils";
+import { logError, logEvent, logWarn, unixNow } from "../utils";
 import {
   booleanQuerySchema,
   idParam,
@@ -299,7 +299,12 @@ async function finalizeReceiptAndAck(
     stageTimingsJson?: string | null;
     preStatements?: D1PreparedStatement[];
   },
-): Promise<{ ok: true; feed: FeedResult | null } | { ok: false; status: 502 | 503; error: string }> {
+): Promise<{
+  ok: true;
+  acked: boolean;
+  ackError: string | null;
+  feed: FeedResult | null;
+}> {
   const {
     novelId,
     pipelineId,
@@ -427,11 +432,21 @@ async function finalizeReceiptAndAck(
     acks: [{ lease_id: leaseId }],
   });
   if (!ackOutcome.ok) {
-    return ackOutcome;
+    logWarn("work_ack_failed_after_commit", {
+      novelId,
+      pipelineId,
+      chapterNumber,
+      leaseId,
+      audioId,
+      failureId,
+      error: ackOutcome.error,
+    });
+    const feed = await triggerFeederBestEffort(env.DB, env.WORK_QUEUE, nowSec);
+    return { ok: true, acked: false, ackError: ackOutcome.error, feed };
   }
 
   const feed = await triggerFeederBestEffort(env.DB, env.WORK_QUEUE, nowSec);
-  return { ok: true, feed };
+  return { ok: true, acked: true, ackError: null, feed };
 }
 
 export const workRoutes = new Hono<AppEnv>();
@@ -597,9 +612,6 @@ workRoutes.post("/complete", validateJson(completeWorkSchema), async (c) => {
     durationMs,
     stageTimingsJson: stageTimings ? JSON.stringify(stageTimings) : null,
   });
-  if (!finalized.ok) {
-    return c.json({ error: finalized.error }, finalized.status);
-  }
 
   logEvent("work_completed", {
     novelId,
@@ -607,6 +619,7 @@ workRoutes.post("/complete", validateJson(completeWorkSchema), async (c) => {
     chapterNumber,
     audioId,
     durationMs,
+    acked: finalized.acked,
     dispatchedCount: finalized.feed?.dispatched.length ?? 0,
     actor: auth.name,
   });
@@ -619,7 +632,9 @@ workRoutes.post("/complete", validateJson(completeWorkSchema), async (c) => {
       audio_id: audioId,
       completed_at: nowSec,
     },
-    acked: true,
+    persisted: true,
+    acked: finalized.acked,
+    ...(finalized.ackError ? { ack_error: finalized.ackError } : {}),
     feed: finalized.feed,
   });
 });
@@ -686,36 +701,33 @@ workRoutes.post("/fail", validateJson(failWorkSchema), async (c) => {
   }
 
   const nowSec = unixNow();
-  const existingFailure = await c.env.DB.prepare(
-    "SELECT id FROM chapter_failures WHERE novel_id = ? AND pipeline_id = ? AND chapter_number = ? LIMIT 1",
+  const candidateFailureId = crypto.randomUUID();
+  const upsertedFailure = await c.env.DB.prepare(
+    `INSERT INTO chapter_failures (
+       id, novel_id, pipeline_id, chapter_number,
+       failed_stage_type, failed_step_order, error_message, attempt_count, created_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(novel_id, pipeline_id, chapter_number) DO UPDATE SET
+       failed_stage_type = excluded.failed_stage_type,
+       failed_step_order = excluded.failed_step_order,
+       error_message = excluded.error_message,
+       attempt_count = excluded.attempt_count,
+       created_at = excluded.created_at
+     RETURNING id`,
   )
-    .bind(novelId, pipelineId, chapterNumber)
+    .bind(
+      candidateFailureId,
+      novelId,
+      pipelineId,
+      chapterNumber,
+      failedStageType,
+      failedStepOrder,
+      errorMessage,
+      attempts,
+      nowSec,
+    )
     .first<{ id: string }>();
-  const failureId = existingFailure?.id ?? crypto.randomUUID();
-
-  const failureStmt = existingFailure
-    ? c.env.DB.prepare(
-        `UPDATE chapter_failures
-         SET failed_stage_type = ?, failed_step_order = ?, error_message = ?,
-             attempt_count = ?, created_at = ?
-         WHERE id = ?`,
-      ).bind(failedStageType, failedStepOrder, errorMessage, attempts, nowSec, failureId)
-    : c.env.DB.prepare(
-        `INSERT INTO chapter_failures (
-           id, novel_id, pipeline_id, chapter_number,
-           failed_stage_type, failed_step_order, error_message, attempt_count, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).bind(
-        failureId,
-        novelId,
-        pipelineId,
-        chapterNumber,
-        failedStageType,
-        failedStepOrder,
-        errorMessage,
-        attempts,
-        nowSec,
-      );
+  const failureId = upsertedFailure?.id ?? candidateFailureId;
 
   const finalized = await finalizeReceiptAndAck(c.env, {
     novelId,
@@ -728,11 +740,7 @@ workRoutes.post("/fail", validateJson(failWorkSchema), async (c) => {
     workerTokenId: auth.tokenId,
     workerName: auth.name,
     durationMs,
-    preStatements: [failureStmt],
   });
-  if (!finalized.ok) {
-    return c.json({ error: finalized.error }, finalized.status);
-  }
 
   logEvent("work_failed_permanently", {
     failureId,
@@ -743,6 +751,7 @@ workRoutes.post("/fail", validateJson(failWorkSchema), async (c) => {
     failedStageType,
     failedStepOrder,
     durationMs,
+    acked: finalized.acked,
     dispatchedCount: finalized.feed?.dispatched.length ?? 0,
     actor: auth.name,
   });
@@ -750,7 +759,9 @@ workRoutes.post("/fail", validateJson(failWorkSchema), async (c) => {
   return c.json({
     action: "recorded_failure",
     failure_id: failureId,
-    acked: true,
+    persisted: true,
+    acked: finalized.acked,
+    ...(finalized.ackError ? { ack_error: finalized.ackError } : {}),
     feed: finalized.feed,
   });
 });

@@ -572,7 +572,6 @@ aiRoutes.post("/run", requireAnyRole, validateJson(aiRunSchema), async (c) => {
          ai_stage_id, input_hash, novel_id, output_content, created_at, last_accessed_at
        ) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(ai_stage_id, input_hash) DO UPDATE SET
-         novel_id = excluded.novel_id,
          output_content = excluded.output_content,
          last_accessed_at = excluded.last_accessed_at`,
     ).bind(aiStageId, inputHash, novelId, outcome.data.text, storedAt, storedAt),
