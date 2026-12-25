@@ -623,7 +623,14 @@ class ReadMaxingLibraryImpl(
                 ),
             ),
         )
-        return StageSummary(id = created.id, type = StageType.REGEX, name = created.name)
+        return StageSummary(
+            id = created.id,
+            type = StageType.REGEX,
+            name = created.name,
+            pattern = pattern,
+            replacement = replacement,
+            flags = flags.trim().ifEmpty { "m" },
+        )
     }
 
     override suspend fun createAiStage(
@@ -644,7 +651,15 @@ class ReadMaxingLibraryImpl(
                 temperature = temperature,
             ),
         )
-        return StageSummary(id = created.id, type = StageType.AI, name = created.name)
+        return StageSummary(
+            id = created.id,
+            type = StageType.AI,
+            name = created.name,
+            provider = provider.trim(),
+            modelName = modelName.trim(),
+            systemPrompt = systemPrompt?.trim()?.takeIf { it.isNotEmpty() },
+            userPromptTemplate = userPromptTemplate,
+        )
     }
 
     override suspend fun createTtsStage(
@@ -665,7 +680,14 @@ class ReadMaxingLibraryImpl(
                 audioFormat = audioFormat.trim().lowercase().ifEmpty { "opus" },
             ),
         )
-        return StageSummary(id = created.id, type = StageType.TTS, name = created.name)
+        return StageSummary(
+            id = created.id,
+            type = StageType.TTS,
+            name = created.name,
+            engineId = engineId.trim().lowercase(),
+            modelName = modelName.trim(),
+            audioFormat = audioFormat.trim().lowercase().ifEmpty { "opus" },
+        )
     }
 
     override suspend fun createPipeline(
@@ -700,7 +722,7 @@ class ReadMaxingLibraryImpl(
             syncedAt = now,
         )
         database.pipelineDao().upsert(entity)
-        return entity.toSummary()
+        return entity.toSummary().copy(steps = steps)
     }
 
     override suspend fun setActiveInstance(instanceKey: String?) {

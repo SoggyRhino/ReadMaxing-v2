@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,7 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.readmaxing.android.ui.home.CoverThumbnail
+import com.readmaxing.android.ui.home.NovelOverviewHeader
+import com.readmaxing.android.ui.theme.PitchBlack
 import com.readmaxing.android.ui.theme.ReadMaxingTheme
 import com.readmaxing.core.InstanceStatus
 import com.readmaxing.core.InstanceSummary
@@ -140,23 +140,21 @@ fun OpenInstanceScreen(
     onStopCursor: () -> Unit,
 ) {
     Scaffold(
+        containerColor = PitchBlack,
         topBar = {
-            TopAppBar(
-                title = { Text(instance?.novelTitle ?: "Instance") },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back to library",
-                        )
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onSyncChapters, enabled = !isWorking) {
-                        Icon(Icons.Outlined.Sync, contentDescription = "Sync chapters")
-                    }
-                },
-            )
+            if (instance == null) {
+                TopAppBar(
+                    title = { Text("Instance") },
+                    navigationIcon = {
+                        IconButton(onClick = onNavigateBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back to library",
+                            )
+                        }
+                    },
+                )
+            }
         },
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
     ) { innerPadding ->
@@ -179,47 +177,33 @@ fun OpenInstanceScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+                .padding(bottom = innerPadding.calculateBottomPadding())
+                .verticalScroll(rememberScrollState()),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CoverThumbnail(
-                    title = instance.novelTitle,
-                    localCoverPath = instance.localCoverPath,
-                    modifier = Modifier
-                        .width(84.dp)
-                        .height(126.dp),
-                )
-                Spacer(modifier = Modifier.width(16.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = instance.novelTitle,
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                    instance.novelAuthor?.takeIf { it.isNotBlank() }?.let { author ->
-                        Text(
-                            text = author,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+            NovelOverviewHeader(
+                title = instance.novelTitle,
+                author = instance.novelAuthor,
+                subtitle = "${instance.displayPipelineName} · ${instance.totalChapters} chapters",
+                localCoverPath = instance.localCoverPath,
+                onNavigateBack = onNavigateBack,
+                topBarActions = {
+                    IconButton(onClick = onSyncChapters, enabled = !isWorking) {
+                        Icon(Icons.Outlined.Sync, contentDescription = "Sync chapters")
                     }
-                    Text(
-                        text = "Pipeline: ${instance.displayPipelineName}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Text(
-                        text = "${instance.totalChapters} chapters · ${instance.cachedTextChapters} text cached · ${instance.cachedAudioChapters} audio cached",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+                },
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                Text(
+                    text = "${instance.cachedTextChapters} text cached · ${instance.cachedAudioChapters} audio cached",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
             if (!instance.isRaw) {
                 Row(
@@ -327,6 +311,7 @@ fun OpenInstanceScreen(
                 }
             }
         }
+    }
     }
 }
 

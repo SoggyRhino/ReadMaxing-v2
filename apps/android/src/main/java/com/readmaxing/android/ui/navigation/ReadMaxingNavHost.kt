@@ -23,6 +23,7 @@ import com.readmaxing.android.ui.audio.AudioPlayerRoute
 import com.readmaxing.android.ui.audio.AudioPlayerViewModel
 import com.readmaxing.android.ui.home.CreateInstanceRoute
 import com.readmaxing.android.ui.home.CreatePipelineWizardRoute
+import com.readmaxing.android.ui.home.CreateStageRoute
 import com.readmaxing.android.ui.home.HomeRoute
 import com.readmaxing.android.ui.home.HomeViewModel
 import com.readmaxing.android.ui.home.ImportEpubRoute
@@ -56,6 +57,9 @@ data object CreateInstanceDestination
 
 @Serializable
 data object CreatePipelineDestination
+
+@Serializable
+data object CreateStageDestination
 
 @Serializable
 data object SettingsDestination
@@ -217,6 +221,7 @@ fun ReadMaxingApp(
             CreateInstanceRoute(
                 viewModel = vm,
                 onNavigateBack = { navController.popBackStack() },
+                onOpenCreatePipeline = { navController.navigate(CreatePipelineDestination) },
             )
         }
 
@@ -229,6 +234,21 @@ fun ReadMaxingApp(
                 factory = HomeViewModel.factory(library),
             )
             CreatePipelineWizardRoute(
+                viewModel = vm,
+                onNavigateBack = { navController.popBackStack() },
+                onOpenCreateStage = { navController.navigate(CreateStageDestination) },
+            )
+        }
+
+        composable<CreateStageDestination> { backStackEntry ->
+            val homeEntry = remember(backStackEntry) {
+                navController.getBackStackEntry(HomeDestination)
+            }
+            val vm: HomeViewModel = viewModel(
+                viewModelStoreOwner = homeEntry,
+                factory = HomeViewModel.factory(library),
+            )
+            CreateStageRoute(
                 viewModel = vm,
                 onNavigateBack = { navController.popBackStack() },
             )

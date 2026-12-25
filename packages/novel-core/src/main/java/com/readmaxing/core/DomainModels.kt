@@ -44,6 +44,7 @@ data class PipelineSummary(
     val description: String?,
     val stepCount: Int,
     val createdAt: Long,
+    val steps: List<StageSummary> = emptyList(),
 )
 
 enum class StageType {
@@ -61,6 +62,15 @@ data class StageSummary(
     val id: String,
     val type: StageType,
     val name: String,
+    val provider: String? = null,
+    val modelName: String? = null,
+    val engineId: String? = null,
+    val audioFormat: String? = null,
+    val systemPrompt: String? = null,
+    val userPromptTemplate: String? = null,
+    val pattern: String? = null,
+    val replacement: String? = null,
+    val flags: String? = null,
 )
 
 data class InstanceSummary(
