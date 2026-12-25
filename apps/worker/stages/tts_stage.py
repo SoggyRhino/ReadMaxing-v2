@@ -87,6 +87,13 @@ class TTSStage(Stage):
                 step_order=self.step_order,
                 retryable=True,
             ) from exc
+        except ValueError as exc:
+            raise StageError(
+                f"Invalid TTS config for stage '{self.name}': {exc}",
+                stage_type="TTS",
+                step_order=self.step_order,
+                retryable=False,
+            ) from exc
         except (FileNotFoundError, RuntimeError) as exc:
             raise StageError(
                 f"TTS engine '{self.engine_id}' unavailable on this node: {exc}",

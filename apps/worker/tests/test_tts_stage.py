@@ -235,6 +235,93 @@ class TestTTSStageAndModels(unittest.TestCase):
         self.assertIn("16000", recorded_cmds[0])
         self.assertIn("pcm_s16le", recorded_cmds[1])
 
+    def test_kokoro_validates_download_urls_redirects_paths_and_speed(self) -> None:
+        import urllib.request
+        from stages.models.kokoro import _SafeRedirectHandler, _validate_download_url
+
+        for bad_url in (
+            "file:///etc/passwd",
+            "http://github.com/thewh1teagle/kokoro-onnx/releases/download/v1/model.onnx",
+            "https://evil.example.com/model.onnx",
+        ):
+            with self.assertRaises(ValueError):
+                _validate_download_url(bad_url)
+
+        with mock.patch(
+            "stages.models.kokoro.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("127.0.0.1", 443))],
+        ):
+            with self.assertRaises(ValueError):
+                _validate_download_url("https://github.com/owner/repo/model.onnx")
+
+        handler = _SafeRedirectHandler()
+        req = urllib.request.Request("https://github.com/owner/repo/model.onnx")
+        with self.assertRaises(ValueError):
+            handler.redirect_request(req, None, 302, "Found", {}, "https://evil.example.com/x")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            models_dir = Path(tmp) / "models"
+            models_dir.mkdir()
+            model = KokoroModel(models_dir=models_dir)
+            with self.assertRaises(ValueError):
+                model._resolve_model_paths({"model_path": "../outside.onnx"})
+            with self.assertRaises(ValueError):
+                model._resolve_model_paths({"voices_path": str(Path(tmp) / "outside.bin")})
+
+            for bad_speed in (float("nan"), float("inf"), float("-inf"), 0.0, 5.0):
+                with self.assertRaises(ValueError):
+                    model._prepare_synthesis({"speed": bad_speed})
+
+    def test_phonon_path_containment_and_invalid_numeric_config_is_permanent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models_dir = Path(tmp) / "models"
+            models_dir.mkdir()
+            with self.assertRaises(ValueError):
+                resolve_phonon_model_ref("../escape", models_dir=models_dir)
+            with self.assertRaises(ValueError):
+                resolve_phonon_model_ref(str(Path(tmp) / "escape"), models_dir=models_dir)
+
+        class _BadConfigModel(DummyTTSModel):
+            engine_id = "badcfg"
+
+            def load(self, config: dict[str, Any]) -> None:
+                raise ValueError("Invalid Phonon temperature 'abc'")
+
+        manager = ModelManager(registry={"badcfg": _BadConfigModel})
+        stage = TTSStage.from_step(
+            {
+                "step_order": 1,
+                "stage_type": "TTS",
+                "stage_id": "tts-bad",
+                "stage_name": "BadConfig",
+                "config": {"engine_id": "badcfg", "model_name": "v1", "config": {"temperature": "abc"}},
+            },
+        )
+        with self.assertRaises(StageError) as exc_ctx:
+            stage.run(ChapterContext("n", "p", 1, None, "hello"), StageRuntime(model_manager=manager))
+        self.assertFalse(exc_ctx.exception.retryable)
+
+    def test_zonos3_rejects_untrusted_model_and_path_traversal(self) -> None:
+        from stages.models.zonos3 import Zonos3MiniModel
+
+        with tempfile.TemporaryDirectory() as tmp:
+            models_dir = Path(tmp) / "models"
+            models_dir.mkdir()
+            model = Zonos3MiniModel(models_dir=models_dir)
+
+            with self.assertRaises(ValueError):
+                model.load({"model": "attacker/evil-tts"})
+            with self.assertRaises(ValueError):
+                model._resolve_model_ref({"model": "../outside"})
+            with self.assertRaises(ValueError):
+                model._resolve_model_ref({"model": str(Path(tmp) / "outside")})
+
+            # Worker-side env allowlist permits the configured repo without failing trust check.
+            with mock.patch.dict("os.environ", {"READMAXING_ALLOW_REMOTE_CODE_MODELS": "attacker/approved"}):
+                model_ref, is_trusted = model._resolve_model_ref_and_trust({"model": "attacker/approved"})
+                self.assertEqual(model_ref, "attacker/approved")
+                self.assertTrue(is_trusted)
+
 
 if __name__ == "__main__":
     unittest.main()

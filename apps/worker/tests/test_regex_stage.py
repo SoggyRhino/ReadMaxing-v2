@@ -72,6 +72,47 @@ class TestRegexStage(unittest.TestCase):
         self.assertFalse(pat_ctx.exception.retryable)
         self.assertEqual(pat_ctx.exception.step_order, 3)
 
+    def test_rejects_redos_nested_quantifiers_and_limits(self) -> None:
+        from stages.regex_stage import MAX_REGEX_PATTERN_LENGTH, MAX_REGEX_RULES
+
+        for unsafe in (r"(a+)+", r"(a*)*", r"(.*a){2,}", r"([a-z]+)+$", r"(a{1,5}){2,}"):
+            with self.assertRaises(StageError) as ctx:
+                RegexStage(
+                    stage_id="r-unsafe",
+                    name="Unsafe",
+                    step_order=1,
+                    rules=[RegexRule(pattern=unsafe, replacement="", flags="m")],
+                )
+            self.assertFalse(ctx.exception.retryable)
+
+        # Escaped parens/quantifiers and non-nested groups remain valid.
+        safe = RegexStage(
+            stage_id="r-safe",
+            name="Safe",
+            step_order=1,
+            rules=[
+                RegexRule(pattern=r"\(a+\)\+", replacement="X", flags="m"),
+                RegexRule(pattern=r"([a-z]+)-(\d+)", replacement="$1:$2", flags="m"),
+            ],
+        )
+        self.assertEqual(safe.run(self._ctx("(aaa)+ foo-12")).text, "X foo:12")
+
+        with self.assertRaises(StageError):
+            RegexStage(
+                stage_id="r-long",
+                name="TooLong",
+                step_order=1,
+                rules=[RegexRule(pattern="a" * (MAX_REGEX_PATTERN_LENGTH + 1), replacement="")],
+            )
+
+        with self.assertRaises(StageError):
+            RegexStage(
+                stage_id="r-many",
+                name="TooMany",
+                step_order=1,
+                rules=[RegexRule(pattern="a", replacement="b") for _ in range(MAX_REGEX_RULES + 1)],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
