@@ -58,6 +58,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -96,8 +97,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import com.readmaxing.android.ui.theme.PitchBlack
-import com.readmaxing.android.ui.theme.SubtleDivider
 import com.readmaxing.core.NovelSummary
 import com.readmaxing.core.PipelineSummary
 import com.readmaxing.core.StageSummary
@@ -158,10 +157,10 @@ fun ImportEpubRoute(
     }
 
     Scaffold(
-        containerColor = PitchBlack,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -171,7 +170,7 @@ fun ImportEpubRoute(
             )
         },
         bottomBar = {
-            Surface(color = PitchBlack) {
+            Surface(color = MaterialTheme.colorScheme.background) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -418,20 +417,13 @@ fun CreateInstanceRoute(
         showPipelinePopover = false
     }
 
-    val blurModifier = if (anyPopoverOpen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(6.dp)
-    } else {
-        Modifier
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            containerColor = PitchBlack,
-            modifier = blurModifier,
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 if (selectedNovel == null) {
                     TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                         navigationIcon = {
                             IconButton(onClick = onNavigateBack) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -442,7 +434,7 @@ fun CreateInstanceRoute(
                 }
             },
             bottomBar = {
-                Surface(color = PitchBlack) {
+                Surface(color = MaterialTheme.colorScheme.background) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -838,19 +830,12 @@ fun CreatePipelineWizardRoute(
         showStagePopover = false
     }
 
-    val blurModifier = if (showStagePopover && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(6.dp)
-    } else {
-        Modifier
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            containerColor = PitchBlack,
-            modifier = blurModifier,
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     navigationIcon = {
                         IconButton(onClick = onNavigateBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -860,7 +845,7 @@ fun CreatePipelineWizardRoute(
                 )
             },
             bottomBar = {
-                Surface(color = PitchBlack) {
+                Surface(color = MaterialTheme.colorScheme.background) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1294,10 +1279,10 @@ fun CreateStageRoute(
     }
 
     Scaffold(
-        containerColor = PitchBlack,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -1307,7 +1292,7 @@ fun CreateStageRoute(
             )
         },
         bottomBar = {
-            Surface(color = PitchBlack) {
+            Surface(color = MaterialTheme.colorScheme.background) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1700,44 +1685,25 @@ private fun SelectablePill(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LoosePopoverOverlay(
     visible: Boolean,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(),
-        exit = fadeOut(),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.65f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                )
-                .padding(horizontal = 24.dp, vertical = 48.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            AnimatedVisibility(
-                visible = visible,
-                enter = fadeIn() + slideInVertically { it / 6 },
-                exit = fadeOut() + slideOutVertically { it / 6 },
+    if (visible) {
+        ModalBottomSheet(onDismissRequest = onDismiss) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 560.dp)
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    content()
-                }
+                content()
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }
@@ -1798,7 +1764,7 @@ fun NovelOverviewHeader(
                     Brush.verticalGradient(
                         0.0f to Color.Black.copy(alpha = 0.30f),
                         0.65f to Color.Black.copy(alpha = 0.78f),
-                        1.0f to PitchBlack,
+                        1.0f to MaterialTheme.colorScheme.background,
                     ),
                 ),
         )

@@ -408,7 +408,9 @@ private fun AudioTocPage(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
                 contentPadding = PaddingValues(bottom = 24.dp),
             ) {
                 items(

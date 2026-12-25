@@ -70,6 +70,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -272,11 +274,7 @@ fun HomeScreen(
         }
     }
 
-    val blurModifier = if (showAddMenu && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(6.dp)
-    } else {
-        Modifier
-    }
+    val useNavRail = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
@@ -360,26 +358,28 @@ fun HomeScreen(
                 }
             },
             bottomBar = {
-                HomeBottomBar(
-                    activeTab = activeTab,
-                    onLibraryClick = {
-                        showAddMenu = false
-                        if (activeTab == HomeTab.LIBRARY) {
-                            if (isSearching) {
-                                isSearching = false
-                                searchQuery = ""
+                if (!useNavRail) {
+                    HomeBottomBar(
+                        activeTab = activeTab,
+                        onLibraryClick = {
+                            showAddMenu = false
+                            if (activeTab == HomeTab.LIBRARY) {
+                                if (isSearching) {
+                                    isSearching = false
+                                    searchQuery = ""
+                                }
+                                coroutineScope.launch { listState.animateScrollToItem(0) }
+                            } else {
+                                activeTab = HomeTab.LIBRARY
                             }
-                            coroutineScope.launch { listState.animateScrollToItem(0) }
-                        } else {
-                            activeTab = HomeTab.LIBRARY
-                        }
-                    },
-                    onCloudClick = {
-                        showAddMenu = false
-                        isSearching = false
-                        activeTab = HomeTab.CLOUD
-                    },
-                )
+                        },
+                        onCloudClick = {
+                            showAddMenu = false
+                            isSearching = false
+                            activeTab = HomeTab.CLOUD
+                        },
+                    )
+                }
             },
             floatingActionButton = {
                 if (activeTab == HomeTab.LIBRARY) {
@@ -438,13 +438,49 @@ fun HomeScreen(
             },
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { innerPadding ->
-            Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(blurModifier)
-                        .padding(innerPadding),
-                ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                if (useNavRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        NavigationRailItem(
+                            selected = activeTab == HomeTab.LIBRARY,
+                            onClick = {
+                                showAddMenu = false
+                                if (activeTab == HomeTab.LIBRARY) {
+                                    if (isSearching) {
+                                        isSearching = false
+                                        searchQuery = ""
+                                    }
+                                    coroutineScope.launch { listState.animateScrollToItem(0) }
+                                } else {
+                                    activeTab = HomeTab.LIBRARY
+                                }
+                            },
+                            icon = {
+                                Icon(Icons.AutoMirrored.Outlined.LibraryBooks, contentDescription = null)
+                            },
+                            label = { Text("Library") },
+                        )
+                        NavigationRailItem(
+                            selected = activeTab == HomeTab.CLOUD,
+                            onClick = {
+                                showAddMenu = false
+                                isSearching = false
+                                activeTab = HomeTab.CLOUD
+                            },
+                            icon = {
+                                Icon(Icons.Outlined.Cloud, contentDescription = null)
+                            },
+                            label = { Text("Cloud") },
+                        )
+                    }
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     when (activeTab) {
                         HomeTab.LIBRARY -> {
                             Column(modifier = Modifier.fillMaxSize()) {

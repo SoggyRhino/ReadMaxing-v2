@@ -15,16 +15,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -605,6 +612,7 @@ private fun TableOfContentsPage(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(top = 64.dp),
     ) {
         Text(
@@ -773,8 +781,10 @@ private fun SingleChapterReaderPage(
             }
     }
 
-    LazyColumn(
-        state = listState,
+    val topInset = WindowInsets.statusBars.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .clickable(
@@ -782,11 +792,18 @@ private fun SingleChapterReaderPage(
                 indication = null,
                 onClick = onTapReader,
             ),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .widthIn(max = 680.dp)
+            .fillMaxSize(),
         contentPadding = PaddingValues(
             start = 20.dp,
             end = 20.dp,
-            top = 80.dp,
-            bottom = 96.dp,
+            top = topInset + 64.dp,
+            bottom = bottomInset + 80.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -831,6 +848,7 @@ private fun SingleChapterReaderPage(
                 }
             }
         }
+    }
     }
 }
 
@@ -886,8 +904,10 @@ private fun InfiniteChapterReaderPage(
         }
     }
 
-    LazyColumn(
-        state = listState,
+    val topInset = WindowInsets.statusBars.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .clickable(
@@ -895,11 +915,18 @@ private fun InfiniteChapterReaderPage(
                 indication = null,
                 onClick = onTapReader,
             ),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .widthIn(max = 680.dp)
+            .fillMaxSize(),
         contentPadding = PaddingValues(
             start = 20.dp,
             end = 20.dp,
-            top = 80.dp,
-            bottom = 96.dp,
+            top = topInset + 64.dp,
+            bottom = bottomInset + 80.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -953,6 +980,7 @@ private fun InfiniteChapterReaderPage(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -969,7 +997,7 @@ private fun ChapterHeader(
         )
         if (!isRaw && !content.isProcessed) {
             Text(
-                text = "Showing raw fallback (pipeline processing not yet cached on Edge)",
+                text = "Showing original text (processed version not ready yet)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
