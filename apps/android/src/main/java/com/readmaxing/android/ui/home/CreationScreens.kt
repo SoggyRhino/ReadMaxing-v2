@@ -195,6 +195,7 @@ fun ImportEpubRoute(
                                     simplifyHtml = simplifyHtml,
                                     pipelineId = null,
                                     startCursorImmediately = false,
+                                    uploadToCloud = uploadToCloud,
                                 )
                                 onNavigateBack()
                             },
@@ -387,12 +388,21 @@ private enum class PipelineSelectionMode {
 @Composable
 fun CreateInstanceRoute(
     viewModel: HomeViewModel,
+    initialNovelId: String? = null,
     onNavigateBack: () -> Unit,
     onOpenCreatePipeline: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    var selectedNovel by remember(state.novels) { mutableStateOf(state.novels.firstOrNull()) }
+    var selectedNovel by remember(state.novels, initialNovelId) {
+        mutableStateOf(
+            if (initialNovelId != null) {
+                state.novels.firstOrNull { it.id == initialNovelId } ?: state.novels.firstOrNull()
+            } else {
+                state.novels.firstOrNull()
+            },
+        )
+    }
     var pipelineMode by remember { mutableStateOf(PipelineSelectionMode.USE) }
     var selectedPipeline by remember { mutableStateOf<PipelineSummary?>(null) }
     var startImmediately by remember { mutableStateOf(true) }

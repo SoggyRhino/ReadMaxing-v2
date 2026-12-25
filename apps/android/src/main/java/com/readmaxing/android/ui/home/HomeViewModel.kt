@@ -104,6 +104,7 @@ class HomeViewModel(
         simplifyHtml: Boolean,
         pipelineId: String?,
         startCursorImmediately: Boolean,
+        uploadToCloud: Boolean = true,
     ) {
         if (transientState.value.activeTransfer != null) return
         transientState.update {
@@ -119,6 +120,7 @@ class HomeViewModel(
                         simplifyHtml = simplifyHtml,
                         pipelineId = pipelineId,
                         startCursorImmediately = startCursorImmediately,
+                        uploadToCloud = uploadToCloud,
                         onProgress = { progress ->
                             transientState.update { it.copy(activeTransfer = progress) }
                         },

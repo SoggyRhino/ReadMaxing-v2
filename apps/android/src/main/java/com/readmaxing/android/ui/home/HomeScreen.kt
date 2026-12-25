@@ -125,7 +125,7 @@ fun HomeRoute(
     onOpenSettings: () -> Unit,
     onOpenInstance: (String) -> Unit,
     onOpenImportEpub: () -> Unit,
-    onOpenCreateInstance: () -> Unit,
+    onOpenCreateInstance: (novelId: String?) -> Unit,
     onOpenCreatePipeline: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -197,7 +197,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenInstance: (String) -> Unit,
     onOpenImportEpub: () -> Unit,
-    onOpenCreateInstance: () -> Unit,
+    onOpenCreateInstance: (novelId: String?) -> Unit,
     onOpenCreatePipeline: () -> Unit,
     onExportInstance: (InstanceSummary) -> Unit,
     onSetCover: (InstanceSummary) -> Unit,
@@ -415,7 +415,7 @@ fun HomeScreen(
                                     icon = Icons.Outlined.CloudDownload,
                                     onClick = {
                                         showAddMenu = false
-                                        onOpenCreateInstance()
+                                        onOpenCreateInstance(null)
                                     },
                                 )
                                 FabMenuPill(
@@ -526,7 +526,7 @@ fun HomeScreen(
                                                         Row(
                                                             modifier = Modifier
                                                                 .fillMaxWidth()
-                                                                .clickable { onOpenCreateInstance() }
+                                                                .clickable { onOpenCreateInstance(novel.id) }
                                                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                                                             verticalAlignment = Alignment.CenterVertically,
                                                         ) {
@@ -584,7 +584,7 @@ fun HomeScreen(
                                                     isSearchFiltered = searchQuery.isNotBlank(),
                                                     hasServerNovels = state.novels.isNotEmpty(),
                                                     onImportEpub = onOpenImportEpub,
-                                                    onAddFromServer = onOpenCreateInstance,
+                                                    onAddFromServer = { onOpenCreateInstance(null) },
                                                     onRefresh = onRefresh,
                                                 )
                                             } else {

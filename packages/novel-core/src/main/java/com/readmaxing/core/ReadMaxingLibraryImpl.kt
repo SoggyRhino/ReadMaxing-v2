@@ -48,6 +48,7 @@ import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.UUID
 
 class ReadMaxingLibraryImpl(
     private val database: ReadMaxingDatabase,
@@ -472,16 +473,79 @@ class ReadMaxingLibraryImpl(
         simplifyHtml: Boolean,
         pipelineId: String?,
         startCursorImmediately: Boolean,
+        uploadToCloud: Boolean,
         onProgress: (TransferProgress) -> Unit,
     ): ImportResult {
-        onProgress(TransferProgress(message = "Parsing EPUB...", current = 0, total = 3))
+        onProgress(TransferProgress(message = "Parsing EPUB...", current = 0, total = if (uploadToCloud) 3 else 2))
         val parsed = epubTransferService.parseEpubForUpload(inputStream, simplifyHtml)
+
+        val now = clockSeconds()
+        if (!uploadToCloud) {
+            val localId = "local-${UUID.randomUUID()}"
+            val coverPath = if (parsed.coverBytes != null) {
+                coverStore.saveCoverBytes(
+                    novelId = localId,
+                    bytes = parsed.coverBytes,
+                    mediaType = parsed.coverMediaType,
+                )
+            } else {
+                null
+            }
+            val instanceKey = InstanceKeys.of(localId, null)
+            onProgress(TransferProgress(message = "Saving locally...", current = 1, total = 2))
+            database.withTransaction {
+                database.novelDao().upsertPreservingCover(
+                    NovelEntity(
+                        id = localId,
+                        title = parsed.request.title,
+                        author = parsed.request.author,
+                        metadataJson = parsed.request.metadata?.toString(),
+                        chapterCount = parsed.request.chapters.size,
+                        localCoverPath = coverPath,
+                        createdAt = now,
+                        syncedAt = now,
+                    ),
+                )
+                if (coverPath != null) {
+                    database.novelDao().updateCoverPath(localId, coverPath)
+                }
+                val rawEntities = parsed.request.chapters.mapIndexed { idx, ch ->
+                    ChapterEntity(
+                        novelId = localId,
+                        chapterNumber = ch.chapterNumber ?: (idx + 1),
+                        chapterTitle = ch.chapterTitle,
+                        rawContent = ch.rawContent,
+                        createdAt = now,
+                    )
+                }
+                database.chapterDao().upsertRawChapters(rawEntities)
+                database.instanceDao().upsert(
+                    InstanceEntity(
+                        instanceKey = instanceKey,
+                        novelId = localId,
+                        pipelineId = null,
+                        pipelineNameSnapshot = null,
+                        cursorId = null,
+                        cursorStatus = InstanceStatus.LOCAL_ONLY.name,
+                        createdAt = now,
+                        updatedAt = now,
+                    ),
+                )
+            }
+            onProgress(TransferProgress(message = "Done", current = 2, total = 2))
+            return ImportResult(
+                novelId = localId,
+                instanceKey = instanceKey,
+                title = parsed.request.title,
+                chapterCount = parsed.request.chapters.size,
+                coverSaved = coverPath != null,
+            )
+        }
 
         val (createdNovel, coverPath) = epubTransferService.uploadParsedEpub(parsed) { progress ->
             onProgress(progress.copy(total = 3))
         }
 
-        val now = clockSeconds()
         database.withTransaction {
             database.novelDao().upsertPreservingCover(createdNovel.toEntity(syncedAt = now, coverPath = coverPath))
             if (coverPath != null) {

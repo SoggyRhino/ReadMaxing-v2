@@ -53,7 +53,9 @@ data object HomeDestination
 data object ImportEpubDestination
 
 @Serializable
-data object CreateInstanceDestination
+data class CreateInstanceDestination(
+    val novelId: String? = null,
+)
 
 @Serializable
 data object CreatePipelineDestination
@@ -191,7 +193,9 @@ fun ReadMaxingApp(
                     navController.navigate(OpenInstanceDestination(instanceKey = key))
                 },
                 onOpenImportEpub = { navController.navigate(ImportEpubDestination) },
-                onOpenCreateInstance = { navController.navigate(CreateInstanceDestination) },
+                onOpenCreateInstance = { novelId ->
+                    navController.navigate(CreateInstanceDestination(novelId = novelId))
+                },
                 onOpenCreatePipeline = { navController.navigate(CreatePipelineDestination) },
             )
         }
@@ -211,6 +215,7 @@ fun ReadMaxingApp(
         }
 
         composable<CreateInstanceDestination> { backStackEntry ->
+            val dest = backStackEntry.toRoute<CreateInstanceDestination>()
             val homeEntry = remember(backStackEntry) {
                 navController.getBackStackEntry(HomeDestination)
             }
@@ -220,6 +225,7 @@ fun ReadMaxingApp(
             )
             CreateInstanceRoute(
                 viewModel = vm,
+                initialNovelId = dest.novelId,
                 onNavigateBack = { navController.popBackStack() },
                 onOpenCreatePipeline = { navController.navigate(CreatePipelineDestination) },
             )
