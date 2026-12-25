@@ -8,3 +8,6 @@ CF_AIG_TOKEN=
 # Cloudflare Queues HTTP pull/ack proxy (used by /work/pull, /work/complete, /work/fail)
 CF_QUEUE_ID=
 CF_QUEUE_API_TOKEN=
+
+# Optional Cloudflare Account Analytics & D1 Read token (used by /cloud/usage and /cloud/storage)
+CF_ANALYTICS_API_TOKEN=

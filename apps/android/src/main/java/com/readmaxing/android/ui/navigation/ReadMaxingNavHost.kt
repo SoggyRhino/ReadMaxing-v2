@@ -184,8 +184,12 @@ fun ReadMaxingApp(
 
         composable<HomeDestination> {
             val vm: HomeViewModel = viewModel(factory = HomeViewModel.factory(library))
+            val cloudVm: com.readmaxing.android.ui.cloud.CloudViewModel = viewModel(
+                factory = com.readmaxing.android.ui.cloud.CloudViewModel.factory(library),
+            )
             HomeRoute(
                 viewModel = vm,
+                cloudViewModel = cloudVm,
                 onOpenSettings = { navController.navigate(SettingsDestination) },
                 onOpenInstance = { key ->
                     navController.navigate(OpenInstanceDestination(instanceKey = key))
@@ -193,6 +197,7 @@ fun ReadMaxingApp(
                 onOpenImportEpub = { navController.navigate(ImportEpubDestination) },
                 onOpenCreateInstance = { navController.navigate(CreateInstanceDestination) },
                 onOpenCreatePipeline = { navController.navigate(CreatePipelineDestination) },
+                onOpenCreateStage = { navController.navigate(CreateStageDestination) },
             )
         }
 

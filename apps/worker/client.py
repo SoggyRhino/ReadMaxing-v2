@@ -188,6 +188,14 @@ class WorkerClient:
             timeout=timeout,
         )
 
+    def heartbeat(
+        self,
+        payload: dict[str, Any],
+        *,
+        timeout: float = 10.0,
+    ) -> dict[str, Any]:
+        return self._edge.post("/work/heartbeat", payload=payload, timeout=timeout)
+
     def complete(
         self,
         *,
@@ -196,6 +204,8 @@ class WorkerClient:
         pipeline_id: str,
         chapter_number: int,
         audio_id: str | None = None,
+        duration_ms: int | None = None,
+        stage_timings: dict[str, int] | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "lease_id": lease_id,
@@ -205,6 +215,10 @@ class WorkerClient:
         }
         if audio_id is not None:
             payload["audio_id"] = audio_id
+        if duration_ms is not None:
+            payload["duration_ms"] = int(duration_ms)
+        if stage_timings is not None:
+            payload["stage_timings"] = {k: int(v) for k, v in stage_timings.items()}
         return self._edge.post("/work/complete", payload=payload)
 
     def fail(
@@ -220,6 +234,7 @@ class WorkerClient:
         attempts: int = 1,
         permanent: bool = False,
         retry_delay_seconds: int = 30,
+        duration_ms: int | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "lease_id": lease_id,
@@ -235,4 +250,6 @@ class WorkerClient:
             payload["failed_stage_type"] = failed_stage_type
         if failed_step_order is not None:
             payload["failed_step_order"] = failed_step_order
+        if duration_ms is not None:
+            payload["duration_ms"] = int(duration_ms)
         return self._edge.post("/work/fail", payload=payload)

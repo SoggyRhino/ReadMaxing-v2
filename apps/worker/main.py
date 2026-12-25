@@ -7,6 +7,7 @@ from typing import Sequence
 from client import WorkerApiError, WorkerClient, WorkerConfigError
 from simple_runner import RunOutcome, SimpleRunner
 from stages import ModelManager
+from telemetry import HeartbeatReporter, WorkerTelemetryState
 
 MIN_VISIBILITY_TIMEOUT_S = 10
 MAX_VISIBILITY_TIMEOUT_S = 43_200
@@ -44,6 +45,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Queue message lease visibility timeout in seconds (default: 300).",
     )
     parser.add_argument(
+        "--heartbeat-interval",
+        type=float,
+        default=30.0,
+        help="Worker heartbeat interval in seconds; 0 disables heartbeats (default: 30.0).",
+    )
+    parser.add_argument(
         "--models-dir",
         help="Directory containing local TTS model weights (defaults to READMAXING_MODELS_DIR or <repo>/models).",
     )
@@ -73,6 +80,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--poll-interval must be > 0")
     if args.max_poll_interval < args.poll_interval:
         parser.error("--max-poll-interval must be >= --poll-interval")
+    if args.heartbeat_interval < 0:
+        parser.error("--heartbeat-interval must be >= 0")
 
     logging.basicConfig(
         level=getattr(logging, args.log_level),
@@ -92,10 +101,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     with client:
         models_dir = Path(args.models_dir) if args.models_dir else None
         model_manager = ModelManager(models_dir=models_dir)
+        telemetry = WorkerTelemetryState()
+        heartbeat_reporter: HeartbeatReporter | None = None
+        if not args.once and args.heartbeat_interval > 0:
+            heartbeat_reporter = HeartbeatReporter(
+                client,
+                telemetry,
+                loaded_models_fn=model_manager.loaded_models,
+                interval_s=args.heartbeat_interval,
+            )
 
         runner = SimpleRunner(
             client,
             model_manager=model_manager,
+            telemetry=telemetry,
+            heartbeat_reporter=heartbeat_reporter,
             poll_interval_s=args.poll_interval,
             max_poll_interval_s=args.max_poll_interval,
             visibility_timeout_ms=args.visibility_timeout * 1000,
@@ -129,7 +149,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if hasattr(signal, "SIGTERM"):
             signal.signal(signal.SIGTERM, _handle_signal)
 
-        # TODO: start dedicated background thread for worker heartbeat / node metrics.
+        if heartbeat_reporter is not None:
+            heartbeat_reporter.start()
 
         logger.info("Starting SimpleRunner against %s", client.worker_url)
         try:
@@ -141,6 +162,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         except KeyboardInterrupt:
             logger.warning("Forced shutdown requested via second SIGINT.")
             return 130
+        finally:
+            if heartbeat_reporter is not None:
+                heartbeat_reporter.stop(send_final=True)
         if received_signal:
             logger.info("Worker stopped cleanly after signal %s.", received_signal[0])
         else:

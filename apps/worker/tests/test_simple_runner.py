@@ -258,6 +258,59 @@ class TestSimpleRunner(unittest.TestCase):
         stop_event.wait = original_wait  # type: ignore[method-assign]
         self.assertEqual(waits, [2.0])
 
+    def test_reports_stage_timings_and_telemetry_state(self) -> None:
+        from telemetry import WorkerTelemetryState
+
+        client = FakeWorkerClient(
+            pulled_batches=[[self._msg(1)]],
+            pipelines={
+                "pipe-1": {
+                    "id": "pipe-1",
+                    "name": "Timed Pipe",
+                    "steps": [
+                        {
+                            "step_order": 1,
+                            "stage_type": "REGEX",
+                            "stage_id": "r1",
+                            "stage_name": "Strip",
+                            "config": {"rules": [{"pattern": r"\[\d+\]", "replacement": "", "flags": "m"}]},
+                        },
+                        {
+                            "step_order": 2,
+                            "stage_type": "TTS",
+                            "stage_id": "tts-1",
+                            "stage_name": "Kokoro",
+                            "config": {
+                                "engine_id": "kokoro",
+                                "model_name": "kokoro-v1.0",
+                                "sample_rate_hz": 24000,
+                                "bitrate_kbps": 32,
+                                "audio_format": "wav",
+                                "config": {"voice": "af_heart"},
+                            },
+                        },
+                    ],
+                },
+            },
+            chapters={("novel-1", 1): {"chapter_title": "Ch 1", "raw_content": "Hello [1]"}},
+        )
+        telemetry = WorkerTelemetryState(started_at=1000)
+        manager = ModelManager(registry={"kokoro": DummyTTSModel})
+        runner = SimpleRunner(client, model_manager=manager, telemetry=telemetry)  # type: ignore[arg-type]
+
+        self.assertEqual(runner.run_once(), RunOutcome.COMPLETED)
+        self.assertEqual(len(client.completed), 1)
+        completed = client.completed[0]
+        self.assertIsInstance(completed["duration_ms"], int)
+        self.assertGreaterEqual(completed["duration_ms"], 0)
+        self.assertIn("REGEX", completed["stage_timings"])
+        self.assertIn("TTS", completed["stage_timings"])
+        self.assertIn("UPLOAD", completed["stage_timings"])
+        # Telemetry returns to IDLE after job completes
+        state, _, job = telemetry.snapshot()
+        self.assertEqual(state, "IDLE")
+        self.assertIsNone(job)
+
 
 if __name__ == "__main__":
     unittest.main()

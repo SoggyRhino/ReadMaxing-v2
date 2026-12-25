@@ -346,6 +346,203 @@ class EdgeApiClient(
             responseSerializer = CursorMutationResponse.serializer(),
         )
 
+    // ── Cloud Telemetry & Operations ─────────────────────────────────────────
+
+    suspend fun getCloudOverview(range: String = "24h"): CloudOverviewResponse =
+        requestJson(
+            method = "GET",
+            pathSegments = listOf("cloud", "overview"),
+            queryParams = mapOf("range" to range),
+            responseSerializer = CloudOverviewResponse.serializer(),
+        )
+
+    suspend fun getCloudUsage(range: String = "24h", refresh: Boolean = false): CloudUsageResponse =
+        requestJson(
+            method = "GET",
+            pathSegments = listOf("cloud", "usage"),
+            queryParams = buildMap {
+                put("range", range)
+                if (refresh) put("refresh", "true")
+            },
+            responseSerializer = CloudUsageResponse.serializer(),
+        )
+
+    suspend fun getCloudWorkers(): CloudWorkersResponse =
+        requestJson(
+            method = "GET",
+            pathSegments = listOf("cloud", "workers"),
+            responseSerializer = CloudWorkersResponse.serializer(),
+        )
+
+    suspend fun getCloudAi(range: String = "24h"): CloudAiUsageResponse =
+        requestJson(
+            method = "GET",
+            pathSegments = listOf("cloud", "ai"),
+            queryParams = mapOf("range" to range),
+            responseSerializer = CloudAiUsageResponse.serializer(),
+        )
+
+    suspend fun getCloudStorage(): CloudStorageResponse =
+        requestJson(
+            method = "GET",
+            pathSegments = listOf("cloud", "storage"),
+            responseSerializer = CloudStorageResponse.serializer(),
+        )
+
+    suspend fun purgeExpiredCloudStorage(): PurgeExpiredResponse =
+        requestJson(
+            method = "POST",
+            pathSegments = listOf("cloud", "storage", "purge-expired"),
+            requestBody = "{}",
+            responseSerializer = PurgeExpiredResponse.serializer(),
+        )
+
+    suspend fun getCloudActivity(limit: Int = 20): CloudActivityResponse =
+        requestJson(
+            method = "GET",
+            pathSegments = listOf("cloud", "activity"),
+            queryParams = mapOf("limit" to limit.toString()),
+            responseSerializer = CloudActivityResponse.serializer(),
+        )
+
+    // ── Work Failures ────────────────────────────────────────────────────────
+
+    suspend fun listWorkFailures(
+        page: Int = 1,
+        limit: Int = 50,
+        novelId: String? = null,
+        pipelineId: String? = null,
+    ): WorkFailuresPageResponse {
+        val params = buildMap {
+            put("page", page.toString())
+            put("limit", limit.toString())
+            if (!novelId.isNullOrBlank()) put("novel_id", novelId)
+            if (!pipelineId.isNullOrBlank()) put("pipeline_id", pipelineId)
+        }
+        return requestJson(
+            method = "GET",
+            pathSegments = listOf("work", "failures"),
+            queryParams = params,
+            responseSerializer = WorkFailuresPageResponse.serializer(),
+        )
+    }
+
+    suspend fun listAllWorkFailures(pageLimit: Int = 100): List<WorkFailureDto> =
+        collectAllPages(pageLimit) { page, limit ->
+            val resp = listWorkFailures(page = page, limit = limit)
+            resp.failures to resp.pagination
+        }
+
+    suspend fun deleteWorkFailure(
+        failureId: String,
+        trigger: Boolean = true,
+    ): DeleteFailureResponse =
+        requestJson(
+            method = "DELETE",
+            pathSegments = listOf("work", "failures", failureId),
+            queryParams = mapOf("trigger" to trigger.toString()),
+            responseSerializer = DeleteFailureResponse.serializer(),
+        )
+
+    suspend fun deleteWorkFailures(
+        novelId: String? = null,
+        pipelineId: String? = null,
+        chapterNumber: Int? = null,
+        trigger: Boolean = true,
+    ): DeleteFailuresBulkResponse {
+        val params = buildMap {
+            if (!novelId.isNullOrBlank()) put("novel_id", novelId)
+            if (!pipelineId.isNullOrBlank()) put("pipeline_id", pipelineId)
+            if (chapterNumber != null) put("chapter_number", chapterNumber.toString())
+            put("trigger", trigger.toString())
+        }
+        return requestJson(
+            method = "DELETE",
+            pathSegments = listOf("work", "failures"),
+            queryParams = params,
+            responseSerializer = DeleteFailuresBulkResponse.serializer(),
+        )
+    }
+
+    // ── AI Cache & Pipeline/Stage Mutations ──────────────────────────────────
+
+    suspend fun clearAiCache(
+        all: Boolean = false,
+        novelId: String? = null,
+        aiStageId: String? = null,
+    ): ClearAiCacheResponse {
+        val params = buildMap {
+            if (all) put("all", "true")
+            if (!novelId.isNullOrBlank()) put("novel_id", novelId)
+            if (!aiStageId.isNullOrBlank()) put("ai_stage_id", aiStageId)
+        }
+        return requestJson(
+            method = "DELETE",
+            pathSegments = listOf("ai", "cache"),
+            queryParams = params,
+            responseSerializer = ClearAiCacheResponse.serializer(),
+        )
+    }
+
+    suspend fun patchPipeline(
+        pipelineId: String,
+        request: PatchPipelineRequest,
+    ): PipelineSummaryDto =
+        requestJson(
+            method = "PATCH",
+            pathSegments = listOf("pipelines", pipelineId),
+            requestBody = json.encodeToString(PatchPipelineRequest.serializer(), request),
+            responseSerializer = PipelineSummaryDto.serializer(),
+        )
+
+    suspend fun deletePipeline(pipelineId: String): DeletePipelineResponse =
+        requestJson(
+            method = "DELETE",
+            pathSegments = listOf("pipelines", pipelineId),
+            responseSerializer = DeletePipelineResponse.serializer(),
+        )
+
+    suspend fun deleteStage(stageType: String, stageId: String): DeleteStageResponse {
+        val segment = stageType.trim().lowercase()
+        return requestJson(
+            method = "DELETE",
+            pathSegments = listOf("stages", segment, stageId),
+            responseSerializer = DeleteStageResponse.serializer(),
+        )
+    }
+
+    // ── Auth Tokens & Pairing ────────────────────────────────────────────────
+
+    suspend fun listAuthTokens(page: Int = 1, limit: Int = 100): AuthTokensPageResponse =
+        requestJson(
+            method = "GET",
+            pathSegments = listOf("auth", "tokens"),
+            queryParams = mapOf("page" to page.toString(), "limit" to limit.toString()),
+            responseSerializer = AuthTokensPageResponse.serializer(),
+        )
+
+    suspend fun listAllAuthTokens(pageLimit: Int = 100): List<AuthTokenDto> =
+        collectAllPages(pageLimit) { page, limit ->
+            val resp = listAuthTokens(page = page, limit = limit)
+            resp.tokens to resp.pagination
+        }
+
+    suspend fun createPairingCode(request: CreatePairingCodeRequest): PairingCodeResponse =
+        requestJson(
+            method = "POST",
+            pathSegments = listOf("auth", "pair"),
+            requestBody = json.encodeToString(CreatePairingCodeRequest.serializer(), request),
+            responseSerializer = PairingCodeResponse.serializer(),
+        )
+
+    suspend fun revokeAuthToken(tokenId: String): RevokeTokenResponse =
+        requestJson(
+            method = "POST",
+            pathSegments = listOf("auth", "revoke"),
+            requestBody = json.encodeToString(RevokeTokenRequest.serializer(), RevokeTokenRequest(tokenId)),
+            responseSerializer = RevokeTokenResponse.serializer(),
+        )
+
     suspend fun listAudio(
         novelId: String,
         pipelineId: String? = null,

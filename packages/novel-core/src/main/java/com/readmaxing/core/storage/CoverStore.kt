@@ -48,6 +48,19 @@ class CoverStore(
         coversDir.listFiles()?.forEach { it.delete() }
     }
 
+    suspend fun storageStats(): Pair<Long, Int> = withContext(ioDispatcher) {
+        if (!coversDir.exists()) return@withContext 0L to 0
+        var totalBytes = 0L
+        var fileCount = 0
+        coversDir.walkTopDown().forEach { file ->
+            if (file.isFile) {
+                totalBytes += file.length()
+                fileCount++
+            }
+        }
+        totalBytes to fileCount
+    }
+
     fun inferMediaType(filePath: String): String {
         val ext = filePath.substringAfterLast('.', "").lowercase()
         return when (ext) {

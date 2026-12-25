@@ -299,4 +299,77 @@ interface ReadMaxingLibrary {
         outputStream: OutputStream,
         onProgress: (TransferProgress) -> Unit = {},
     ): ExportResult
+
+    // ── Cloud Operations & Telemetry ─────────────────────────────────────────
+
+    suspend fun pingHealthLatencyMs(): Long = throw UnsupportedOperationException("Not implemented")
+
+    suspend fun getCloudOverview(range: CloudRange = CloudRange.HOURS_24): CloudOverview =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun getCloudUsage(range: CloudRange = CloudRange.HOURS_24, refresh: Boolean = false): CloudUsage =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun getCloudWorkers(): CloudWorkers =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun getCloudAiUsage(range: CloudRange = CloudRange.HOURS_24): AiUsage =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun getCloudStorage(): CloudStorage =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun getRecentActivity(limit: Int = 20): List<RecentActivityItem> =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun listCloudCursors(): CloudCursorsSnapshot =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun triggerFeeder(): Unit =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun patchCursorStatus(cursorId: String, status: String, trigger: Boolean? = null): Unit =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun getPipelineDetail(pipelineId: String): PipelineDetail =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun renamePipeline(pipelineId: String, name: String, description: String? = null): PipelineSummary =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun deletePipeline(pipelineId: String): Int =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun deleteStage(stageType: StageType, stageId: String): Unit =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun listFailures(): List<WorkFailure> =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun retryFailure(failureId: String): Unit =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun retryAllFailures(failures: List<WorkFailure>): Int =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun clearAiCache(all: Boolean = true, novelId: String? = null, aiStageId: String? = null): Int =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun getLocalStorageStats(): LocalStorageStats =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun clearLocalAudioCache(): Unit =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun purgeExpiredEdgeStorage(): PurgeExpiredResult =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun listTokens(): List<AuthTokenInfo> =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun createPairingCode(role: String, label: String? = null): PairingCode =
+        throw UnsupportedOperationException("Not implemented")
+
+    suspend fun revokeToken(tokenId: String): Unit =
+        throw UnsupportedOperationException("Not implemented")
 }
