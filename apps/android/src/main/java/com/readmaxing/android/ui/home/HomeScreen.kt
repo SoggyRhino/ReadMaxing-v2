@@ -170,7 +170,10 @@ fun HomeRoute(
         state = state,
         onRefresh = { viewModel.refresh(showError = true) },
         onOpenSettings = onOpenSettings,
-        onOpenInstance = { key -> viewModel.openInstance(key, onOpenInstance) },
+        onOpenInstance = { key ->
+            val lastMode = state.instances.firstOrNull { it.instanceKey == key }?.lastMode ?: ReadingMode.TEXT
+            viewModel.openInstance(key) { onOpenInstance(it, lastMode) }
+        },
         onOpenImportEpub = onOpenImportEpub,
         onOpenCreateInstance = onOpenCreateInstance,
         onOpenCreatePipeline = onOpenCreatePipeline,

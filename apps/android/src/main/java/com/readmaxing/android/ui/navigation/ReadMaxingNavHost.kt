@@ -87,6 +87,7 @@ data class AudioPlayerDestination(
 private data class LaunchSnapshot(
     val authState: AuthState,
     val activeInstanceKey: String?,
+    val activeInstanceLastMode: ReadingMode = ReadingMode.TEXT,
 )
 
 @Composable
@@ -99,9 +100,12 @@ fun ReadMaxingApp(
 
     LaunchedEffect(Unit) {
         val auth = library.authState.first()
+        var activeMode = ReadingMode.TEXT
         val activeKey = if (auth is AuthState.Paired) {
             val candidate = library.activeInstanceKey.first()
-            if (candidate != null && library.observeInstance(candidate).first() != null) {
+            val instance = if (candidate != null) library.observeInstance(candidate).first() else null
+            if (instance != null) {
+                activeMode = instance.lastMode
                 candidate
             } else {
                 null
@@ -109,7 +113,11 @@ fun ReadMaxingApp(
         } else {
             null
         }
-        launchSnapshot = LaunchSnapshot(authState = auth, activeInstanceKey = activeKey)
+        launchSnapshot = LaunchSnapshot(
+            authState = auth,
+            activeInstanceKey = activeKey,
+            activeInstanceLastMode = activeMode,
+        )
     }
 
     val snapshot = launchSnapshot

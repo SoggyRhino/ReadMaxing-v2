@@ -2,7 +2,7 @@ package com.readmaxing.android.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.readmaxing.core.audio.AudioSeekMode
+import com.readmaxing.android.ui.audio.AudioSeekMode
 
 class ReaderPreferences(context: Context) {
     private val prefs: SharedPreferences =
