@@ -1,5 +1,6 @@
 from dataclasses import dataclass
-from typing import Any
+import time
+from typing import Any, Callable
 from stages import (
     ChapterContext,
     Stage,
@@ -26,9 +27,19 @@ class Pipeline:
             steps=stages,
         )
 
-    def run(self, ctx: ChapterContext, runtime: StageRuntime | None = None) -> ChapterContext:
+    def run(
+        self,
+        ctx: ChapterContext,
+        runtime: StageRuntime | None = None,
+        *,
+        on_stage_start: Callable[[Stage], None] | None = None,
+        on_stage_end: Callable[[Stage, int], None] | None = None,
+    ) -> ChapterContext:
         current = ctx
         for stage in self.steps:
+            if on_stage_start is not None:
+                on_stage_start(stage)
+            stage_start = time.monotonic()
             try:
                 current = stage.run(current, runtime)
             except StageError:
@@ -40,4 +51,8 @@ class Pipeline:
                     step_order=stage.step_order,
                     retryable=True,
                 ) from exc
+            finally:
+                if on_stage_end is not None:
+                    elapsed_ms = max(0, int(round((time.monotonic() - stage_start) * 1000)))
+                    on_stage_end(stage, elapsed_ms)
         return current

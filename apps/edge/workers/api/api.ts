@@ -5,6 +5,7 @@ import { defaultDenyAuth, rateLimitMiddleware, type AppEnv } from "./auth/middle
 import { logError } from "./utils";
 import { aiRoutes } from "./ai/routes";
 import { authRoutes } from "./auth/routes";
+import { cloudRoutes } from "./cloud/routes";
 import { cursorRoutes } from "./cursors/routes";
 import { novelRoutes } from "./novels/routes";
 import { pipelineRoutes } from "./pipelines/routes";
@@ -60,6 +61,7 @@ app.get("/health", async (c) => {
 
 app.route("/auth", authRoutes);
 app.route("/ai", aiRoutes);
+app.route("/cloud", cloudRoutes);
 app.route("/novels", novelRoutes);
 app.route("/cursors", cursorRoutes);
 app.route("/pipelines", pipelineRoutes);

@@ -1,9 +1,11 @@
 from enum import Enum
 import logging
 import threading
+import time
 from client import PulledMessage, WorkerApiError, WorkerClient
 from pipeline import Pipeline
-from stages import ChapterContext, ModelManager, StageError, StageRuntime
+from stages import ChapterContext, ModelManager, Stage, StageError, StageRuntime
+from telemetry import HeartbeatReporter, WorkerTelemetryState
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +24,8 @@ class SimpleRunner:
         client: WorkerClient,
         *,
         model_manager: ModelManager | None = None,
+        telemetry: WorkerTelemetryState | None = None,
+        heartbeat_reporter: HeartbeatReporter | None = None,
         poll_interval_s: float = 5.0,
         max_poll_interval_s: float = 30.0,
         visibility_timeout_ms: int = 300_000,
@@ -30,6 +34,8 @@ class SimpleRunner:
     ) -> None:
         self.client = client
         self.model_manager = model_manager if model_manager is not None else ModelManager()
+        self.telemetry = telemetry
+        self.heartbeat_reporter = heartbeat_reporter
         self.poll_interval_s = poll_interval_s
         self.max_poll_interval_s = max_poll_interval_s
         self.visibility_timeout_ms = visibility_timeout_ms
@@ -46,6 +52,10 @@ class SimpleRunner:
         self._pipelines[pipeline_id] = pipeline
         return pipeline
 
+    def _notify_heartbeat(self) -> None:
+        if self.heartbeat_reporter is not None:
+            self.heartbeat_reporter.notify()
+
     def _process_message(self, msg: PulledMessage) -> RunOutcome:
         logger.info(
             "Processing novel=%s pipeline=%s chapter=%d (attempt=%d)",
@@ -54,6 +64,24 @@ class SimpleRunner:
             msg.chapter_number,
             msg.attempts,
         )
+        job_start_mono = time.monotonic()
+        stage_timings: dict[str, int] = {}
+
+        if self.telemetry is not None:
+            self.telemetry.start_job(
+                novel_id=msg.novel_id,
+                pipeline_id=msg.pipeline_id,
+                chapter_number=msg.chapter_number,
+            )
+            self._notify_heartbeat()
+
+        def _on_stage_start(stage: Stage) -> None:
+            if self.telemetry is not None:
+                self.telemetry.set_stage(stage.stage_type)
+
+        def _on_stage_end(stage: Stage, elapsed_ms: int) -> None:
+            stage_timings[stage.stage_type] = stage_timings.get(stage.stage_type, 0) + elapsed_ms
+
         try:
             pipeline = self._get_pipeline(msg.pipeline_id)
             chapter = self.client.get_chapter(msg.novel_id, msg.chapter_number)
@@ -67,10 +95,15 @@ class SimpleRunner:
             ctx = pipeline.run(
                 ctx,
                 StageRuntime(client=self.client, model_manager=self.model_manager),
+                on_stage_start=_on_stage_start,
+                on_stage_end=_on_stage_end,
             )
 
             audio_id: str | None = None
             if ctx.audio is not None:
+                if self.telemetry is not None:
+                    self.telemetry.set_stage("UPLOAD")
+                upload_start = time.monotonic()
                 uploaded = self.client.upload_chapter_audio(
                     novel_id=msg.novel_id,
                     chapter_number=msg.chapter_number,
@@ -80,24 +113,30 @@ class SimpleRunner:
                     content_type=ctx.audio.content_type,
                     sha256_hex=ctx.audio.sha256_hex,
                 )
+                upload_ms = max(0, int(round((time.monotonic() - upload_start) * 1000)))
+                stage_timings["UPLOAD"] = stage_timings.get("UPLOAD", 0) + upload_ms
                 audio_id = str(uploaded["id"])
 
+            total_duration_ms = max(0, int(round((time.monotonic() - job_start_mono) * 1000)))
             result = self.client.complete(
                 lease_id=msg.lease_id,
                 novel_id=msg.novel_id,
                 pipeline_id=msg.pipeline_id,
                 chapter_number=msg.chapter_number,
                 audio_id=audio_id,
+                duration_ms=total_duration_ms,
+                stage_timings=stage_timings if stage_timings else None,
             )
             feed = result.get("feed") if isinstance(result, dict) else None
             dispatched = len(feed.get("dispatched") or []) if isinstance(feed, dict) else 0
             logger.info(
-                "Completed novel=%s pipeline=%s chapter=%d (output_chars=%d, audio_id=%s, feeder_dispatched=%d)",
+                "Completed novel=%s pipeline=%s chapter=%d (output_chars=%d, audio_id=%s, duration_ms=%d, feeder_dispatched=%d)",
                 msg.novel_id,
                 msg.pipeline_id,
                 msg.chapter_number,
                 len(ctx.text),
                 audio_id,
+                total_duration_ms,
                 dispatched,
             )
             return RunOutcome.COMPLETED
@@ -127,6 +166,7 @@ class SimpleRunner:
                 msg,
                 error_message=str(exc),
                 permanent=permanent,
+                duration_ms=max(0, int(round((time.monotonic() - job_start_mono) * 1000))),
             )
             return RunOutcome.FAILED
         except StageError as exc:
@@ -148,6 +188,7 @@ class SimpleRunner:
                 failed_stage_type=exc.stage_type,
                 failed_step_order=exc.step_order,
                 permanent=permanent,
+                duration_ms=max(0, int(round((time.monotonic() - job_start_mono) * 1000))),
             )
             return RunOutcome.FAILED
         except Exception as exc:
@@ -164,8 +205,13 @@ class SimpleRunner:
                 msg,
                 error_message=str(exc) or type(exc).__name__,
                 permanent=permanent,
+                duration_ms=max(0, int(round((time.monotonic() - job_start_mono) * 1000))),
             )
             return RunOutcome.FAILED
+        finally:
+            if self.telemetry is not None:
+                self.telemetry.finish_job()
+                self._notify_heartbeat()
 
     def _report_failure(
         self,
@@ -175,6 +221,7 @@ class SimpleRunner:
         failed_stage_type: str | None = None,
         failed_step_order: int | None = None,
         permanent: bool = False,
+        duration_ms: int | None = None,
     ) -> None:
         try:
             self.client.fail(
@@ -188,6 +235,7 @@ class SimpleRunner:
                 attempts=msg.attempts,
                 permanent=permanent,
                 retry_delay_seconds=self.retry_delay_s,
+                duration_ms=duration_ms,
             )
         except WorkerApiError as exc:
             if exc.is_auth_error:

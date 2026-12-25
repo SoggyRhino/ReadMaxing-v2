@@ -1,4 +1,4 @@
-package com.readmaxing.core
+﻿package com.readmaxing.core
 
 import android.content.Context
 import androidx.room.withTransaction
@@ -660,7 +660,7 @@ class ReadMaxingLibraryImpl(
             resp.cursor
         } catch (err: EdgeApiException) {
             if (err.statusCode == 409) {
-                // Cursor already exists for this (novel, pipeline) on Edge — fetch & adopt it.
+                // Cursor already exists for this (novel, pipeline) on Edge â€” fetch & adopt it.
                 apiClient.listCursors().cursors.firstOrNull {
                     it.novelId == novelId && it.pipelineId == cleanPipelineId
                 }
@@ -691,6 +691,7 @@ class ReadMaxingLibraryImpl(
     override suspend fun listStages(): List<StageSummary> =
         apiClient.listAllStages().map { dto ->
             val firstRule = dto.rules?.firstOrNull()
+            val firstRule = dto.rules.firstOrNull()
             StageSummary(
                 id = dto.id,
                 type = StageType.fromRaw(dto.type),
@@ -1322,6 +1323,420 @@ class ReadMaxingLibraryImpl(
 
     override suspend fun rejectChatProposal(messageId: String, feedback: String?) {
         chatOrchestrator.rejectProposal(messageId = messageId, feedback = feedback)
+    }
+
+    // Cloud operations and telemetry.
+
+    override suspend fun pingHealthLatencyMs(): Long {
+        val startNanos = System.nanoTime()
+        apiClient.health()
+        return ((System.nanoTime() - startNanos) / 1_000_000L).coerceAtLeast(1L)
+    }
+
+    override suspend fun getCloudOverview(range: CloudRange): CloudOverview {
+        val dto = apiClient.getCloudOverview(range.apiValue)
+        return CloudOverview(
+            serverTime = dto.serverTime,
+            cronFeeder = dto.cronFeeder?.let {
+                CronFeederStatus(
+                    cron = it.cron,
+                    ranAt = it.ranAt,
+                    activeCursorId = it.activeCursorId,
+                    activeCursorStatus = it.activeCursorStatus,
+                    dispatchedCount = it.dispatchedCount,
+                    inFlight = it.inFlight,
+                    windowSize = it.windowSize,
+                    expiredAudioPurged = it.expiredAudioPurged,
+                    expiredPairingCodesPurged = it.expiredPairingCodesPurged,
+                    aiEventsPruned = it.aiEventsPruned,
+                )
+            },
+            workersOnline = dto.workersSummary.online,
+            workersProcessing = dto.workersSummary.processing,
+            workersTotal = dto.workersSummary.total,
+            avgChapterMs = dto.workersSummary.avgChapterMs,
+            activeCursors = dto.queueSummary.activeCursors,
+            pendingCursors = dto.queueSummary.pendingCursors,
+            inFlight = dto.queueSummary.inFlight,
+            windowSize = dto.queueSummary.windowSize,
+            failuresCount = dto.queueSummary.failuresCount,
+            novelsCount = dto.counts.novels,
+            chaptersCount = dto.counts.chapters,
+            pipelinesCount = dto.counts.pipelines,
+            stagesCount = dto.counts.stages,
+            tokensCount = dto.counts.tokens,
+        )
+    }
+
+    override suspend fun getCloudUsage(range: CloudRange, refresh: Boolean): CloudUsage {
+        val dto = apiClient.getCloudUsage(range.apiValue, refresh)
+        fun com.readmaxing.core.api.UsageMetricSeriesDto.toDomain() = UsageMetricSeries(
+            total = total,
+            unit = unit,
+            secondaryLabel = secondaryLabel,
+            secondaryValue = secondaryValue,
+            points = points.map { UsageDataPoint(ts = it.ts, value = it.value, secondary = it.secondary) },
+        )
+        return CloudUsage(
+            range = range,
+            bucketInterval = dto.bucketInterval,
+            source = dto.source,
+            analyticsConfigured = dto.analyticsConfigured,
+            warning = dto.warning,
+            workers = dto.series.workers.toDomain(),
+            d1Writes = dto.series.d1Writes.toDomain(),
+            d1Reads = dto.series.d1Reads.toDomain(),
+            queues = dto.series.queues.toDomain(),
+            r2Ops = dto.series.r2Ops.toDomain(),
+        )
+    }
+
+    override suspend fun getCloudWorkers(): CloudWorkers {
+        val dto = apiClient.getCloudWorkers()
+        return CloudWorkers(
+            workers = dto.workers.map { w ->
+                WorkerNode(
+                    tokenId = w.tokenId,
+                    name = w.name,
+                    online = w.online,
+                    state = w.state,
+                    uptimeSeconds = w.uptimeSeconds,
+                    chaptersCompleted = w.chaptersCompleted,
+                    chaptersFailed = w.chaptersFailed,
+                    chaptersLast24h = w.chaptersLast24h,
+                    avgChapterMs = w.avgChapterMs,
+                    recentAvgChapterMs = w.recentAvgChapterMs,
+                    lastChapterDurationMs = w.lastChapterDurationMs,
+                    chaptersPerHour = w.chaptersPerHour,
+                    cpuCores = w.cpuCores,
+                    cpuPercent = w.cpuPercent,
+                    memoryUsedMb = w.memoryUsedMb,
+                    memoryTotalMb = w.memoryTotalMb,
+                    loadedModels = w.loadedModels,
+                    hostname = w.hostname,
+                    platform = w.platform,
+                    arch = w.arch,
+                    pythonVersion = w.pythonVersion,
+                    workerVersion = w.workerVersion,
+                    startedAt = w.startedAt,
+                    lastHeartbeatAt = w.lastHeartbeatAt,
+                    lastCompletedAt = w.lastCompletedAt,
+                    currentJob = w.currentJob?.let { j ->
+                        WorkerCurrentJob(
+                            novelId = j.novelId,
+                            novelTitle = j.novelTitle,
+                            pipelineId = j.pipelineId,
+                            pipelineName = j.pipelineName,
+                            chapterNumber = j.chapterNumber,
+                            stageType = j.stageType,
+                            startedAt = j.startedAt,
+                        )
+                    },
+                )
+            },
+            onlineThresholdSeconds = dto.onlineThresholdSeconds,
+            serverTime = dto.serverTime,
+        )
+    }
+
+    override suspend fun getCloudAiUsage(range: CloudRange): AiUsage {
+        val dto = apiClient.getCloudAi(range.apiValue)
+        return AiUsage(
+            range = range,
+            totalRequests = dto.summary.totalRequests,
+            cachedRequests = dto.summary.cachedRequests,
+            uncachedRequests = dto.summary.uncachedRequests,
+            errorCount = dto.summary.errorCount,
+            cacheHitRate = dto.summary.cacheHitRate,
+            inputTokens = dto.summary.inputTokens,
+            outputTokens = dto.summary.outputTokens,
+            totalTokens = dto.summary.totalTokens,
+            avgLatencyMs = dto.summary.avgLatencyMs,
+            estimatedCostUsd = dto.summary.estimatedCostUsd,
+            byModel = dto.byModel.map { m ->
+                AiModelBreakdown(
+                    provider = m.provider,
+                    model = m.model,
+                    requests = m.requests,
+                    cachedRequests = m.cachedRequests,
+                    errorCount = m.errorCount,
+                    inputTokens = m.inputTokens,
+                    outputTokens = m.outputTokens,
+                    totalTokens = m.totalTokens,
+                    avgLatencyMs = m.avgLatencyMs,
+                    estimatedCostUsd = m.estimatedCostUsd,
+                )
+            },
+            cacheEntryCount = dto.cache.entryCount,
+            cacheTotalBytes = dto.cache.totalBytes,
+            cacheTopNovels = dto.cache.topNovels.map { n ->
+                AiCacheNovelEntry(
+                    novelId = n.novelId,
+                    novelTitle = n.novelTitle,
+                    entryCount = n.entryCount,
+                    totalBytes = n.totalBytes,
+                )
+            },
+        )
+    }
+
+    override suspend fun getCloudStorage(): CloudStorage {
+        val dto = apiClient.getCloudStorage()
+        return CloudStorage(
+            r2TotalBytes = dto.r2.totalBytes,
+            r2ObjectCount = dto.r2.objectCount,
+            r2Expiring7dCount = dto.r2.expiring7dCount,
+            r2Expiring7dBytes = dto.r2.expiring7dBytes,
+            r2ExpiredPendingCount = dto.r2.expiredPendingCount,
+            r2ByFormat = dto.r2.byFormat.map { R2FormatBreakdown(it.audioFormat, it.objectCount, it.totalBytes) },
+            r2TopNovels = dto.r2.topNovels.map { R2NovelBreakdown(it.novelId, it.novelTitle, it.objectCount, it.totalBytes) },
+            d1FileSizeBytes = dto.d1.fileSizeBytes,
+            d1ChaptersTextBytes = dto.d1.chaptersTextBytes,
+            d1AiCacheBytes = dto.d1.aiCacheBytes,
+            d1RowCounts = D1RowCounts(
+                novels = dto.d1.rowCounts.novels,
+                chapters = dto.d1.rowCounts.chapters,
+                chapterAudio = dto.d1.rowCounts.chapterAudio,
+                chapterReceipts = dto.d1.rowCounts.chapterReceipts,
+                chapterFailures = dto.d1.rowCounts.chapterFailures,
+                aiArtifactCache = dto.d1.rowCounts.aiArtifactCache,
+                aiUsageEvents = dto.d1.rowCounts.aiUsageEvents,
+                pipelines = dto.d1.rowCounts.pipelines,
+                cursors = dto.d1.rowCounts.cursors,
+                authTokens = dto.d1.rowCounts.authTokens,
+            ),
+        )
+    }
+
+    override suspend fun getRecentActivity(limit: Int): List<RecentActivityItem> =
+        apiClient.getCloudActivity(limit).items.map { item ->
+            RecentActivityItem(
+                novelId = item.novelId,
+                novelTitle = item.novelTitle,
+                pipelineId = item.pipelineId,
+                pipelineName = item.pipelineName,
+                chapterNumber = item.chapterNumber,
+                chapterTitle = item.chapterTitle,
+                workerName = item.workerName,
+                durationMs = item.durationMs,
+                audioSizeBytes = item.audioSizeBytes,
+                failed = item.failed,
+                completedAt = item.completedAt,
+            )
+        }
+
+    override suspend fun listCloudCursors(): CloudCursorsSnapshot {
+        val resp = apiClient.listCursors()
+        return CloudCursorsSnapshot(
+            cursors = resp.cursors.map { c ->
+                CloudCursor(
+                    id = c.id,
+                    novelId = c.novelId,
+                    novelTitle = c.novelTitle,
+                    novelAuthor = c.novelAuthor,
+                    pipelineId = c.pipelineId,
+                    pipelineName = c.pipelineName,
+                    status = InstanceStatus.fromRaw(c.status),
+                    priority = c.priority,
+                    seekChapter = c.seekChapter,
+                    windowSize = c.windowSize,
+                    totalChapters = c.totalChapters,
+                    completedChapters = c.completedChapters,
+                    inFlightChapters = c.inFlightChapters,
+                    updatedAt = c.updatedAt,
+                )
+            },
+            maxCursors = resp.maxCursors,
+            defaultWindowSize = resp.defaultWindowSize,
+            inFlight = resp.inFlight,
+        )
+    }
+
+    override suspend fun triggerFeeder() {
+        apiClient.triggerFeeder()
+    }
+
+    override suspend fun patchCursorStatus(cursorId: String, status: String, trigger: Boolean?) {
+        val resp = apiClient.patchCursor(
+            cursorId = cursorId,
+            patch = PatchCursorRequest(status = status, trigger = trigger),
+        )
+        if (resp.cursor != null) {
+            upsertInstanceFromCursor(resp.cursor, clockSeconds())
+        }
+    }
+
+    override suspend fun getPipelineDetail(pipelineId: String): PipelineDetail {
+        val dto = apiClient.getPipeline(pipelineId)
+        return PipelineDetail(
+            id = dto.id,
+            name = dto.name,
+            description = dto.description,
+            steps = dto.steps.sortedBy { it.stepOrder }.map { step ->
+                val type = StageType.fromRaw(step.stageType)
+                val cfg = step.config
+                val summary = when (type) {
+                    StageType.AI -> listOfNotNull(
+                        cfg?.get("provider")?.toString()?.trim('"'),
+                        cfg?.get("model_name")?.toString()?.trim('"'),
+                    ).joinToString(" Â· ").ifBlank { null }
+                    StageType.TTS -> listOfNotNull(
+                        cfg?.get("engine_id")?.toString()?.trim('"'),
+                        cfg?.get("model_name")?.toString()?.trim('"'),
+                        cfg?.get("audio_format")?.toString()?.trim('"'),
+                    ).joinToString(" Â· ").ifBlank { null }
+                    StageType.REGEX -> {
+                        val rules = cfg?.get("rules") as? kotlinx.serialization.json.JsonArray
+                        if (rules != null) "${rules.size} regex rule${if (rules.size == 1) "" else "s"}" else null
+                    }
+                }
+                PipelineStepDetail(
+                    stepOrder = step.stepOrder,
+                    stageType = type,
+                    stageId = step.stageId,
+                    stageName = step.stageName ?: step.stageId,
+                    summary = summary,
+                )
+            },
+            createdAt = dto.createdAt,
+        )
+    }
+
+    override suspend fun renamePipeline(
+        pipelineId: String,
+        name: String,
+        description: String?,
+    ): PipelineSummary {
+        val cleanName = name.trim()
+        require(cleanName.isNotEmpty()) { "Pipeline name is required" }
+        val updated = apiClient.patchPipeline(
+            pipelineId = pipelineId,
+            request = com.readmaxing.core.api.PatchPipelineRequest(
+                name = cleanName,
+                description = description?.trim(),
+            ),
+        )
+        val now = clockSeconds()
+        val existing = database.pipelineDao().getById(pipelineId)
+        val entity = PipelineEntity(
+            id = updated.id,
+            name = updated.name,
+            description = updated.description,
+            stepCount = updated.stepCount,
+            hasTts = existing?.hasTts ?: false,
+            createdAt = updated.createdAt,
+            syncedAt = now,
+        )
+        database.pipelineDao().upsert(entity)
+        return entity.toSummary()
+    }
+
+    override suspend fun deletePipeline(pipelineId: String): Int {
+        val resp = apiClient.deletePipeline(pipelineId)
+        database.pipelineDao().deleteById(pipelineId)
+        return resp.deletedAudioObjects
+    }
+
+    override suspend fun deleteStage(stageType: StageType, stageId: String) {
+        apiClient.deleteStage(stageType.name, stageId)
+    }
+
+    override suspend fun listFailures(): List<WorkFailure> =
+        apiClient.listAllWorkFailures().map { f ->
+            WorkFailure(
+                id = f.id,
+                novelId = f.novelId,
+                novelTitle = f.novelTitle,
+                pipelineId = f.pipelineId,
+                pipelineName = f.pipelineName,
+                chapterNumber = f.chapterNumber,
+                chapterTitle = f.chapterTitle,
+                failedStageType = f.failedStageType,
+                failedStepOrder = f.failedStepOrder,
+                errorMessage = f.errorMessage,
+                attemptCount = f.attemptCount,
+                createdAt = f.createdAt,
+            )
+        }
+
+    override suspend fun retryFailure(failureId: String) {
+        apiClient.deleteWorkFailure(failureId = failureId, trigger = true)
+    }
+
+    override suspend fun retryAllFailures(failures: List<WorkFailure>): Int {
+        if (failures.isEmpty()) return 0
+        val distinctNovels = failures.map { it.novelId }.distinct()
+        var deletedTotal = 0
+        distinctNovels.forEachIndexed { index, novelId ->
+            val resp = apiClient.deleteWorkFailures(
+                novelId = novelId,
+                trigger = index == distinctNovels.lastIndex,
+            )
+            deletedTotal += resp.deleted
+        }
+        return deletedTotal
+    }
+
+    override suspend fun clearAiCache(all: Boolean, novelId: String?, aiStageId: String?): Int =
+        apiClient.clearAiCache(all = all, novelId = novelId, aiStageId = aiStageId).deleted
+
+    override suspend fun getLocalStorageStats(): LocalStorageStats = coroutineScope {
+        val audioDeferred = async { audioStore.storageStats() }
+        val coverDeferred = async { coverStore.storageStats() }
+        val (audioBytes, audioFiles) = audioDeferred.await()
+        val (coverBytes, coverFiles) = coverDeferred.await()
+        LocalStorageStats(
+            audioBytes = audioBytes,
+            audioFileCount = audioFiles,
+            coverBytes = coverBytes,
+            coverFileCount = coverFiles,
+        )
+    }
+
+    override suspend fun clearLocalAudioCache() {
+        audioStore.clearAll()
+        database.chapterDao().clearLocalAudioPaths()
+    }
+
+    override suspend fun purgeExpiredEdgeStorage(): PurgeExpiredResult {
+        val resp = apiClient.purgeExpiredCloudStorage()
+        return PurgeExpiredResult(
+            expiredAudioPurged = resp.expiredAudioPurged,
+            expiredPairingCodesPurged = resp.expiredPairingCodesPurged,
+            aiEventsPruned = resp.aiEventsPruned,
+        )
+    }
+
+    override suspend fun listTokens(): List<AuthTokenInfo> =
+        apiClient.listAllAuthTokens().map { t ->
+            AuthTokenInfo(
+                id = t.id,
+                name = t.name,
+                role = t.role,
+                createdAt = t.createdAt,
+                lastUsedAt = t.lastUsedAt,
+                revokedAt = t.revokedAt,
+            )
+        }
+
+    override suspend fun createPairingCode(role: String, label: String?): PairingCode {
+        val resp = apiClient.createPairingCode(
+            com.readmaxing.core.api.CreatePairingCodeRequest(
+                role = role.trim().uppercase(),
+                label = label?.trim()?.takeIf { it.isNotEmpty() },
+            ),
+        )
+        return PairingCode(
+            code = resp.code,
+            role = resp.role,
+            label = resp.label,
+            expiresAt = resp.expiresAt,
+            expiresIn = resp.expiresIn,
+        )
+    }
+
+    override suspend fun revokeToken(tokenId: String) {
+        apiClient.revokeAuthToken(tokenId)
     }
 
     companion object {

@@ -6,6 +6,7 @@ interface ApiEnv {
   CF_AIG_TOKEN?: string;
   CF_QUEUE_ID?: string;
   CF_QUEUE_API_TOKEN?: string;
+  CF_ANALYTICS_API_TOKEN?: string;
 }
 
 declare namespace Cloudflare {
@@ -15,5 +16,6 @@ declare namespace Cloudflare {
     CF_AIG_TOKEN?: string;
     CF_QUEUE_ID?: string;
     CF_QUEUE_API_TOKEN?: string;
+    CF_ANALYTICS_API_TOKEN?: string;
   }
 }

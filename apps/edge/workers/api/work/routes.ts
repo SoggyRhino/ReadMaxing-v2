@@ -12,6 +12,7 @@ import {
   nullishDefault,
   optionalNullableTrimmedString,
   positiveIntStringSchema,
+  trimmedEnum,
   validateJson,
   validateQuery,
 } from "../validation";
@@ -79,8 +80,17 @@ const workLeaseBaseSchema = z.object({
   chapter_number: z.int().min(1),
 });
 
+const MAX_DURATION_MS = 86_400_000;
+const MAX_STAGE_TIMING_KEYS = 32;
+
 const completeWorkSchema = workLeaseBaseSchema.extend({
   audio_id: nullishDefault(nonEmptyTrimmedString(), null),
+  duration_ms: z.int().min(0).max(MAX_DURATION_MS).nullish().transform((v) => v ?? null),
+  stage_timings: z
+    .record(nonEmptyTrimmedString(MAX_STAGE_TYPE_LENGTH), z.int().min(0).max(MAX_DURATION_MS))
+    .refine((obj) => Object.keys(obj).length <= MAX_STAGE_TIMING_KEYS, "Too many stage timing entries")
+    .nullish()
+    .transform((v) => v ?? null),
 });
 
 const failWorkSchema = workLeaseBaseSchema.extend({
@@ -95,6 +105,37 @@ const failWorkSchema = workLeaseBaseSchema.extend({
     z.int().min(0).max(MAX_RETRY_DELAY_SECONDS),
     DEFAULT_RETRY_DELAY_SECONDS,
   ),
+  duration_ms: z.int().min(0).max(MAX_DURATION_MS).nullish().transform((v) => v ?? null),
+});
+
+const heartbeatCurrentJobSchema = z.object({
+  novel_id: nonEmptyTrimmedString(),
+  pipeline_id: nonEmptyTrimmedString(),
+  chapter_number: z.int().min(1),
+  stage_type: optionalNullableTrimmedString(MAX_STAGE_TYPE_LENGTH).transform((v) =>
+    v ? v.toUpperCase() : null,
+  ),
+  started_at: z.int().min(0).nullish().transform((v) => v ?? null),
+});
+
+const heartbeatSchema = z.object({
+  state: trimmedEnum(["IDLE", "PROCESSING", "DRAINING", "STOPPED"], "upper"),
+  started_at: z.int().min(0),
+  hostname: optionalNullableTrimmedString(200),
+  platform: optionalNullableTrimmedString(100),
+  arch: optionalNullableTrimmedString(100),
+  python_version: optionalNullableTrimmedString(64),
+  worker_version: optionalNullableTrimmedString(64),
+  cpu_cores: z.int().min(1).max(1024).nullish().transform((v) => v ?? null),
+  cpu_percent: z.number().min(0).max(100).nullish().transform((v) => v ?? null),
+  memory_used_mb: z.int().min(0).nullish().transform((v) => v ?? null),
+  memory_total_mb: z.int().min(0).nullish().transform((v) => v ?? null),
+  loaded_models: z
+    .array(nonEmptyTrimmedString(200))
+    .max(32)
+    .nullish()
+    .transform((v) => v ?? []),
+  current_job: heartbeatCurrentJobSchema.nullish().transform((v) => v ?? null),
 });
 
 interface FailureRow {
@@ -252,6 +293,10 @@ async function finalizeReceiptAndAck(
     audioId: string | null;
     failureId: string | null;
     nowSec: number;
+    workerTokenId?: string | null;
+    workerName?: string;
+    durationMs?: number | null;
+    stageTimingsJson?: string | null;
     preStatements?: D1PreparedStatement[];
   },
 ): Promise<{ ok: true; feed: FeedResult | null } | { ok: false; status: 502 | 503; error: string }> {
@@ -263,24 +308,110 @@ async function finalizeReceiptAndAck(
     audioId,
     failureId,
     nowSec,
+    workerTokenId = null,
+    workerName = "worker",
+    durationMs = null,
+    stageTimingsJson = null,
     preStatements = [],
   } = params;
 
   const receiptStmt =
     failureId === null
       ? env.DB.prepare(
-          `INSERT INTO chapter_receipts (novel_id, pipeline_id, chapter_number, audio_id, failure_id, completed_at)
-           VALUES (?, ?, ?, ?, NULL, ?)
+          `INSERT INTO chapter_receipts (
+             novel_id, pipeline_id, chapter_number, audio_id, failure_id,
+             completed_at, worker_token_id, processing_duration_ms, stage_timings_json
+           )
+           VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)
            ON CONFLICT(novel_id, pipeline_id, chapter_number) DO UPDATE SET
              audio_id = excluded.audio_id,
              failure_id = NULL,
-             completed_at = excluded.completed_at`,
-        ).bind(novelId, pipelineId, chapterNumber, audioId, nowSec)
+             completed_at = excluded.completed_at,
+             worker_token_id = excluded.worker_token_id,
+             processing_duration_ms = excluded.processing_duration_ms,
+             stage_timings_json = excluded.stage_timings_json`,
+        ).bind(
+          novelId,
+          pipelineId,
+          chapterNumber,
+          audioId,
+          nowSec,
+          workerTokenId,
+          durationMs,
+          stageTimingsJson,
+        )
       : env.DB.prepare(
-          `INSERT INTO chapter_receipts (novel_id, pipeline_id, chapter_number, audio_id, failure_id, completed_at)
-           VALUES (?, ?, ?, NULL, ?, ?)
+          `INSERT INTO chapter_receipts (
+             novel_id, pipeline_id, chapter_number, audio_id, failure_id,
+             completed_at, worker_token_id, processing_duration_ms, stage_timings_json
+           )
+           VALUES (?, ?, ?, NULL, ?, ?, ?, ?, NULL)
            ON CONFLICT(novel_id, pipeline_id, chapter_number) DO NOTHING`,
-        ).bind(novelId, pipelineId, chapterNumber, failureId, nowSec);
+        ).bind(
+          novelId,
+          pipelineId,
+          chapterNumber,
+          failureId,
+          nowSec,
+          workerTokenId,
+          durationMs,
+        );
+
+  const workerStatsStmts: D1PreparedStatement[] = [];
+  if (workerTokenId !== null) {
+    if (failureId === null) {
+      workerStatsStmts.push(
+        env.DB.prepare(
+          `INSERT INTO worker_nodes (
+             token_id, name, state, started_at, last_heartbeat_at,
+             chapters_completed, chapters_failed, total_processing_ms,
+             last_chapter_duration_ms, last_completed_at, created_at, updated_at
+           )
+           VALUES (?, ?, 'IDLE', ?, ?, 1, 0, COALESCE(?, 0), ?, ?, ?, ?)
+           ON CONFLICT(token_id) DO UPDATE SET
+             chapters_completed = worker_nodes.chapters_completed + 1,
+             total_processing_ms = worker_nodes.total_processing_ms + COALESCE(excluded.last_chapter_duration_ms, 0),
+             last_chapter_duration_ms = COALESCE(excluded.last_chapter_duration_ms, worker_nodes.last_chapter_duration_ms),
+             last_completed_at = excluded.last_completed_at,
+             current_novel_id = NULL,
+             current_pipeline_id = NULL,
+             current_chapter_number = NULL,
+             current_stage_type = NULL,
+             current_job_started_at = NULL,
+             updated_at = excluded.updated_at`,
+        ).bind(
+          workerTokenId,
+          workerName,
+          nowSec,
+          nowSec,
+          durationMs,
+          durationMs,
+          nowSec,
+          nowSec,
+          nowSec,
+        ),
+      );
+    } else {
+      workerStatsStmts.push(
+        env.DB.prepare(
+          `INSERT INTO worker_nodes (
+             token_id, name, state, started_at, last_heartbeat_at,
+             chapters_completed, chapters_failed, total_processing_ms,
+             created_at, updated_at
+           )
+           VALUES (?, ?, 'IDLE', ?, ?, 0, 1, 0, ?, ?)
+           ON CONFLICT(token_id) DO UPDATE SET
+             chapters_failed = worker_nodes.chapters_failed + 1,
+             current_novel_id = NULL,
+             current_pipeline_id = NULL,
+             current_chapter_number = NULL,
+             current_stage_type = NULL,
+             current_job_started_at = NULL,
+             updated_at = excluded.updated_at`,
+        ).bind(workerTokenId, workerName, nowSec, nowSec, nowSec, nowSec),
+      );
+    }
+  }
 
   await env.DB.batch([
     ...preStatements,
@@ -289,6 +420,7 @@ async function finalizeReceiptAndAck(
       `DELETE FROM chapter_dispatches
        WHERE novel_id = ? AND pipeline_id = ? AND chapter_number = ?`,
     ).bind(novelId, pipelineId, chapterNumber),
+    ...workerStatsStmts,
   ]);
 
   const ackOutcome = await callCloudflareQueueApi(env, "ack", {
@@ -308,6 +440,81 @@ workRoutes.use("*", requireAnyRole);
 workRoutes.use("/pull", requireQueueProxyConfig);
 workRoutes.use("/complete", requireQueueProxyConfig);
 workRoutes.use("/fail", requireQueueProxyConfig);
+
+workRoutes.post("/heartbeat", validateJson(heartbeatSchema), async (c) => {
+  const auth = c.get("auth");
+  if (!auth.tokenId) {
+    return c.json({ error: "Heartbeat requires a device auth token" }, 400);
+  }
+
+  const body = c.req.valid("json");
+  const nowSec = unixNow();
+  const job = body.current_job;
+
+  await c.env.DB.prepare(
+    `INSERT INTO worker_nodes (
+       token_id, name, hostname, platform, arch, python_version, worker_version,
+       cpu_cores, cpu_percent, memory_used_mb, memory_total_mb, loaded_models_json,
+       state, started_at, last_heartbeat_at,
+       current_novel_id, current_pipeline_id, current_chapter_number,
+       current_stage_type, current_job_started_at,
+       created_at, updated_at
+     )
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(token_id) DO UPDATE SET
+       name = excluded.name,
+       hostname = excluded.hostname,
+       platform = excluded.platform,
+       arch = excluded.arch,
+       python_version = excluded.python_version,
+       worker_version = excluded.worker_version,
+       cpu_cores = excluded.cpu_cores,
+       cpu_percent = excluded.cpu_percent,
+       memory_used_mb = excluded.memory_used_mb,
+       memory_total_mb = excluded.memory_total_mb,
+       loaded_models_json = excluded.loaded_models_json,
+       state = excluded.state,
+       started_at = excluded.started_at,
+       last_heartbeat_at = excluded.last_heartbeat_at,
+       current_novel_id = excluded.current_novel_id,
+       current_pipeline_id = excluded.current_pipeline_id,
+       current_chapter_number = excluded.current_chapter_number,
+       current_stage_type = excluded.current_stage_type,
+       current_job_started_at = excluded.current_job_started_at,
+       updated_at = excluded.updated_at`,
+  )
+    .bind(
+      auth.tokenId,
+      auth.name,
+      body.hostname,
+      body.platform,
+      body.arch,
+      body.python_version,
+      body.worker_version,
+      body.cpu_cores,
+      body.cpu_percent,
+      body.memory_used_mb,
+      body.memory_total_mb,
+      JSON.stringify(body.loaded_models),
+      body.state,
+      body.started_at,
+      nowSec,
+      job?.novel_id ?? null,
+      job?.pipeline_id ?? null,
+      job?.chapter_number ?? null,
+      job?.stage_type ?? null,
+      job?.started_at ?? null,
+      nowSec,
+      nowSec,
+    )
+    .run();
+
+  return c.json({
+    ok: true,
+    token_id: auth.tokenId,
+    server_time: nowSec,
+  });
+});
 
 workRoutes.post("/pull", validateJson(pullWorkSchema, { allowEmpty: true }), async (c) => {
   const { batch_size, visibility_timeout_ms } = c.req.valid("json");
@@ -343,6 +550,8 @@ workRoutes.post("/complete", validateJson(completeWorkSchema), async (c) => {
     pipeline_id: pipelineId,
     chapter_number: chapterNumber,
     audio_id: audioId,
+    duration_ms: durationMs,
+    stage_timings: stageTimings,
   } = c.req.valid("json");
 
   const checks: EntityCheck[] = [
@@ -373,6 +582,7 @@ workRoutes.post("/complete", validateJson(completeWorkSchema), async (c) => {
     return c.json({ error: existence.error }, existence.status);
   }
 
+  const auth = c.get("auth");
   const nowSec = unixNow();
   const finalized = await finalizeReceiptAndAck(c.env, {
     novelId,
@@ -382,6 +592,10 @@ workRoutes.post("/complete", validateJson(completeWorkSchema), async (c) => {
     audioId,
     failureId: null,
     nowSec,
+    workerTokenId: auth.tokenId,
+    workerName: auth.name,
+    durationMs,
+    stageTimingsJson: stageTimings ? JSON.stringify(stageTimings) : null,
   });
   if (!finalized.ok) {
     return c.json({ error: finalized.error }, finalized.status);
@@ -392,8 +606,9 @@ workRoutes.post("/complete", validateJson(completeWorkSchema), async (c) => {
     pipelineId,
     chapterNumber,
     audioId,
+    durationMs,
     dispatchedCount: finalized.feed?.dispatched.length ?? 0,
-    actor: c.get("auth").name,
+    actor: auth.name,
   });
 
   return c.json({
@@ -421,6 +636,7 @@ workRoutes.post("/fail", validateJson(failWorkSchema), async (c) => {
     attempts,
     permanent,
     retry_delay_seconds: retryDelaySeconds,
+    duration_ms: durationMs,
   } = c.req.valid("json");
 
   const isPermanent = permanent || attempts >= MAX_ATTEMPTS;
@@ -442,6 +658,7 @@ workRoutes.post("/fail", validateJson(failWorkSchema), async (c) => {
       failedStageType,
       failedStepOrder,
       retryDelaySeconds,
+      durationMs,
       actor: auth.name,
     });
 
@@ -508,6 +725,9 @@ workRoutes.post("/fail", validateJson(failWorkSchema), async (c) => {
     audioId: null,
     failureId,
     nowSec,
+    workerTokenId: auth.tokenId,
+    workerName: auth.name,
+    durationMs,
     preStatements: [failureStmt],
   });
   if (!finalized.ok) {
@@ -522,6 +742,7 @@ workRoutes.post("/fail", validateJson(failWorkSchema), async (c) => {
     attempts,
     failedStageType,
     failedStepOrder,
+    durationMs,
     dispatchedCount: finalized.feed?.dispatched.length ?? 0,
     actor: auth.name,
   });

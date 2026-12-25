@@ -5,6 +5,8 @@ import cronFeeder from "../workers/cron-feeder";
 describe("cron-feeder scheduled worker", () => {
   beforeEach(async () => {
     await env.DB.batch([
+      env.DB.prepare("DELETE FROM ai_usage_events"),
+      env.DB.prepare("DELETE FROM system_status"),
       env.DB.prepare("DELETE FROM chapter_dispatches"),
       env.DB.prepare("DELETE FROM chapter_receipts"),
       env.DB.prepare("DELETE FROM chapter_failures"),
@@ -74,12 +76,27 @@ describe("cron-feeder scheduled worker", () => {
       windowSize: 5,
       expiredAudioPurged: 0,
       expiredPairingCodesPurged: 0,
+      aiEventsPruned: 0,
+    });
+
+    const statusRow = await env.DB.prepare(
+      "SELECT value_json, updated_at FROM system_status WHERE key = 'cron_feeder_last_run'",
+    ).first<{ value_json: string; updated_at: number }>();
+    expect(statusRow).not.toBeNull();
+    const statusJson = JSON.parse(statusRow!.value_json) as Record<string, unknown>;
+    expect(statusJson).toMatchObject({
+      cron: "*/5 * * * *",
+      active_cursor_id: "cur-1",
+      active_cursor_status: "ACTIVE",
+      dispatched_count: 2,
+      in_flight: 2,
+      window_size: 5,
     });
 
     logSpy.mockRestore();
   });
 
-  it("purges expired chapter_audio from R2 and D1 and deletes expired pairing_codes", async () => {
+  it("purges expired chapter_audio, deletes expired pairing_codes, and prunes old ai_usage_events", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const expiredKey = "audio/n1/p1/1.opus";
     const activeKey = "audio/n1/p1/2.opus";
@@ -115,6 +132,12 @@ describe("cron-feeder scheduled worker", () => {
       env.DB.prepare(
         "INSERT INTO pairing_codes (code, role, label, expires_at, used_at, created_at) VALUES ('ACT12345', 'WORKER', 'fresh', ?, NULL, 1000)",
       ).bind(nowSec + 3600),
+      env.DB.prepare(
+        "INSERT INTO ai_usage_events (id, endpoint, provider, model, cached, status, created_at) VALUES ('ai-old', 'generate', 'gemini', 'gemini-2.5-flash', 0, 'ok', ?)",
+      ).bind(nowSec - 91 * 86_400),
+      env.DB.prepare(
+        "INSERT INTO ai_usage_events (id, endpoint, provider, model, cached, status, created_at) VALUES ('ai-fresh', 'generate', 'gemini', 'gemini-2.5-flash', 0, 'ok', ?)",
+      ).bind(nowSec - 3600),
     ]);
 
     await env.BUCKET.put(expiredKey, new Uint8Array([1, 2, 3, 4]));
@@ -138,6 +161,7 @@ describe("cron-feeder scheduled worker", () => {
     expect(logged).toMatchObject({
       expiredAudioPurged: 1,
       expiredPairingCodesPurged: 1,
+      aiEventsPruned: 1,
     });
     logSpy.mockRestore();
 
@@ -151,5 +175,8 @@ describe("cron-feeder scheduled worker", () => {
 
     const codesLeft = await env.DB.prepare("SELECT code FROM pairing_codes").all<{ code: string }>();
     expect(codesLeft.results.map((r) => r.code)).toEqual(["ACT12345"]);
+
+    const aiLeft = await env.DB.prepare("SELECT id FROM ai_usage_events").all<{ id: string }>();
+    expect(aiLeft.results.map((r) => r.id)).toEqual(["ai-fresh"]);
   });
 });

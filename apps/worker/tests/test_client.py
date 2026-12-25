@@ -123,6 +123,39 @@ class TestWorkerClient(unittest.TestCase):
         self.assertIn("/novels/novel%2F1/chapters/3", seen_urls[1])
         self.assertIn("/novels/novel%2F1/chapters/3/audio?", seen_urls[2])
 
+    def test_heartbeat_and_timing_payloads(self) -> None:
+        seen_bodies: list[tuple[str, dict[str, object]]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_bodies.append((request.url.path, json.loads(request.content.decode("utf-8"))))
+            return httpx.Response(200, json={"ok": True})
+
+        with WorkerClient("https://edge.example", "tok", transport=httpx.MockTransport(handler)) as client:
+            client.heartbeat({"state": "IDLE", "started_at": 1000})
+            client.complete(
+                lease_id="l1",
+                novel_id="n1",
+                pipeline_id="p1",
+                chapter_number=1,
+                duration_ms=1234,
+                stage_timings={"REGEX": 10, "TTS": 1200},
+            )
+            client.fail(
+                lease_id="l2",
+                novel_id="n1",
+                pipeline_id="p1",
+                chapter_number=2,
+                error_message="boom",
+                duration_ms=456,
+            )
+
+        self.assertEqual(seen_bodies[0][0], "/work/heartbeat")
+        self.assertEqual(seen_bodies[1][0], "/work/complete")
+        self.assertEqual(seen_bodies[1][1]["duration_ms"], 1234)
+        self.assertEqual(seen_bodies[1][1]["stage_timings"], {"REGEX": 10, "TTS": 1200})
+        self.assertEqual(seen_bodies[2][0], "/work/fail")
+        self.assertEqual(seen_bodies[2][1]["duration_ms"], 456)
+
 
 if __name__ == "__main__":
     unittest.main()

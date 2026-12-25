@@ -36,6 +36,9 @@ export async function issueToken(
 }
 
 const RESET_TABLES = [
+  "ai_usage_events",
+  "worker_nodes",
+  "system_status",
   "chapter_dispatches",
   "chapter_receipts",
   "chapter_failures",

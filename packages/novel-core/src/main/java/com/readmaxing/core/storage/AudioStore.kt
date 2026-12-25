@@ -42,6 +42,19 @@ class AudioStore(
         audioRootDir.listFiles()?.forEach { it.deleteRecursively() }
     }
 
+    suspend fun storageStats(): Pair<Long, Int> = withContext(ioDispatcher) {
+        if (!audioRootDir.exists()) return@withContext 0L to 0
+        var totalBytes = 0L
+        var fileCount = 0
+        audioRootDir.walkTopDown().forEach { file ->
+            if (file.isFile) {
+                totalBytes += file.length()
+                fileCount++
+            }
+        }
+        totalBytes to fileCount
+    }
+
     private fun sanitizeSegment(raw: String): String =
         raw.replace(Regex("[^A-Za-z0-9._-]"), "_")
 }

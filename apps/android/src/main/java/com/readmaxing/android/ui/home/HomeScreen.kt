@@ -1,4 +1,4 @@
-package com.readmaxing.android.ui.home
+﻿package com.readmaxing.android.ui.home
 
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -103,6 +103,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.readmaxing.android.ui.cloud.CloudTabContent
+import com.readmaxing.android.ui.cloud.CloudTopBarActions
+import com.readmaxing.android.ui.cloud.CloudUiState
+import com.readmaxing.android.ui.cloud.CloudViewModel
 import com.readmaxing.android.ui.theme.PitchBlack
 import com.readmaxing.android.ui.theme.ReadMaxingTheme
 import com.readmaxing.android.ui.theme.SageGreen
@@ -122,6 +126,7 @@ private enum class HomeTab {
 @Composable
 fun HomeRoute(
     viewModel: HomeViewModel,
+    cloudViewModel: CloudViewModel,
     onOpenSettings: () -> Unit,
     onOpenInstance: (String) -> Unit,
     onOpenNovel: (String) -> Unit,
@@ -129,8 +134,10 @@ fun HomeRoute(
     onOpenCreateInstance: () -> Unit,
     onOpenCreatePipeline: () -> Unit,
     chatContent: @Composable () -> Unit = { ChatTabPage() },
+    onOpenCreateStage: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val cloudState by cloudViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var pendingExportInstance by remember { mutableStateOf<InstanceSummary?>(null) }
@@ -166,6 +173,8 @@ fun HomeRoute(
 
     HomeScreen(
         state = state,
+        cloudState = cloudState,
+        cloudViewModel = cloudViewModel,
         onRefresh = { viewModel.refresh(showError = true) },
         onOpenSettings = onOpenSettings,
         onOpenInstance = { key -> viewModel.openInstance(key, onOpenInstance) },
@@ -173,6 +182,7 @@ fun HomeRoute(
         onOpenImportEpub = onOpenImportEpub,
         onOpenCreateInstance = onOpenCreateInstance,
         onOpenCreatePipeline = onOpenCreatePipeline,
+        onOpenCreateStage = onOpenCreateStage,
         onExportInstance = { instance ->
             pendingExportInstance = instance
             val fileName = buildExportFileName(instance)
@@ -197,6 +207,8 @@ fun HomeRoute(
 @Composable
 fun HomeScreen(
     state: HomeUiState,
+    cloudState: CloudUiState = CloudUiState(),
+    cloudViewModel: CloudViewModel? = null,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenInstance: (String) -> Unit,
@@ -204,6 +216,7 @@ fun HomeScreen(
     onOpenImportEpub: () -> Unit,
     onOpenCreateInstance: () -> Unit,
     onOpenCreatePipeline: () -> Unit,
+    onOpenCreateStage: () -> Unit = {},
     onExportInstance: (InstanceSummary) -> Unit,
     onSetCover: (InstanceSummary) -> Unit,
     onStartOrResumeCursor: (String) -> Unit,
@@ -351,6 +364,16 @@ fun HomeScreen(
                         TopAppBar(
                             colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
                             title = { Text("Cloud", fontWeight = FontWeight.Bold) },
+                            actions = {
+                                if (cloudViewModel != null) {
+                                    CloudTopBarActions(
+                                        state = cloudState,
+                                        onToggleAutoRefresh = cloudViewModel::toggleAutoRefresh,
+                                        onOpenTokens = { cloudViewModel.openTokensSheet(prefillWorkerPair = false) },
+                                        onRefresh = { cloudViewModel.refresh(forceUsageRefresh = true) },
+                                    )
+                                }
+                            },
                         )
                     }
 
@@ -619,10 +642,16 @@ fun HomeScreen(
                         }
 
                         HomeTab.CLOUD -> {
-                            CloudTabPage(
-                                state = state,
-                                onRefresh = onRefresh,
-                            )
+                            if (cloudViewModel != null) {
+                                CloudTabContent(
+                                    viewModel = cloudViewModel,
+                                    onOpenCreatePipeline = onOpenCreatePipeline,
+                                    onOpenCreateStage = onOpenCreateStage,
+                                    onShowSnackbar = { msg ->
+                                        coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                    },
+                                )
+                            }
                         }
 
                         HomeTab.CHAT -> {
@@ -825,54 +854,6 @@ private fun FabMenuPill(
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Medium,
             )
-        }
-    }
-}
-
-@Composable
-private fun CloudTabPage(
-    state: HomeUiState,
-    onRefresh: () -> Unit,
-) {
-    val activeCount = state.instances.count { it.status == InstanceStatus.ACTIVE }
-    val queuedCount = state.instances.count { it.status == InstanceStatus.PENDING }
-    val inFlightTotal = state.instances.sumOf { it.edgeInFlightChapters }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text("Cloudflare Edge Status", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = "Active cursors: $activeCount · Queued: $queuedCount · In-flight chapters: $inFlightTotal",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "Novels: ${state.novels.size} · Pipelines: ${state.pipelines.size}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Button(
-                    onClick = onRefresh,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Sync from Edge now")
-                }
-            }
         }
     }
 }

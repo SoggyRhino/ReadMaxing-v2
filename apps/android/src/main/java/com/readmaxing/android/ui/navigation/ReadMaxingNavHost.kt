@@ -1,4 +1,4 @@
-package com.readmaxing.android.ui.navigation
+﻿package com.readmaxing.android.ui.navigation
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -205,8 +205,12 @@ fun ReadMaxingApp(
         composable<HomeDestination> {
             val vm: HomeViewModel = viewModel(factory = HomeViewModel.factory(library))
             val chatVm: ChatViewModel = viewModel(factory = ChatViewModel.factory(library))
+            val cloudVm: com.readmaxing.android.ui.cloud.CloudViewModel = viewModel(
+                factory = com.readmaxing.android.ui.cloud.CloudViewModel.factory(library),
+            )
             HomeRoute(
                 viewModel = vm,
+                cloudViewModel = cloudVm,
                 onOpenSettings = { navController.navigate(SettingsDestination) },
                 onOpenInstance = { key ->
                     navController.navigate(OpenInstanceDestination(instanceKey = key))
@@ -217,6 +221,7 @@ fun ReadMaxingApp(
                 onOpenImportEpub = { navController.navigate(ImportEpubDestination) },
                 onOpenCreateInstance = { navController.navigate(CreateInstanceDestination()) },
                 onOpenCreatePipeline = { navController.navigate(CreatePipelineDestination) },
+                onOpenCreateStage = { navController.navigate(CreateStageDestination) },
                 chatContent = {
                     ChatRoute(
                         viewModel = chatVm,
@@ -239,6 +244,7 @@ fun ReadMaxingApp(
                 onOpenTextReader = { instanceKey ->
                     navController.navigate(TextReaderDestination(instanceKey = instanceKey))
                 },
+                onOpenCreateStage = { navController.navigate(CreateStageDestination) },
             )
         }
 

@@ -1,4 +1,4 @@
-package com.readmaxing.core.api
+﻿package com.readmaxing.core.api
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -430,4 +430,381 @@ data class NovelAudioPageResponse(
     @SerialName("novel_id") val novelId: String,
     val audio: List<ChapterAudioMetaDto> = emptyList(),
     val pagination: PaginationMeta = PaginationMeta(),
+)
+
+// â”€â”€ Cloud Telemetry & Operations DTOs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+
+@Serializable
+data class CronFeederStatusDto(
+    val cron: String = "",
+    @SerialName("ran_at") val ranAt: Long = 0L,
+    @SerialName("active_cursor_id") val activeCursorId: String? = null,
+    @SerialName("active_cursor_status") val activeCursorStatus: String? = null,
+    @SerialName("dispatched_count") val dispatchedCount: Int = 0,
+    @SerialName("in_flight") val inFlight: Int = 0,
+    @SerialName("window_size") val windowSize: Int = 0,
+    @SerialName("expired_audio_purged") val expiredAudioPurged: Int = 0,
+    @SerialName("expired_pairing_codes_purged") val expiredPairingCodesPurged: Int = 0,
+    @SerialName("ai_events_pruned") val aiEventsPruned: Int = 0,
+)
+
+@Serializable
+data class CloudWorkersSummaryDto(
+    val online: Int = 0,
+    val processing: Int = 0,
+    val total: Int = 0,
+    @SerialName("avg_chapter_ms") val avgChapterMs: Long? = null,
+)
+
+@Serializable
+data class CloudQueueSummaryDto(
+    @SerialName("active_cursors") val activeCursors: Int = 0,
+    @SerialName("pending_cursors") val pendingCursors: Int = 0,
+    @SerialName("in_flight") val inFlight: Int = 0,
+    @SerialName("window_size") val windowSize: Int = 0,
+    @SerialName("failures_count") val failuresCount: Int = 0,
+)
+
+@Serializable
+data class CloudCountsDto(
+    val novels: Int = 0,
+    val chapters: Int = 0,
+    val pipelines: Int = 0,
+    val stages: Int = 0,
+    val tokens: Int = 0,
+)
+
+@Serializable
+data class CloudOverviewResponse(
+    @SerialName("server_time") val serverTime: Long = 0L,
+    @SerialName("cron_feeder") val cronFeeder: CronFeederStatusDto? = null,
+    @SerialName("workers_summary") val workersSummary: CloudWorkersSummaryDto = CloudWorkersSummaryDto(),
+    @SerialName("queue_summary") val queueSummary: CloudQueueSummaryDto = CloudQueueSummaryDto(),
+    val counts: CloudCountsDto = CloudCountsDto(),
+)
+
+@Serializable
+data class UsageDataPointDto(
+    val ts: Long,
+    val value: Long,
+    val secondary: Long? = null,
+)
+
+@Serializable
+data class UsageMetricSeriesDto(
+    val total: Long = 0L,
+    val unit: String = "",
+    @SerialName("secondary_label") val secondaryLabel: String? = null,
+    @SerialName("secondary_value") val secondaryValue: String? = null,
+    val points: List<UsageDataPointDto> = emptyList(),
+)
+
+@Serializable
+data class CloudUsageSeriesMapDto(
+    val workers: UsageMetricSeriesDto = UsageMetricSeriesDto(),
+    @SerialName("d1_writes") val d1Writes: UsageMetricSeriesDto = UsageMetricSeriesDto(),
+    @SerialName("d1_reads") val d1Reads: UsageMetricSeriesDto = UsageMetricSeriesDto(),
+    val queues: UsageMetricSeriesDto = UsageMetricSeriesDto(),
+    @SerialName("r2_ops") val r2Ops: UsageMetricSeriesDto = UsageMetricSeriesDto(),
+)
+
+@Serializable
+data class CloudUsageResponse(
+    val range: String = "24h",
+    @SerialName("bucket_interval") val bucketInterval: String = "hour",
+    val source: String = "d1_fallback",
+    @SerialName("analytics_configured") val analyticsConfigured: Boolean = false,
+    val warning: String? = null,
+    val series: CloudUsageSeriesMapDto = CloudUsageSeriesMapDto(),
+)
+
+@Serializable
+data class WorkerCurrentJobDto(
+    @SerialName("novel_id") val novelId: String,
+    @SerialName("novel_title") val novelTitle: String? = null,
+    @SerialName("pipeline_id") val pipelineId: String,
+    @SerialName("pipeline_name") val pipelineName: String? = null,
+    @SerialName("chapter_number") val chapterNumber: Int,
+    @SerialName("stage_type") val stageType: String? = null,
+    @SerialName("started_at") val startedAt: Long? = null,
+)
+
+@Serializable
+data class WorkerNodeDto(
+    @SerialName("token_id") val tokenId: String,
+    val name: String,
+    val online: Boolean = false,
+    val state: String = "IDLE",
+    @SerialName("uptime_seconds") val uptimeSeconds: Long = 0L,
+    @SerialName("chapters_completed") val chaptersCompleted: Int = 0,
+    @SerialName("chapters_failed") val chaptersFailed: Int = 0,
+    @SerialName("chapters_last_24h") val chaptersLast24h: Int = 0,
+    @SerialName("avg_chapter_ms") val avgChapterMs: Long? = null,
+    @SerialName("recent_avg_chapter_ms") val recentAvgChapterMs: Long? = null,
+    @SerialName("last_chapter_duration_ms") val lastChapterDurationMs: Long? = null,
+    @SerialName("chapters_per_hour") val chaptersPerHour: Double = 0.0,
+    @SerialName("cpu_cores") val cpuCores: Int? = null,
+    @SerialName("cpu_percent") val cpuPercent: Double? = null,
+    @SerialName("memory_used_mb") val memoryUsedMb: Int? = null,
+    @SerialName("memory_total_mb") val memoryTotalMb: Int? = null,
+    @SerialName("loaded_models") val loadedModels: List<String> = emptyList(),
+    val hostname: String? = null,
+    val platform: String? = null,
+    val arch: String? = null,
+    @SerialName("python_version") val pythonVersion: String? = null,
+    @SerialName("worker_version") val workerVersion: String? = null,
+    @SerialName("started_at") val startedAt: Long = 0L,
+    @SerialName("last_heartbeat_at") val lastHeartbeatAt: Long = 0L,
+    @SerialName("last_completed_at") val lastCompletedAt: Long? = null,
+    @SerialName("current_job") val currentJob: WorkerCurrentJobDto? = null,
+)
+
+@Serializable
+data class CloudWorkersResponse(
+    val workers: List<WorkerNodeDto> = emptyList(),
+    @SerialName("online_threshold_seconds") val onlineThresholdSeconds: Int = 90,
+    @SerialName("server_time") val serverTime: Long = 0L,
+)
+
+@Serializable
+data class AiUsageSummaryDto(
+    @SerialName("total_requests") val totalRequests: Int = 0,
+    @SerialName("cached_requests") val cachedRequests: Int = 0,
+    @SerialName("uncached_requests") val uncachedRequests: Int = 0,
+    @SerialName("error_count") val errorCount: Int = 0,
+    @SerialName("cache_hit_rate") val cacheHitRate: Double = 0.0,
+    @SerialName("input_tokens") val inputTokens: Long = 0L,
+    @SerialName("output_tokens") val outputTokens: Long = 0L,
+    @SerialName("total_tokens") val totalTokens: Long = 0L,
+    @SerialName("avg_latency_ms") val avgLatencyMs: Long? = null,
+    @SerialName("estimated_cost_usd") val estimatedCostUsd: Double? = null,
+)
+
+@Serializable
+data class AiModelBreakdownDto(
+    val provider: String,
+    val model: String,
+    val requests: Int = 0,
+    @SerialName("cached_requests") val cachedRequests: Int = 0,
+    @SerialName("error_count") val errorCount: Int = 0,
+    @SerialName("input_tokens") val inputTokens: Long = 0L,
+    @SerialName("output_tokens") val outputTokens: Long = 0L,
+    @SerialName("total_tokens") val totalTokens: Long = 0L,
+    @SerialName("avg_latency_ms") val avgLatencyMs: Long? = null,
+    @SerialName("estimated_cost_usd") val estimatedCostUsd: Double? = null,
+)
+
+@Serializable
+data class AiCacheNovelDto(
+    @SerialName("novel_id") val novelId: String,
+    @SerialName("novel_title") val novelTitle: String,
+    @SerialName("entry_count") val entryCount: Int = 0,
+    @SerialName("total_bytes") val totalBytes: Long = 0L,
+)
+
+@Serializable
+data class AiCacheStatsDto(
+    @SerialName("entry_count") val entryCount: Int = 0,
+    @SerialName("total_bytes") val totalBytes: Long = 0L,
+    @SerialName("top_novels") val topNovels: List<AiCacheNovelDto> = emptyList(),
+)
+
+@Serializable
+data class CloudAiUsageResponse(
+    val range: String = "24h",
+    val summary: AiUsageSummaryDto = AiUsageSummaryDto(),
+    @SerialName("by_model") val byModel: List<AiModelBreakdownDto> = emptyList(),
+    val cache: AiCacheStatsDto = AiCacheStatsDto(),
+)
+
+@Serializable
+data class R2FormatBreakdownDto(
+    @SerialName("audio_format") val audioFormat: String,
+    @SerialName("object_count") val objectCount: Int = 0,
+    @SerialName("total_bytes") val totalBytes: Long = 0L,
+)
+
+@Serializable
+data class R2NovelBreakdownDto(
+    @SerialName("novel_id") val novelId: String,
+    @SerialName("novel_title") val novelTitle: String,
+    @SerialName("object_count") val objectCount: Int = 0,
+    @SerialName("total_bytes") val totalBytes: Long = 0L,
+)
+
+@Serializable
+data class R2StorageStatsDto(
+    @SerialName("total_bytes") val totalBytes: Long = 0L,
+    @SerialName("object_count") val objectCount: Int = 0,
+    @SerialName("expiring_7d_count") val expiring7dCount: Int = 0,
+    @SerialName("expiring_7d_bytes") val expiring7dBytes: Long = 0L,
+    @SerialName("expired_pending_count") val expiredPendingCount: Int = 0,
+    @SerialName("by_format") val byFormat: List<R2FormatBreakdownDto> = emptyList(),
+    @SerialName("top_novels") val topNovels: List<R2NovelBreakdownDto> = emptyList(),
+)
+
+@Serializable
+data class D1RowCountsDto(
+    val novels: Int = 0,
+    val chapters: Int = 0,
+    @SerialName("chapter_audio") val chapterAudio: Int = 0,
+    @SerialName("chapter_receipts") val chapterReceipts: Int = 0,
+    @SerialName("chapter_failures") val chapterFailures: Int = 0,
+    @SerialName("ai_artifact_cache") val aiArtifactCache: Int = 0,
+    @SerialName("ai_usage_events") val aiUsageEvents: Int = 0,
+    val pipelines: Int = 0,
+    val cursors: Int = 0,
+    @SerialName("auth_tokens") val authTokens: Int = 0,
+)
+
+@Serializable
+data class D1StorageStatsDto(
+    @SerialName("file_size_bytes") val fileSizeBytes: Long? = null,
+    @SerialName("chapters_text_bytes") val chaptersTextBytes: Long = 0L,
+    @SerialName("ai_cache_bytes") val aiCacheBytes: Long = 0L,
+    @SerialName("row_counts") val rowCounts: D1RowCountsDto = D1RowCountsDto(),
+)
+
+@Serializable
+data class CloudStorageResponse(
+    val r2: R2StorageStatsDto = R2StorageStatsDto(),
+    val d1: D1StorageStatsDto = D1StorageStatsDto(),
+)
+
+@Serializable
+data class PurgeExpiredResponse(
+    @SerialName("expired_audio_purged") val expiredAudioPurged: Int = 0,
+    @SerialName("expired_pairing_codes_purged") val expiredPairingCodesPurged: Int = 0,
+    @SerialName("ai_events_pruned") val aiEventsPruned: Int = 0,
+)
+
+@Serializable
+data class ActivityItemDto(
+    @SerialName("novel_id") val novelId: String,
+    @SerialName("novel_title") val novelTitle: String,
+    @SerialName("pipeline_id") val pipelineId: String,
+    @SerialName("pipeline_name") val pipelineName: String,
+    @SerialName("chapter_number") val chapterNumber: Int,
+    @SerialName("chapter_title") val chapterTitle: String? = null,
+    @SerialName("worker_name") val workerName: String? = null,
+    @SerialName("duration_ms") val durationMs: Long? = null,
+    @SerialName("audio_size_bytes") val audioSizeBytes: Long? = null,
+    val failed: Boolean = false,
+    @SerialName("completed_at") val completedAt: Long = 0L,
+)
+
+@Serializable
+data class CloudActivityResponse(
+    val items: List<ActivityItemDto> = emptyList(),
+)
+
+@Serializable
+data class WorkFailureDto(
+    val id: String,
+    @SerialName("novel_id") val novelId: String,
+    @SerialName("novel_title") val novelTitle: String,
+    @SerialName("pipeline_id") val pipelineId: String,
+    @SerialName("pipeline_name") val pipelineName: String,
+    @SerialName("chapter_number") val chapterNumber: Int,
+    @SerialName("chapter_title") val chapterTitle: String? = null,
+    @SerialName("failed_stage_type") val failedStageType: String? = null,
+    @SerialName("failed_step_order") val failedStepOrder: Int? = null,
+    @SerialName("error_message") val errorMessage: String,
+    @SerialName("attempt_count") val attemptCount: Int = 1,
+    @SerialName("created_at") val createdAt: Long = 0L,
+)
+
+@Serializable
+data class WorkFailuresPageResponse(
+    val failures: List<WorkFailureDto> = emptyList(),
+    val pagination: PaginationMeta = PaginationMeta(),
+)
+
+@Serializable
+data class DeleteFailureResponse(
+    val deleted: Boolean = false,
+    val id: String? = null,
+    @SerialName("novel_id") val novelId: String? = null,
+    @SerialName("pipeline_id") val pipelineId: String? = null,
+    @SerialName("chapter_number") val chapterNumber: Int? = null,
+)
+
+@Serializable
+data class DeleteFailuresBulkResponse(
+    val deleted: Int = 0,
+    @SerialName("novel_id") val novelId: String? = null,
+    @SerialName("pipeline_id") val pipelineId: String? = null,
+    @SerialName("chapter_number") val chapterNumber: Int? = null,
+)
+
+@Serializable
+data class AuthTokenDto(
+    val id: String,
+    val name: String,
+    val role: String,
+    @SerialName("created_at") val createdAt: Long = 0L,
+    @SerialName("last_used_at") val lastUsedAt: Long? = null,
+    @SerialName("revoked_at") val revokedAt: Long? = null,
+)
+
+@Serializable
+data class AuthTokensPageResponse(
+    val tokens: List<AuthTokenDto> = emptyList(),
+    val pagination: PaginationMeta = PaginationMeta(),
+)
+
+@Serializable
+data class CreatePairingCodeRequest(
+    val role: String,
+    val label: String? = null,
+)
+
+@Serializable
+data class PairingCodeResponse(
+    val code: String,
+    val role: String,
+    val label: String? = null,
+    @SerialName("expires_at") val expiresAt: Long,
+    @SerialName("expires_in") val expiresIn: Int = 300,
+)
+
+@Serializable
+data class RevokeTokenRequest(
+    val id: String,
+)
+
+@Serializable
+data class RevokeTokenResponse(
+    val id: String,
+    val name: String,
+    val role: String,
+    val revoked: Boolean = true,
+    @SerialName("already_revoked") val alreadyRevoked: Boolean = false,
+    @SerialName("revoked_at") val revokedAt: Long? = null,
+)
+
+@Serializable
+data class PatchPipelineRequest(
+    val name: String? = null,
+    val description: String? = null,
+)
+
+@Serializable
+data class DeletePipelineResponse(
+    val deleted: Boolean = true,
+    val id: String,
+    @SerialName("deleted_audio_objects") val deletedAudioObjects: Int = 0,
+)
+
+@Serializable
+data class DeleteStageResponse(
+    val deleted: Boolean = true,
+    val id: String,
+)
+
+@Serializable
+data class ClearAiCacheResponse(
+    val deleted: Int = 0,
+    @SerialName("novel_id") val novelId: String? = null,
+    @SerialName("ai_stage_id") val aiStageId: String? = null,
 )

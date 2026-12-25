@@ -77,6 +77,9 @@ interface PipelineDao {
 
     @Upsert
     suspend fun upsert(pipeline: PipelineEntity)
+
+    @Query("DELETE FROM pipelines WHERE id = :pipelineId")
+    suspend fun deleteById(pipelineId: String)
 }
 
 @Dao
@@ -398,6 +401,9 @@ interface ChapterDao {
         novelId: String,
         instanceKey: String,
     ): Flow<List<ChapterAudioListRow>>
+
+    @Query("UPDATE chapter_audio_cache SET local_file_path = NULL, downloaded_at = NULL")
+    suspend fun clearLocalAudioPaths()
 }
 
 @Dao

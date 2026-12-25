@@ -44,7 +44,10 @@
     "binding": "AI"
   },
   "vars": {
-    "AI_GATEWAY_ID": "readmaxing-ai"
+    "AI_GATEWAY_ID": "readmaxing-ai",
+    "CF_D1_DATABASE_ID": "cdf09c41-a885-45b9-be4f-18e5fe121973",
+    "CF_R2_BUCKET_NAME": "readmaxing-data",
+    "CF_WORKER_SCRIPTS": "readmaxing-edge,readmaxing-cron-feeder"
   },
   "ratelimits": [
     {

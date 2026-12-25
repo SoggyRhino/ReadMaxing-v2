@@ -73,6 +73,16 @@ class ModelManager:
         with self._lock:
             self._unload_locked()
 
+    def loaded_models(self) -> list[str]:
+        with self._lock:
+            if (
+                self._active_key is not None
+                and self._active_model is not None
+                and self._active_model.is_loaded
+            ):
+                return [f"{self._active_key[0]}:{self._active_key[1]}"]
+            return []
+
 
 __all__ = [
     "KokoroModel",
