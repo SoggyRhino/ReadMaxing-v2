@@ -1272,8 +1272,16 @@ fun CreateStageRoute(
     var audioFormat by remember { mutableStateOf(TtsAudioFormats.first()) }
     var formatExpanded by remember { mutableStateOf(false) }
 
+    val regexError = remember(pattern, stageType) {
+        if (stageType == StageType.REGEX && pattern.isNotBlank()) {
+            runCatching { Regex(pattern) }.exceptionOrNull()?.message
+        } else {
+            null
+        }
+    }
+
     val canSubmit = stageName.isNotBlank() && when (stageType) {
-        StageType.REGEX -> pattern.isNotBlank()
+        StageType.REGEX -> pattern.isNotBlank() && regexError == null
         StageType.AI -> provider.isNotBlank() && aiModelName.isNotBlank() && userPromptTemplate.isNotBlank()
         StageType.TTS -> engineId.isNotBlank() && ttsModelName.isNotBlank()
     }
@@ -1380,6 +1388,14 @@ fun CreateStageRoute(
                         label = "Regex Pattern",
                         singleLine = true,
                     )
+                    if (regexError != null) {
+                        Text(
+                            text = "Invalid regex: $regexError",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
                     CleanM3TextField(
                         value = replacement,
                         onValueChange = { replacement = it },
@@ -1721,9 +1737,8 @@ fun NovelOverviewHeader(
     topBarActions: @Composable RowScope.() -> Unit = {},
     coverClickAction: (() -> Unit)? = null,
 ) {
-    val coverFile = remember(localCoverPath) {
-        localCoverPath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
-    }
+    val cleanCoverPath = localCoverPath?.takeIf { it.isNotBlank() }
+    var coverFailed by remember(cleanCoverPath) { mutableStateOf(false) }
     val fallbackTint = remember(title) {
         when (abs(title.hashCode()) % 3) {
             0 -> Color(0xFF1A241C)
@@ -1733,11 +1748,12 @@ fun NovelOverviewHeader(
     }
 
     Box(modifier = modifier.fillMaxWidth()) {
-        if (coverFile != null) {
+        if (cleanCoverPath != null && !coverFailed) {
             AsyncImage(
-                model = coverFile,
+                model = File(cleanCoverPath),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                onError = { coverFailed = true },
                 modifier = Modifier
                     .matchParentSize()
                     .alpha(0.42f)

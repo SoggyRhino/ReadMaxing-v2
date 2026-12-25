@@ -479,9 +479,8 @@ private fun AudioNowPlayingPage(
 ) {
     val title = state.instance?.novelTitle ?: "Audiobook"
     val author = state.instance?.novelAuthor
-    val coverFile = remember(state.instance?.localCoverPath) {
-        state.instance?.localCoverPath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
-    }
+    val cleanCoverPath = state.instance?.localCoverPath?.takeIf { it.isNotBlank() }
+    var coverFailed by remember(cleanCoverPath) { mutableStateOf(false) }
     val accentCardColor = remember(title) {
         when (abs(title.hashCode()) % 3) {
             0 -> Color(0xFF1A3323)
@@ -501,11 +500,12 @@ private fun AudioNowPlayingPage(
     ) {
         item(key = "hero_player") {
             Box(modifier = Modifier.fillMaxWidth()) {
-                if (coverFile != null) {
+                if (cleanCoverPath != null && !coverFailed) {
                     AsyncImage(
-                        model = coverFile,
+                        model = File(cleanCoverPath),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
+                        onError = { coverFailed = true },
                         modifier = Modifier
                             .matchParentSize()
                             .alpha(0.45f)
@@ -711,24 +711,22 @@ private fun AudioNowPlayingPage(
         }
 
         if (state.textSpans.isNotEmpty()) {
-            item(key = "chapter_text_card") {
-                val visibleSpans = remember(state.textSpans, state.activeBlockIndex, isTextExpanded) {
-                    if (isTextExpanded) {
-                        state.textSpans.withIndex().toList()
-                    } else {
-                        val center = state.activeBlockIndex.coerceAtLeast(0)
-                        val start = (center - 1).coerceAtLeast(0)
-                        val end = (start + 5).coerceAtMost(state.textSpans.size)
-                        state.textSpans.withIndex().toList().subList(start, end)
-                    }
-                }
+            val visibleSpans = if (isTextExpanded) {
+                state.textSpans.withIndex().toList()
+            } else {
+                val center = state.activeBlockIndex.coerceAtLeast(0)
+                val start = (center - 1).coerceAtLeast(0)
+                val end = (start + 5).coerceAtMost(state.textSpans.size)
+                state.textSpans.withIndex().toList().subList(start, end)
+            }
 
+            item(key = "chapter_text_header") {
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                     color = accentCardColor,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp)
                         .then(
                             if (!isTextExpanded) {
                                 Modifier.clickable { isTextExpanded = true }
@@ -737,69 +735,84 @@ private fun AudioNowPlayingPage(
                             },
                         ),
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 18.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                            .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                        Text(
+                            text = "Chapter Text",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                        IconButton(
+                            onClick = { isTextExpanded = !isTextExpanded },
+                            modifier = Modifier.size(48.dp),
                         ) {
-                            Text(
-                                text = "Chapter Text",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                            )
-                            IconButton(
-                                onClick = { isTextExpanded = !isTextExpanded },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (isTextExpanded) {
-                                        Icons.Default.CloseFullscreen
-                                    } else {
-                                        Icons.Default.OpenInFull
-                                    },
-                                    contentDescription = if (isTextExpanded) "Shrink chapter text" else "Expand chapter text",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                        }
-
-                        visibleSpans.forEach { (idx, span) ->
-                            val isActive = idx == state.activeBlockIndex
-                            Text(
-                                text = span.text,
-                                style = if (isActive) {
-                                    MaterialTheme.typography.titleMedium
+                            Icon(
+                                imageVector = if (isTextExpanded) {
+                                    Icons.Default.CloseFullscreen
                                 } else {
-                                    MaterialTheme.typography.bodyLarge
+                                    Icons.Default.OpenInFull
                                 },
-                                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isActive) {
-                                    Color.White
-                                } else {
-                                    Color.White.copy(alpha = 0.55f)
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .then(
-                                        if (isTextExpanded) {
-                                            Modifier.clickable { onSeekTo(span.startMs) }
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
-                                    .padding(vertical = 4.dp),
+                                contentDescription = if (isTextExpanded) "Shrink chapter text" else "Expand chapter text",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
                             )
                         }
                     }
+                }
+            }
+
+            items(
+                items = visibleSpans,
+                key = { (idx, _) -> "lyric_$idx" },
+            ) { (idx, span) ->
+                val isActive = idx == state.activeBlockIndex
+                val isLast = idx == visibleSpans.last().index
+                Surface(
+                    shape = if (isLast) {
+                        RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp)
+                    } else {
+                        RoundedCornerShape(0.dp)
+                    },
+                    color = accentCardColor,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = if (isLast) 12.dp else 0.dp)
+                        .then(
+                            if (isTextExpanded) {
+                                Modifier.clickable { onSeekTo(span.startMs) }
+                            } else {
+                                Modifier.clickable { isTextExpanded = true }
+                            },
+                        ),
+                ) {
+                    Text(
+                        text = span.text,
+                        style = if (isActive) {
+                            MaterialTheme.typography.titleMedium
+                        } else {
+                            MaterialTheme.typography.bodyLarge
+                        },
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isActive) {
+                            Color.White
+                        } else {
+                            Color.White.copy(alpha = 0.55f)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 18.dp,
+                                end = 18.dp,
+                                top = 6.dp,
+                                bottom = if (isLast) 18.dp else 6.dp,
+                            ),
+                    )
                 }
             }
         }

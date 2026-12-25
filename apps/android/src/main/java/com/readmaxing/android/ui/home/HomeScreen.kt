@@ -189,6 +189,7 @@ fun HomeRoute(
         onStopCursor = viewModel::stopCursor,
         onRemoveInstance = viewModel::removeInstance,
         onDeleteNovelFromServer = viewModel::deleteNovelFromServer,
+        onCancelTransfer = viewModel::cancelTransfer,
         onConsumeMessage = viewModel::consumeMessage,
     )
 }
@@ -209,6 +210,7 @@ fun HomeScreen(
     onStopCursor: (String) -> Unit,
     onRemoveInstance: (instanceKey: String, deleteEdgeCursor: Boolean) -> Unit,
     onDeleteNovelFromServer: (novelId: String) -> Unit,
+    onCancelTransfer: () -> Unit = {},
     onConsumeMessage: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -814,6 +816,11 @@ fun HomeScreen(
                 }
             },
             confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = onCancelTransfer) {
+                    Text("Cancel")
+                }
+            },
         )
     }
 }

@@ -27,7 +27,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -298,16 +301,16 @@ fun CoverThumbnail(
     localCoverPath: String?,
     modifier: Modifier = Modifier,
 ) {
-    val coverFile = remember(localCoverPath) {
-        localCoverPath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
-    }
+    val cleanPath = localCoverPath?.takeIf { it.isNotBlank() }
+    var loadFailed by remember(cleanPath) { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
 
-    if (coverFile != null) {
+    if (cleanPath != null && !loadFailed) {
         AsyncImage(
-            model = coverFile,
+            model = File(cleanPath),
             contentDescription = "$title cover",
             contentScale = ContentScale.Crop,
+            onError = { loadFailed = true },
             modifier = modifier.clip(shape),
         )
     } else {
