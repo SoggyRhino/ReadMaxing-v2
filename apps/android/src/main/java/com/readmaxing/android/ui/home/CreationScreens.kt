@@ -39,12 +39,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.outlined.AccountTree
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -378,22 +376,22 @@ fun ImportEpubRoute(
     }
 }
 
-private enum class PipelineSelectionMode {
-    USE,
-    CREATE,
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CreateInstanceRoute(
     viewModel: HomeViewModel,
     onNavigateBack: () -> Unit,
     onOpenCreatePipeline: () -> Unit,
+    preselectedNovelId: String? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    var selectedNovel by remember(state.novels) { mutableStateOf(state.novels.firstOrNull()) }
-    var pipelineMode by remember { mutableStateOf(PipelineSelectionMode.USE) }
+    var selectedNovel by remember(state.novels, preselectedNovelId) {
+        mutableStateOf(
+            preselectedNovelId?.let { id -> state.novels.firstOrNull { it.id == id } }
+                ?: state.novels.firstOrNull(),
+        )
+    }
     var selectedPipeline by remember { mutableStateOf<PipelineSummary?>(null) }
     var startImmediately by remember { mutableStateOf(true) }
 
@@ -451,15 +449,10 @@ fun CreateInstanceRoute(
                                 shape = RoundedCornerShape(999.dp),
                                 onClick = {
                                     val novel = selectedNovel ?: return@Button
-                                    val chosenPipeline = if (pipelineMode == PipelineSelectionMode.USE) {
-                                        selectedPipeline
-                                    } else {
-                                        null
-                                    }
                                     viewModel.createInstance(
                                         novelId = novel.id,
-                                        pipelineId = chosenPipeline?.id,
-                                        startImmediately = chosenPipeline != null && startImmediately,
+                                        pipelineId = selectedPipeline?.id,
+                                        startImmediately = selectedPipeline != null && startImmediately,
                                     )
                                     onNavigateBack()
                                 },
@@ -494,15 +487,11 @@ fun CreateInstanceRoute(
                         subtitle = "${novel.chapterCount} chapters",
                         localCoverPath = novel.localCoverPath,
                         onNavigateBack = onNavigateBack,
-                        topBarActions = {
-                            IconButton(onClick = { showNovelPopover = true }) {
-                                Icon(
-                                    imageVector = Icons.Outlined.SwapHoriz,
-                                    contentDescription = "Change novel",
-                                )
-                            }
+                        coverClickAction = if (preselectedNovelId == null) {
+                            { showNovelPopover = true }
+                        } else {
+                            null
                         },
-                        coverClickAction = { showNovelPopover = true },
                     )
 
                     Column(
@@ -512,77 +501,27 @@ fun CreateInstanceRoute(
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         Text("Pipeline", style = MaterialTheme.typography.titleSmall)
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            SegmentedButton(
-                                selected = pipelineMode == PipelineSelectionMode.USE,
-                                onClick = { pipelineMode = PipelineSelectionMode.USE },
-                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
-                            ) {
-                                Text("Use")
-                            }
-                            SegmentedButton(
-                                selected = pipelineMode == PipelineSelectionMode.CREATE,
-                                onClick = { pipelineMode = PipelineSelectionMode.CREATE },
-                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
-                            ) {
-                                Text("Create")
-                            }
-                        }
 
-                        if (pipelineMode == PipelineSelectionMode.USE) {
-                            SelectablePill(
-                                title = selectedPipeline?.name ?: "Raw text (no pipeline)",
-                                subtitle = selectedPipeline?.description,
-                                onClick = { showPipelinePopover = true },
-                            )
+                        SelectablePill(
+                            title = selectedPipeline?.name ?: "Raw text (no pipeline)",
+                            subtitle = selectedPipeline?.description,
+                            onClick = { showPipelinePopover = true },
+                        )
 
-                            if (selectedPipeline != null) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = "Start processing immediately",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                    Switch(
-                                        checked = startImmediately,
-                                        onCheckedChange = { startImmediately = it },
-                                    )
-                                }
-                            }
-                        } else {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                shape = RoundedCornerShape(20.dp),
+                        if (selectedPipeline != null) {
+                            Row(
                                 modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(
-                                        text = "Build a new pipeline first, then return here to attach it to this novel.",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    OutlinedButton(
-                                        shape = RoundedCornerShape(999.dp),
-                                        onClick = {
-                                            pipelineMode = PipelineSelectionMode.USE
-                                            onOpenCreatePipeline()
-                                        },
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.AccountTree,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Create new pipeline")
-                                    }
-                                }
+                                Text(
+                                    text = "Start processing immediately",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Switch(
+                                    checked = startImmediately,
+                                    onCheckedChange = { startImmediately = it },
+                                )
                             }
                         }
                     }

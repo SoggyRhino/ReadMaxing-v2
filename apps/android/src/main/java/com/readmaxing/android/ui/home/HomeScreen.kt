@@ -124,6 +124,7 @@ fun HomeRoute(
     viewModel: HomeViewModel,
     onOpenSettings: () -> Unit,
     onOpenInstance: (String) -> Unit,
+    onOpenNovel: (String) -> Unit,
     onOpenImportEpub: () -> Unit,
     onOpenCreateInstance: () -> Unit,
     onOpenCreatePipeline: () -> Unit,
@@ -167,6 +168,7 @@ fun HomeRoute(
         onRefresh = { viewModel.refresh(showError = true) },
         onOpenSettings = onOpenSettings,
         onOpenInstance = { key -> viewModel.openInstance(key, onOpenInstance) },
+        onOpenNovel = onOpenNovel,
         onOpenImportEpub = onOpenImportEpub,
         onOpenCreateInstance = onOpenCreateInstance,
         onOpenCreatePipeline = onOpenCreatePipeline,
@@ -196,6 +198,7 @@ fun HomeScreen(
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenInstance: (String) -> Unit,
+    onOpenNovel: (String) -> Unit = {},
     onOpenImportEpub: () -> Unit,
     onOpenCreateInstance: () -> Unit,
     onOpenCreatePipeline: () -> Unit,
@@ -526,7 +529,7 @@ fun HomeScreen(
                                                         Row(
                                                             modifier = Modifier
                                                                 .fillMaxWidth()
-                                                                .clickable { onOpenCreateInstance() }
+                                                                .clickable { onOpenNovel(novel.id) }
                                                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                                                             verticalAlignment = Alignment.CenterVertically,
                                                         ) {

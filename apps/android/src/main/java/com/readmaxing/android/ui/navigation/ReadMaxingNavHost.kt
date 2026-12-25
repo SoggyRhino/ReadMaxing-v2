@@ -27,6 +27,7 @@ import com.readmaxing.android.ui.home.CreateStageRoute
 import com.readmaxing.android.ui.home.HomeRoute
 import com.readmaxing.android.ui.home.HomeViewModel
 import com.readmaxing.android.ui.home.ImportEpubRoute
+import com.readmaxing.android.ui.instance.NovelOverviewRoute
 import com.readmaxing.android.ui.instance.OpenInstanceRoute
 import com.readmaxing.android.ui.pairing.PairingRoute
 import com.readmaxing.android.ui.pairing.PairingViewModel
@@ -53,7 +54,14 @@ data object HomeDestination
 data object ImportEpubDestination
 
 @Serializable
-data object CreateInstanceDestination
+data class CreateInstanceDestination(
+    val novelId: String? = null,
+)
+
+@Serializable
+data class NovelOverviewDestination(
+    val novelId: String,
+)
 
 @Serializable
 data object CreatePipelineDestination
@@ -190,9 +198,27 @@ fun ReadMaxingApp(
                 onOpenInstance = { key ->
                     navController.navigate(OpenInstanceDestination(instanceKey = key))
                 },
+                onOpenNovel = { novelId ->
+                    navController.navigate(NovelOverviewDestination(novelId = novelId))
+                },
                 onOpenImportEpub = { navController.navigate(ImportEpubDestination) },
-                onOpenCreateInstance = { navController.navigate(CreateInstanceDestination) },
+                onOpenCreateInstance = { navController.navigate(CreateInstanceDestination()) },
                 onOpenCreatePipeline = { navController.navigate(CreatePipelineDestination) },
+            )
+        }
+
+        composable<NovelOverviewDestination> { backStackEntry ->
+            val dest = backStackEntry.toRoute<NovelOverviewDestination>()
+            NovelOverviewRoute(
+                novelId = dest.novelId,
+                library = library,
+                onNavigateBack = { navController.popBackStack() },
+                onOpenCreateInstance = { novelId ->
+                    navController.navigate(CreateInstanceDestination(novelId = novelId))
+                },
+                onOpenTextReader = { instanceKey ->
+                    navController.navigate(TextReaderDestination(instanceKey = instanceKey))
+                },
             )
         }
 
@@ -211,6 +237,7 @@ fun ReadMaxingApp(
         }
 
         composable<CreateInstanceDestination> { backStackEntry ->
+            val dest = backStackEntry.toRoute<CreateInstanceDestination>()
             val homeEntry = remember(backStackEntry) {
                 navController.getBackStackEntry(HomeDestination)
             }
@@ -220,6 +247,7 @@ fun ReadMaxingApp(
             )
             CreateInstanceRoute(
                 viewModel = vm,
+                preselectedNovelId = dest.novelId,
                 onNavigateBack = { navController.popBackStack() },
                 onOpenCreatePipeline = { navController.navigate(CreatePipelineDestination) },
             )
