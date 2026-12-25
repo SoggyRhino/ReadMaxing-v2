@@ -18,10 +18,15 @@ import com.readmaxing.core.StageSummary
 import com.readmaxing.core.StageType
 import com.readmaxing.core.TransferProgress
 import com.readmaxing.core.auth.AuthState
+import com.readmaxing.core.auth.AiProviderConfig
+import com.readmaxing.core.chat.ChatMessageItem
+import com.readmaxing.core.chat.ChatSessionSummary
+import com.readmaxing.core.chat.ChatTurnProgress
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -103,6 +108,19 @@ private class AdminFakeLibrary(
         AuthState.Paired("https://example.workers.dev", "Admin", "ADMIN", "tok-1"),
     )
     override val activeInstanceKey = MutableStateFlow<String?>(null)
+    override val defaultAiConfig = MutableStateFlow(AiProviderConfig())
+    override val chatTurnProgress = MutableStateFlow<ChatTurnProgress?>(null)
+
+    override suspend fun setDefaultAiConfig(config: AiProviderConfig) { defaultAiConfig.value = config }
+    override fun observeChatSessions(novelId: String): Flow<List<ChatSessionSummary>> = MutableStateFlow(emptyList())
+    override fun observeAllChatSessions(): Flow<List<ChatSessionSummary>> = MutableStateFlow(emptyList())
+    override fun observeChatMessages(sessionId: String): Flow<List<ChatMessageItem>> = MutableStateFlow(emptyList())
+    override suspend fun createChatSession(novelId: String, title: String) = "session"
+    override suspend fun renameChatSession(sessionId: String, title: String) = Unit
+    override suspend fun deleteChatSession(sessionId: String) = Unit
+    override suspend fun sendChatMessage(sessionId: String, text: String) = Unit
+    override suspend fun approveChatProposal(messageId: String, attachToNovelOverride: Boolean?) = Unit
+    override suspend fun rejectChatProposal(messageId: String, feedback: String?) = Unit
 
     override fun observeInstances(): Flow<List<InstanceSummary>> = MutableStateFlow(emptyList())
     override fun observeInstance(instanceKey: String): Flow<InstanceSummary?> = MutableStateFlow(null)

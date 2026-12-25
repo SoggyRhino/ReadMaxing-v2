@@ -112,6 +112,10 @@ private class FakeChatLibrary : ReadMaxingLibrary {
     override val activeInstanceKey = MutableStateFlow<String?>(null)
     override val defaultAiConfig = MutableStateFlow(AiProviderConfig())
     override val chatTurnProgress = MutableStateFlow<ChatTurnProgress?>(null)
+    override suspend fun listAiProviders(includeDisabled: Boolean) = emptyList<com.readmaxing.core.AiProviderOption>()
+    override suspend fun setAiProviderEnabled(providerId: String, enabled: Boolean) = com.readmaxing.core.AiProviderOption(providerId, providerId, enabled)
+    override suspend fun addAiProviderModel(providerId: String, modelId: String, displayName: String?) = com.readmaxing.core.AiModelOption(modelId, displayName)
+    override suspend fun deleteAiProviderModel(providerId: String, modelId: String) = Unit
 
     private val novels = MutableStateFlow(
         listOf(

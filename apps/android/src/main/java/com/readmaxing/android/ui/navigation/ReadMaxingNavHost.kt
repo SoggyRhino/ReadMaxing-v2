@@ -244,7 +244,6 @@ fun ReadMaxingApp(
                 onOpenTextReader = { instanceKey ->
                     navController.navigate(TextReaderDestination(instanceKey = instanceKey))
                 },
-                onOpenCreateStage = { navController.navigate(CreateStageDestination) },
             )
         }
 

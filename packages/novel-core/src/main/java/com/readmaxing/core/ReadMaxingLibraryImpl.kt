@@ -691,7 +691,6 @@ class ReadMaxingLibraryImpl(
     override suspend fun listStages(): List<StageSummary> =
         apiClient.listAllStages().map { dto ->
             val firstRule = dto.rules?.firstOrNull()
-            val firstRule = dto.rules.firstOrNull()
             StageSummary(
                 id = dto.id,
                 type = StageType.fromRaw(dto.type),
