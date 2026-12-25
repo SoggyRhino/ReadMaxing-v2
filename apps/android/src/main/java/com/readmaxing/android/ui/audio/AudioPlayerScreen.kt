@@ -27,7 +27,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.CloseFullscreen
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Pause
@@ -284,6 +287,7 @@ fun AudioPlayerScreen(
                 else -> AudioNowPlayingPage(
                     state = state,
                     onNavigateBack = onNavigateBack,
+                    onOpenToc = { scope.launch { pagerState.animateScrollToPage(PAGE_TOC) } },
                     onSwitchToText = onSwitchToText,
                     onTogglePlayPause = onTogglePlayPause,
                     onSeekTo = onSeekTo,
@@ -332,7 +336,7 @@ fun AudioPlayerScreen(
                             onClick = { onSeekModeChanged(AudioSeekMode.TIME) },
                             shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                         ) {
-                            Text("Time (15s)")
+                            Text("Time (10s)")
                         }
                         SegmentedButton(
                             selected = state.seekMode == AudioSeekMode.BLOCK,
@@ -459,6 +463,7 @@ private fun AudioTocPage(
 private fun AudioNowPlayingPage(
     state: AudioPlayerUiState,
     onNavigateBack: () -> Unit,
+    onOpenToc: () -> Unit,
     onSwitchToText: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
@@ -543,6 +548,12 @@ private fun AudioNowPlayingPage(
                         },
                         title = {},
                         actions = {
+                            IconButton(onClick = onOpenToc) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
+                                    contentDescription = "Table of contents",
+                                )
+                            }
                             IconButton(onClick = onSwitchToText) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Outlined.MenuBook,
@@ -630,15 +641,19 @@ private fun AudioNowPlayingPage(
                                 Icon(Icons.Default.SkipPrevious, contentDescription = "Previous chapter")
                             }
                             IconButton(onClick = onSkipBack) {
-                                Icon(Icons.Default.Replay10, contentDescription = "Skip back")
+                                val isBlock = state.seekMode == AudioSeekMode.BLOCK
+                                Icon(
+                                    imageVector = if (isBlock) Icons.Default.FastRewind else Icons.Default.Replay10,
+                                    contentDescription = if (isBlock) "Previous block" else "Skip back 10 seconds",
+                                )
                             }
                             FilledIconButton(
                                 onClick = onTogglePlayPause,
                                 enabled = state.currentFilePath != null,
                                 shape = CircleShape,
                                 colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = Color.White,
-                                    contentColor = Color.Black,
+                                    containerColor = MaterialTheme.colorScheme.onSurface,
+                                    contentColor = MaterialTheme.colorScheme.surface,
                                 ),
                                 modifier = Modifier.size(60.dp),
                             ) {
@@ -649,7 +664,11 @@ private fun AudioNowPlayingPage(
                                 )
                             }
                             IconButton(onClick = onSkipForward) {
-                                Icon(Icons.Default.Forward10, contentDescription = "Skip forward")
+                                val isBlock = state.seekMode == AudioSeekMode.BLOCK
+                                Icon(
+                                    imageVector = if (isBlock) Icons.Default.FastForward else Icons.Default.Forward10,
+                                    contentDescription = if (isBlock) "Next block" else "Skip forward 10 seconds",
+                                )
                             }
                             IconButton(onClick = onNextChapter) {
                                 Icon(Icons.Default.SkipNext, contentDescription = "Next chapter")

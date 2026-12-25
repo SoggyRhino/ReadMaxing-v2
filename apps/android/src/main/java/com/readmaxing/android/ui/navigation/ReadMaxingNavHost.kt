@@ -14,7 +14,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.readmaxing.android.data.ReaderPreferences
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -308,10 +310,13 @@ fun ReadMaxingApp(
 
         composable<AudioPlayerDestination> { backStackEntry ->
             val dest = backStackEntry.toRoute<AudioPlayerDestination>()
+            val context = LocalContext.current
+            val prefs = remember(context) { ReaderPreferences(context) }
             val vm: AudioPlayerViewModel = viewModel(
                 factory = AudioPlayerViewModel.factory(
                     instanceKey = dest.instanceKey,
                     library = library,
+                    prefs = prefs,
                 ),
             )
             AudioPlayerRoute(
@@ -327,10 +332,13 @@ fun ReadMaxingApp(
 
         composable<TextReaderDestination> { backStackEntry ->
             val dest = backStackEntry.toRoute<TextReaderDestination>()
+            val context = LocalContext.current
+            val prefs = remember(context) { ReaderPreferences(context) }
             val vm: TextReaderViewModel = viewModel(
                 factory = TextReaderViewModel.factory(
                     instanceKey = dest.instanceKey,
                     library = library,
+                    prefs = prefs,
                 ),
             )
             TextReaderRoute(

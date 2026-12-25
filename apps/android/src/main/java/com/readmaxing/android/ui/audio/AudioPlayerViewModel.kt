@@ -59,9 +59,15 @@ class AudioPlayerViewModel(
     private val instanceKey: String,
     private val library: ReadMaxingLibrary,
     autoLoadOnInit: Boolean = true,
+    private val prefs: com.readmaxing.android.data.ReaderPreferences? = null,
 ) : ViewModel() {
 
-    private val localState = MutableStateFlow(AudioLocalState())
+    private val localState = MutableStateFlow(
+        AudioLocalState(
+            playbackSpeed = prefs?.playbackSpeed ?: 1.0f,
+            seekMode = prefs?.seekMode ?: AudioSeekMode.TIME,
+        ),
+    )
 
     val uiState: StateFlow<AudioPlayerUiState> = combine(
         library.observeInstance(instanceKey),
@@ -189,6 +195,7 @@ class AudioPlayerViewModel(
 
     fun setSeekMode(mode: AudioSeekMode) {
         localState.update { it.copy(seekMode = mode) }
+        prefs?.seekMode = mode
     }
 
     fun cyclePlaybackSpeed(): Float {
@@ -196,6 +203,7 @@ class AudioPlayerViewModel(
         val currentIdx = speeds.indexOfFirst { it == localState.value.playbackSpeed }
         val next = speeds[(currentIdx + 1) % speeds.size]
         localState.update { it.copy(playbackSpeed = next) }
+        prefs?.playbackSpeed = next
         return next
     }
 
@@ -234,15 +242,16 @@ class AudioPlayerViewModel(
     }
 
     companion object {
-        const val TIME_SKIP_MS = 15_000L
+        const val TIME_SKIP_MS = 10_000L
 
         fun factory(
             instanceKey: String,
             library: ReadMaxingLibrary,
+            prefs: com.readmaxing.android.data.ReaderPreferences? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                AudioPlayerViewModel(instanceKey, library) as T
+                AudioPlayerViewModel(instanceKey, library, prefs = prefs) as T
         }
     }
 }

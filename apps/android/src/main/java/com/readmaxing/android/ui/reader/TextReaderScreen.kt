@@ -37,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.VerticalAlignTop
@@ -259,6 +260,14 @@ fun TextReaderScreen(
                     )
                 },
                 actions = {
+                    if (isChapterPage) {
+                        IconButton(onClick = { scope.launch { pagerState.animateScrollToPage(PAGE_TOC) } }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
+                                contentDescription = "Table of contents",
+                            )
+                        }
+                    }
                     if (isChapterPage && state.instance?.isRaw != true) {
                         IconButton(onClick = onSwitchToAudio) {
                             Icon(
@@ -376,11 +385,17 @@ fun TextReaderScreen(
             }
         }
 
+        val snackbarBottomOffset = if (isChapterPage && showChrome) {
+            if (expandSettingsShelf) 300.dp else 88.dp
+        } else {
+            0.dp
+        }
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .padding(bottom = snackbarBottomOffset),
         )
     }
 }
