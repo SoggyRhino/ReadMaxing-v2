@@ -43,6 +43,13 @@ def test_set_env_value_creates_and_updates(tmp_path: Path, monkeypatch: pytest.M
     set_env_value("WORKER_TOKEN", "rm_tok_2", env_file=env_file)
     assert get_env_value("WORKER_TOKEN", env_file=env_file) == "rm_tok_2"
 
+    import os
+    import stat
+
+    if os.name != "nt":
+        mode = stat.S_IMODE(env_file.stat().st_mode)
+        assert mode == 0o600
+
 
 def test_from_env_resolves_fallback_token_keys(
     tmp_path: Path,
