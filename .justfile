@@ -4,6 +4,8 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-ExecutionPoli
 
 tf_dir := "infra/oracle"
 gradlew := if os_family() == "windows" { "./gradlew.bat" } else { "./gradlew" }
+python := if os_family() == "windows" { "python" } else { "python3" }
+wrangler := "npm --prefix apps/edge exec -- wrangler"
 
 # List available recipes
 default:
@@ -35,24 +37,27 @@ tf-output:
     terraform -chdir={{tf_dir}} output
 
 # SSH into the Oracle VM (uses ORACLE_SSH_HOST/USER/KEY or Terraform output)
+[positional-arguments]
 ssh *args:
-    python infra/oracle/ssh_vm.py {{args}}
+    {{python}} infra/oracle/ssh_vm.py "$@"
 
 # Copy apps/worker to the Oracle VM, install deps (ffmpeg, uv, TTS engines), and start systemd runner
+[positional-arguments]
 ssh-setup-worker *args:
-    python infra/oracle/deploy_worker.py {{args}}
+    {{python}} infra/oracle/deploy_worker.py "$@"
 
 # Show systemd status of the Oracle worker runner
 ssh-worker-status:
     just ssh "sudo systemctl status readmaxing-worker --no-pager -l"
 
 # Tail live systemd logs of the Oracle worker runner
+[positional-arguments]
 ssh-worker-logs *args:
-    just ssh "sudo journalctl -u readmaxing-worker -n 50 -f {{args}}"
+    {{python}} infra/oracle/ssh_vm.py sudo journalctl -u readmaxing-worker -n 50 -f "$@"
 
 # Check Wrangler authentication (uses .env.local CLOUDFLARE_API_TOKEN)
 cf-whoami:
-    wrangler whoami
+    {{wrangler}} whoami
 
 # Run Cloudflare Workers locally (D1 + R2 + Queues emulated locally)
 edge-dev:
@@ -84,11 +89,11 @@ edge-deploy-one worker:
 
 # Apply D1 migrations locally
 edge-db-local:
-    wrangler d1 migrations apply readmaxing-db --config apps/edge/wrangler.api.jsonc --local
+    {{wrangler}} d1 migrations apply readmaxing-db --config wrangler.api.jsonc --local
 
 # Apply D1 migrations to remote production database
 edge-db-remote:
-    wrangler d1 migrations apply readmaxing-db --config apps/edge/wrangler.api.jsonc --remote
+    {{wrangler}} d1 migrations apply readmaxing-db --config wrangler.api.jsonc --remote
 
 # Run the Python CLI (preserves caller CWD)
 cli *args:
@@ -100,7 +105,7 @@ pair *args:
 
 # Generate a 256-bit BOOTSTRAP_SECRET (32 random bytes, base64url)
 gen-bootstrap:
-    @python -c "import secrets; print('rm_boot_' + secrets.token_urlsafe(32))"
+    @{{python}} -c "import secrets; print('rm_boot_' + secrets.token_urlsafe(32))"
 
 # Sync Python CLI virtual environment in apps/cli/.venv
 cli-install:

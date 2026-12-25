@@ -12,6 +12,9 @@
 *.pem
 *.key
 *.pub
+*.jks
+*.keystore
+*.p12
 id_ed25519*
 id_rsa*
 

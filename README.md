@@ -5,9 +5,12 @@ EPUB-to-audiobook pipeline built on Cloudflare Workers, a Python TTS worker, a P
 ## Layout
 
 - `apps/edge` — Cloudflare Workers API + cron window feeder (D1, R2, Queues, Workers AI)
+- `apps/android` — Android Compose reader/player client
 - `apps/cli` — Interactive CLI for auth pairing, novels, pipelines, stages, and cursors
 - `apps/worker` — Compute worker that pulls queued chapters, runs pipelines (Regex / AI / TTS), and uploads audio
+- `packages/edge-client` — Shared Python HTTP client and `.env.local` loader for the Edge API
 - `packages/epub` — Kotlin EPUB parser and builder library
+- `packages/novel-core` — Shared Kotlin/Android core library (Room DB, sync, models)
 - `tools/epub-cli` — Kotlin CLI wrapper around `packages/epub` used by `apps/cli`
 - `infra/oracle` — Terraform and deploy script for running `apps/worker` on an Oracle Cloud VM
 
@@ -16,7 +19,8 @@ EPUB-to-audiobook pipeline built on Cloudflare Workers, a Python TTS worker, a P
 - [just](https://github.com/casey/just)
 - Node.js + npm (for `apps/edge`)
 - Python 3.12+ and [uv](https://docs.astral.sh/uv/) (for `apps/cli` and `apps/worker`)
-- JDK 17+ (for `packages/epub` and `tools/epub-cli`)
+- JDK 17+ (for `packages/epub`, `packages/novel-core`, `apps/android`, and `tools/epub-cli`)
+- Terraform 1.6+ (for `infra/oracle`)
 - `ffmpeg` (for TTS audio encoding in `apps/worker`)
 
 ## Local Setup
@@ -44,7 +48,7 @@ EPUB-to-audiobook pipeline built on Cloudflare Workers, a Python TTS worker, a P
 4. Pair an admin token (and a worker token when running `apps/worker`):
    ```sh
    just pair --role admin
-   just cli cf redeem
+   just cli auth redeem
    ```
 
 ## Common Commands
