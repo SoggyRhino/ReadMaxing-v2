@@ -14,7 +14,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.readmaxing.android.data.ReaderPreferences
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -40,6 +42,7 @@ import com.readmaxing.android.ui.settings.AiProvidersViewModel
 import com.readmaxing.android.ui.settings.SettingsRoute
 import com.readmaxing.android.ui.settings.SettingsViewModel
 import com.readmaxing.core.ReadMaxingLibrary
+import com.readmaxing.core.ReadingMode
 import com.readmaxing.core.auth.AuthState
 import com.readmaxing.core.auth.PairingLinkParseResult
 import kotlinx.coroutines.flow.first
@@ -61,7 +64,6 @@ data object ImportEpubDestination
 data class CreateInstanceDestination(
     val novelId: String? = null,
 )
-
 @Serializable
 data class NovelOverviewDestination(
     val novelId: String,
@@ -102,6 +104,7 @@ data class NovelChatDestination(
 private data class LaunchSnapshot(
     val authState: AuthState,
     val activeInstanceKey: String?,
+    val activeInstanceLastMode: ReadingMode = ReadingMode.TEXT,
 )
 
 @Composable
@@ -114,9 +117,12 @@ fun ReadMaxingApp(
 
     LaunchedEffect(Unit) {
         val auth = library.authState.first()
+        var activeMode = ReadingMode.TEXT
         val activeKey = if (auth is AuthState.Paired) {
             val candidate = library.activeInstanceKey.first()
-            if (candidate != null && library.observeInstance(candidate).first() != null) {
+            val instance = if (candidate != null) library.observeInstance(candidate).first() else null
+            if (instance != null) {
+                activeMode = instance.lastMode
                 candidate
             } else {
                 null
@@ -124,7 +130,11 @@ fun ReadMaxingApp(
         } else {
             null
         }
-        launchSnapshot = LaunchSnapshot(authState = auth, activeInstanceKey = activeKey)
+        launchSnapshot = LaunchSnapshot(
+            authState = auth,
+            activeInstanceKey = activeKey,
+            activeInstanceLastMode = activeMode,
+        )
     }
 
     val snapshot = launchSnapshot
@@ -162,11 +172,16 @@ fun ReadMaxingApp(
         onDeepLinkConsumed()
     }
 
-    // If launching while paired with an active novel, open it directly with Home on the backstack.
+    // If launching while paired with an active novel, open it directly into its lastMode with Home on the backstack.
     LaunchedEffect(snapshot.activeInstanceKey) {
         val activeKey = snapshot.activeInstanceKey
         if (snapshot.authState is AuthState.Paired && activeKey != null && pendingDeepLink == null) {
-            navController.navigate(OpenInstanceDestination(instanceKey = activeKey)) {
+            val dest: Any = if (snapshot.activeInstanceLastMode == ReadingMode.AUDIO) {
+                AudioPlayerDestination(instanceKey = activeKey)
+            } else {
+                TextReaderDestination(instanceKey = activeKey)
+            }
+            navController.navigate(dest) {
                 launchSingleTop = true
             }
         }
@@ -212,14 +227,21 @@ fun ReadMaxingApp(
                 viewModel = vm,
                 cloudViewModel = cloudVm,
                 onOpenSettings = { navController.navigate(SettingsDestination) },
-                onOpenInstance = { key ->
-                    navController.navigate(OpenInstanceDestination(instanceKey = key))
+                onOpenInstance = { key, lastMode ->
+                    val dest: Any = if (lastMode == ReadingMode.AUDIO) {
+                        AudioPlayerDestination(instanceKey = key)
+                    } else {
+                        TextReaderDestination(instanceKey = key)
+                    }
+                    navController.navigate(dest)
                 },
                 onOpenNovel = { novelId ->
                     navController.navigate(NovelOverviewDestination(novelId = novelId))
                 },
                 onOpenImportEpub = { navController.navigate(ImportEpubDestination) },
-                onOpenCreateInstance = { navController.navigate(CreateInstanceDestination()) },
+                onOpenCreateInstance = { novelId ->
+                    navController.navigate(CreateInstanceDestination(novelId = novelId))
+                },
                 onOpenCreatePipeline = { navController.navigate(CreatePipelineDestination) },
                 onOpenCreateStage = { navController.navigate(CreateStageDestination) },
                 chatContent = {
@@ -272,7 +294,7 @@ fun ReadMaxingApp(
             )
             CreateInstanceRoute(
                 viewModel = vm,
-                preselectedNovelId = dest.novelId,
+                initialNovelId = dest.novelId,
                 onNavigateBack = { navController.popBackStack() },
                 onOpenCreatePipeline = { navController.navigate(CreatePipelineDestination) },
             )
@@ -372,10 +394,13 @@ fun ReadMaxingApp(
 
         composable<AudioPlayerDestination> { backStackEntry ->
             val dest = backStackEntry.toRoute<AudioPlayerDestination>()
+            val context = LocalContext.current
+            val prefs = remember(context) { ReaderPreferences(context) }
             val vm: AudioPlayerViewModel = viewModel(
                 factory = AudioPlayerViewModel.factory(
                     instanceKey = dest.instanceKey,
                     library = library,
+                    prefs = prefs,
                 ),
             )
             AudioPlayerRoute(
@@ -391,10 +416,13 @@ fun ReadMaxingApp(
 
         composable<TextReaderDestination> { backStackEntry ->
             val dest = backStackEntry.toRoute<TextReaderDestination>()
+            val context = LocalContext.current
+            val prefs = remember(context) { ReaderPreferences(context) }
             val vm: TextReaderViewModel = viewModel(
                 factory = TextReaderViewModel.factory(
                     instanceKey = dest.instanceKey,
                     library = library,
+                    prefs = prefs,
                 ),
             )
             TextReaderRoute(

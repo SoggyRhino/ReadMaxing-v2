@@ -232,6 +232,7 @@ private class FakeReadMaxingLibrary : ReadMaxingLibrary {
         simplifyHtml: Boolean,
         pipelineId: String?,
         startCursorImmediately: Boolean,
+        uploadToCloud: Boolean,
         onProgress: (TransferProgress) -> Unit,
     ): ImportResult = ImportResult("n1", "n1::RAW", "Book", 1, false)
 

@@ -11,6 +11,8 @@ import com.readmaxing.core.PipelineSummary
 import com.readmaxing.core.ReadMaxingLibrary
 import com.readmaxing.core.StageSummary
 import com.readmaxing.core.TransferProgress
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +54,13 @@ class HomeViewModel(
 ) : ViewModel() {
 
     private val transientState = MutableStateFlow(HomeTransientState())
+    private var activeTransferJob: Job? = null
+
+    fun cancelTransfer() {
+        activeTransferJob?.cancel()
+        activeTransferJob = null
+        transientState.update { it.copy(activeTransfer = null) }
+    }
 
     val uiState: StateFlow<HomeUiState> = combine(
         library.observeInstances(),
@@ -115,12 +124,13 @@ class HomeViewModel(
         simplifyHtml: Boolean,
         pipelineId: String?,
         startCursorImmediately: Boolean,
+        uploadToCloud: Boolean = true,
     ) {
         if (transientState.value.activeTransfer != null) return
         transientState.update {
             it.copy(activeTransfer = TransferProgress(message = "Opening EPUB..."))
         }
-        viewModelScope.launch {
+        activeTransferJob = viewModelScope.launch {
             runCatchingCancellable {
                 val stream = openInputStream()
                     ?: throw IllegalStateException("Could not open selected EPUB file")
@@ -130,12 +140,14 @@ class HomeViewModel(
                         simplifyHtml = simplifyHtml,
                         pipelineId = pipelineId,
                         startCursorImmediately = startCursorImmediately,
+                        uploadToCloud = uploadToCloud,
                         onProgress = { progress ->
                             transientState.update { it.copy(activeTransfer = progress) }
                         },
                     )
                 }
             }.onSuccess { result ->
+                activeTransferJob = null
                 transientState.update {
                     it.copy(
                         activeTransfer = null,
@@ -143,6 +155,8 @@ class HomeViewModel(
                     )
                 }
             }.onFailure { err ->
+                activeTransferJob = null
+                if (err is CancellationException) return@onFailure
                 transientState.update {
                     it.copy(
                         activeTransfer = null,
@@ -334,7 +348,7 @@ class HomeViewModel(
         transientState.update {
             it.copy(activeTransfer = TransferProgress(message = "Preparing export..."))
         }
-        viewModelScope.launch {
+        activeTransferJob = viewModelScope.launch {
             runCatchingCancellable {
                 val out = openOutputStream()
                     ?: throw IllegalStateException("Could not open destination file")
@@ -346,6 +360,7 @@ class HomeViewModel(
                     },
                 )
             }.onSuccess { result ->
+                activeTransferJob = null
                 val detail = if (result.fallbackChapters > 0) {
                     "Exported \"${result.title}\" (${result.processedChapters}/${result.totalChapters} processed)"
                 } else {
@@ -355,6 +370,8 @@ class HomeViewModel(
                     it.copy(activeTransfer = null, userMessage = detail)
                 }
             }.onFailure { err ->
+                activeTransferJob = null
+                if (err is CancellationException) return@onFailure
                 transientState.update {
                     it.copy(
                         activeTransfer = null,

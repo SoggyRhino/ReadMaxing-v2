@@ -150,6 +150,7 @@ private class AdminFakeLibrary(
         simplifyHtml: Boolean,
         pipelineId: String?,
         startCursorImmediately: Boolean,
+        uploadToCloud: Boolean,
         onProgress: (TransferProgress) -> Unit,
     ) = ImportResult("n1", "n1::RAW", "Book", 1, false)
 

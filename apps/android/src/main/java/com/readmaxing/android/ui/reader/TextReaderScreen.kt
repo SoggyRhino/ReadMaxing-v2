@@ -15,16 +15,23 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -37,6 +44,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.VerticalAlignTop
@@ -170,7 +178,7 @@ fun TextReaderScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(PitchBlack),
+            .background(MaterialTheme.colorScheme.background),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -241,7 +249,7 @@ fun TextReaderScreen(
         ) {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Black.copy(alpha = 0.88f),
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                 ),
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
@@ -259,6 +267,14 @@ fun TextReaderScreen(
                     )
                 },
                 actions = {
+                    if (isChapterPage) {
+                        IconButton(onClick = { scope.launch { pagerState.animateScrollToPage(PAGE_TOC) } }) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
+                                contentDescription = "Table of contents",
+                            )
+                        }
+                    }
                     if (isChapterPage && state.instance?.isRaw != true) {
                         IconButton(onClick = onSwitchToAudio) {
                             Icon(
@@ -336,7 +352,7 @@ fun TextReaderScreen(
                     }
 
                     if (expandSettingsShelf) {
-                        HorizontalDivider(color = SubtleDivider)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
 
                     Row(
@@ -376,11 +392,17 @@ fun TextReaderScreen(
             }
         }
 
+        val snackbarBottomOffset = if (isChapterPage && showChrome) {
+            if (expandSettingsShelf) 300.dp else 88.dp
+        } else {
+            0.dp
+        }
         SnackbarHost(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .navigationBarsPadding(),
+                .navigationBarsPadding()
+                .padding(bottom = snackbarBottomOffset),
         )
     }
 }
@@ -525,8 +547,12 @@ private fun CoverPage(
                                 .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            val statusLabel = instance.status.name
+                                .lowercase()
+                                .replace('_', ' ')
+                                .replaceFirstChar { it.uppercase() }
                             Text(
-                                text = "Status: ${instance.status.name}",
+                                text = "Status: $statusLabel",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -537,7 +563,7 @@ private fun CoverPage(
                             )
                             if (instance.edgeInFlightChapters > 0) {
                                 Text(
-                                    text = "In-flight: ${instance.edgeInFlightChapters} chapters",
+                                    text = "Chapters processing: ${instance.edgeInFlightChapters}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -586,6 +612,7 @@ private fun TableOfContentsPage(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(top = 64.dp),
     ) {
         Text(
@@ -594,7 +621,7 @@ private fun TableOfContentsPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         )
-        HorizontalDivider(color = SubtleDivider)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         if (displayChapters.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -654,11 +681,11 @@ private fun TableOfContentsPage(
                                     containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
                                 )
                             } else {
-                                ListItemDefaults.colors(containerColor = PitchBlack)
+                                ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
                             },
                             modifier = Modifier.clickable { onSelectChapter(ch.chapterNumber) },
                         )
-                        HorizontalDivider(color = SubtleDivider)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
 
@@ -754,8 +781,10 @@ private fun SingleChapterReaderPage(
             }
     }
 
-    LazyColumn(
-        state = listState,
+    val topInset = WindowInsets.statusBars.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .clickable(
@@ -763,11 +792,18 @@ private fun SingleChapterReaderPage(
                 indication = null,
                 onClick = onTapReader,
             ),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .widthIn(max = 680.dp)
+            .fillMaxSize(),
         contentPadding = PaddingValues(
             start = 20.dp,
             end = 20.dp,
-            top = 80.dp,
-            bottom = 96.dp,
+            top = topInset + 64.dp,
+            bottom = bottomInset + 80.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -812,6 +848,7 @@ private fun SingleChapterReaderPage(
                 }
             }
         }
+    }
     }
 }
 
@@ -874,8 +911,10 @@ private fun InfiniteChapterReaderPage(
         }
     }
 
-    LazyColumn(
-        state = listState,
+    val topInset = WindowInsets.statusBars.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
+    val bottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .clickable(
@@ -883,11 +922,18 @@ private fun InfiniteChapterReaderPage(
                 indication = null,
                 onClick = onTapReader,
             ),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .widthIn(max = 680.dp)
+            .fillMaxSize(),
         contentPadding = PaddingValues(
             start = 20.dp,
             end = 20.dp,
-            top = 80.dp,
-            bottom = 96.dp,
+            top = topInset + 64.dp,
+            bottom = bottomInset + 80.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -941,6 +987,7 @@ private fun InfiniteChapterReaderPage(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -957,7 +1004,7 @@ private fun ChapterHeader(
         )
         if (!isRaw && !content.isProcessed) {
             Text(
-                text = "Showing raw fallback (pipeline processing not yet cached on Edge)",
+                text = "Showing original text (processed version not ready yet)",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

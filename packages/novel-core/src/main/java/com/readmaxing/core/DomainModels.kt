@@ -249,6 +249,7 @@ interface ReadMaxingLibrary {
         simplifyHtml: Boolean = true,
         pipelineId: String? = null,
         startCursorImmediately: Boolean = true,
+        uploadToCloud: Boolean = true,
         onProgress: (TransferProgress) -> Unit = {},
     ): ImportResult
 

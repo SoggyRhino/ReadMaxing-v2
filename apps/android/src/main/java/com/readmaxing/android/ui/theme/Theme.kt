@@ -1,9 +1,15 @@
 package com.readmaxing.android.ui.theme
 
+import android.os.Build
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 
 val SageGreen = Color(0xFF81C784)
 val SageGreenDark = Color(0xFF1B3A1E)
@@ -43,14 +49,52 @@ private val ReadMaxingDarkColors = darkColorScheme(
     onError = Color(0xFF3B0808),
 )
 
+private val ReadMaxingLightColors = lightColorScheme(
+    primary = Color(0xFF2E6B35),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFC8E6C9),
+    onPrimaryContainer = Color(0xFF0A260D),
+    secondary = Color(0xFF4F6351),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFD7E8D8),
+    onSecondaryContainer = Color(0xFF122115),
+    tertiary = Color(0xFF006783),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFBDE9FF),
+    onTertiaryContainer = Color(0xFF001F2A),
+    background = Color(0xFFFAFBF9),
+    onBackground = Color(0xFF191C19),
+    surface = Color(0xFFFAFBF9),
+    onSurface = Color(0xFF191C19),
+    surfaceVariant = Color(0xFFEEF2EE),
+    onSurfaceVariant = Color(0xFF535A54),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF4F6F3),
+    surfaceContainer = Color(0xFFECEFEA),
+    surfaceContainerHigh = Color(0xFFE6EAE4),
+    surfaceContainerHighest = Color(0xFFE0E4DE),
+    outline = Color(0xFF747D75),
+    outlineVariant = Color(0xFFD2D8D1),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
+)
+
 @Composable
 fun ReadMaxingTheme(
-    @Suppress("UNUSED_PARAMETER") darkTheme: Boolean = true,
-    @Suppress("UNUSED_PARAMETER") dynamicColor: Boolean = false,
+    darkTheme: Boolean = isSystemInDarkTheme(),
+    dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    val colorScheme = when {
+        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+            val context = LocalContext.current
+            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        }
+        darkTheme -> ReadMaxingDarkColors
+        else -> ReadMaxingLightColors
+    }
     MaterialTheme(
-        colorScheme = ReadMaxingDarkColors,
+        colorScheme = colorScheme,
         content = content,
     )
 }

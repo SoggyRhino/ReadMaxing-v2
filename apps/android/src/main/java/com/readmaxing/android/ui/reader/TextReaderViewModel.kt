@@ -48,9 +48,16 @@ class TextReaderViewModel(
     private val instanceKey: String,
     private val library: ReadMaxingLibrary,
     autoLoadOnInit: Boolean = true,
+    private val prefs: com.readmaxing.android.data.ReaderPreferences? = null,
 ) : ViewModel() {
 
-    private val localState = MutableStateFlow(ReaderLocalState())
+    private val localState = MutableStateFlow(
+        ReaderLocalState(
+            infiniteScroll = prefs?.infiniteScroll ?: false,
+            fontSizeSp = prefs?.fontSizeSp ?: 17f,
+            lineHeightMultiplier = prefs?.lineHeightMultiplier ?: 1.6f,
+        ),
+    )
 
     val uiState: StateFlow<TextReaderUiState> = combine(
         library.observeInstance(instanceKey),
@@ -179,14 +186,19 @@ class TextReaderViewModel(
                 loadChapter(next)
             }
         }
+        prefs?.infiniteScroll = enabled
     }
 
     fun setFontSizeSp(sizeSp: Float) {
-        localState.update { it.copy(fontSizeSp = sizeSp.coerceIn(13f, 26f)) }
+        val clamped = sizeSp.coerceIn(13f, 26f)
+        localState.update { it.copy(fontSizeSp = clamped) }
+        prefs?.fontSizeSp = clamped
     }
 
     fun setLineHeightMultiplier(multiplier: Float) {
-        localState.update { it.copy(lineHeightMultiplier = multiplier.coerceIn(1.3f, 2.2f)) }
+        val clamped = multiplier.coerceIn(1.3f, 2.2f)
+        localState.update { it.copy(lineHeightMultiplier = clamped) }
+        prefs?.lineHeightMultiplier = clamped
     }
 
     fun consumeMessage() {
@@ -210,10 +222,11 @@ class TextReaderViewModel(
         fun factory(
             instanceKey: String,
             library: ReadMaxingLibrary,
+            prefs: com.readmaxing.android.data.ReaderPreferences? = null,
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                TextReaderViewModel(instanceKey, library) as T
+                TextReaderViewModel(instanceKey, library, prefs = prefs) as T
         }
     }
 }

@@ -56,6 +56,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -94,8 +95,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
-import com.readmaxing.android.ui.theme.PitchBlack
-import com.readmaxing.android.ui.theme.SubtleDivider
 import com.readmaxing.core.NovelSummary
 import com.readmaxing.core.PipelineSummary
 import com.readmaxing.core.StageSummary
@@ -145,10 +144,10 @@ fun ImportEpubRoute(
     }
 
     Scaffold(
-        containerColor = PitchBlack,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -158,14 +157,14 @@ fun ImportEpubRoute(
             )
         },
         bottomBar = {
-            Surface(color = PitchBlack) {
+            Surface(color = MaterialTheme.colorScheme.background) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .imePadding(),
                 ) {
-                    HorizontalDivider(color = SubtleDivider)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -173,7 +172,7 @@ fun ImportEpubRoute(
                         horizontalArrangement = Arrangement.End,
                     ) {
                         Button(
-                            enabled = selectedFile != null && uploadToCloud,
+                            enabled = selectedFile != null,
                             shape = RoundedCornerShape(999.dp),
                             onClick = {
                                 val file = selectedFile ?: return@Button
@@ -182,6 +181,7 @@ fun ImportEpubRoute(
                                     simplifyHtml = simplifyHtml,
                                     pipelineId = null,
                                     startCursorImmediately = false,
+                                    uploadToCloud = uploadToCloud,
                                 )
                                 onNavigateBack()
                             },
@@ -327,22 +327,18 @@ fun ImportEpubRoute(
                             Text("Upload to Cloud", style = MaterialTheme.typography.bodyMedium)
                             Text(
                                 text = if (uploadToCloud) {
-                                    "Sync parsed chapters and cover to Edge"
+                                    "Sync parsed chapters and cover to your cloud library"
                                 } else {
-                                    "Local-only import is not supported yet — enable Cloud upload to continue"
+                                    "Keep this EPUB local to this device only"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (uploadToCloud) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.error
-                                },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                         Switch(checked = uploadToCloud, onCheckedChange = { uploadToCloud = it })
                     }
                     HorizontalDivider(
-                        color = SubtleDivider,
+                        color = MaterialTheme.colorScheme.outlineVariant,
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                     Row(
@@ -377,15 +373,15 @@ fun ImportEpubRoute(
 @Composable
 fun CreateInstanceRoute(
     viewModel: HomeViewModel,
+    initialNovelId: String? = null,
     onNavigateBack: () -> Unit,
     onOpenCreatePipeline: () -> Unit,
-    preselectedNovelId: String? = null,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
-    var selectedNovel by remember(state.novels, preselectedNovelId) {
+    var selectedNovel by remember(state.novels, initialNovelId) {
         mutableStateOf(
-            preselectedNovelId?.let { id -> state.novels.firstOrNull { it.id == id } }
+            initialNovelId?.let { id -> state.novels.firstOrNull { it.id == id } }
                 ?: state.novels.firstOrNull(),
         )
     }
@@ -403,20 +399,13 @@ fun CreateInstanceRoute(
         showPipelinePopover = false
     }
 
-    val blurModifier = if (anyPopoverOpen && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(6.dp)
-    } else {
-        Modifier
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            containerColor = PitchBlack,
-            modifier = blurModifier,
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 if (selectedNovel == null) {
                     TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                         navigationIcon = {
                             IconButton(onClick = onNavigateBack) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -427,14 +416,14 @@ fun CreateInstanceRoute(
                 }
             },
             bottomBar = {
-                Surface(color = PitchBlack) {
+                Surface(color = MaterialTheme.colorScheme.background) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
                             .imePadding(),
                     ) {
-                        HorizontalDivider(color = SubtleDivider)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -484,7 +473,7 @@ fun CreateInstanceRoute(
                         subtitle = "${novel.chapterCount} chapters",
                         localCoverPath = novel.localCoverPath,
                         onNavigateBack = onNavigateBack,
-                        coverClickAction = if (preselectedNovelId == null) {
+                        coverClickAction = if (initialNovelId == null) {
                             { showNovelPopover = true }
                         } else {
                             null
@@ -764,19 +753,12 @@ fun CreatePipelineWizardRoute(
         showStagePopover = false
     }
 
-    val blurModifier = if (showStagePopover && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(6.dp)
-    } else {
-        Modifier
-    }
-
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            containerColor = PitchBlack,
-            modifier = blurModifier,
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                     navigationIcon = {
                         IconButton(onClick = onNavigateBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -786,14 +768,14 @@ fun CreatePipelineWizardRoute(
                 )
             },
             bottomBar = {
-                Surface(color = PitchBlack) {
+                Surface(color = MaterialTheme.colorScheme.background) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
                             .imePadding(),
                     ) {
-                        HorizontalDivider(color = SubtleDivider)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -842,7 +824,7 @@ fun CreatePipelineWizardRoute(
                 )
 
                 HorizontalDivider(
-                    color = SubtleDivider,
+                    color = MaterialTheme.colorScheme.outlineVariant,
                     modifier = Modifier.padding(vertical = 4.dp),
                 )
 
@@ -882,7 +864,7 @@ fun CreatePipelineWizardRoute(
                                         contentDescription = "Drag to reorder",
                                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier
-                                            .size(32.dp)
+                                            .size(48.dp)
                                             .pointerInput(stage.id) {
                                                 detectDragGestures(
                                                     onDragStart = {
@@ -925,7 +907,7 @@ fun CreatePipelineWizardRoute(
                                                     },
                                                 )
                                             }
-                                            .padding(4.dp),
+                                            .padding(12.dp),
                                     )
                                 } else {
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -969,6 +951,41 @@ fun CreatePipelineWizardRoute(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.End,
                                     ) {
+                                        if (stage.type != StageType.TTS) {
+                                            val maxNonTtsIdx = if (selectedStages.lastOrNull()?.type == StageType.TTS) {
+                                                selectedStages.lastIndex - 1
+                                            } else {
+                                                selectedStages.lastIndex
+                                            }
+                                            IconButton(
+                                                enabled = idx > 0,
+                                                onClick = {
+                                                    val mutable = selectedStages.toMutableList()
+                                                    val moved = mutable.removeAt(idx)
+                                                    mutable.add(idx - 1, moved)
+                                                    selectedStages = normalizeStageOrder(mutable)
+                                                },
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.ExpandLess,
+                                                    contentDescription = "Move stage up",
+                                                )
+                                            }
+                                            IconButton(
+                                                enabled = idx < maxNonTtsIdx,
+                                                onClick = {
+                                                    val mutable = selectedStages.toMutableList()
+                                                    val moved = mutable.removeAt(idx)
+                                                    mutable.add(idx + 1, moved)
+                                                    selectedStages = normalizeStageOrder(mutable)
+                                                },
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.ExpandMore,
+                                                    contentDescription = "Move stage down",
+                                                )
+                                            }
+                                        }
                                         IconButton(
                                             onClick = {
                                                 selectedStages = selectedStages.filterNot { it.id == stage.id }
@@ -1202,17 +1219,25 @@ fun CreateStageRoute(
 
     val selectedProviderOption = state.aiProviders.firstOrNull { it.id == provider }
 
+    val regexError = remember(pattern, stageType) {
+        if (stageType == StageType.REGEX && pattern.isNotBlank()) {
+            runCatching { Regex(pattern) }.exceptionOrNull()?.message
+        } else {
+            null
+        }
+    }
+
     val canSubmit = stageName.isNotBlank() && when (stageType) {
-        StageType.REGEX -> pattern.isNotBlank()
+        StageType.REGEX -> pattern.isNotBlank() && regexError == null
         StageType.AI -> provider.isNotBlank() && aiModelName.isNotBlank() && userPromptTemplate.isNotBlank()
         StageType.TTS -> engineId.isNotBlank() && ttsModelName.isNotBlank()
     }
 
     Scaffold(
-        containerColor = PitchBlack,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -1222,14 +1247,14 @@ fun CreateStageRoute(
             )
         },
         bottomBar = {
-            Surface(color = PitchBlack) {
+            Surface(color = MaterialTheme.colorScheme.background) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .imePadding(),
                 ) {
-                    HorizontalDivider(color = SubtleDivider)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1310,6 +1335,14 @@ fun CreateStageRoute(
                         label = "Regex Pattern",
                         singleLine = true,
                     )
+                    if (regexError != null) {
+                        Text(
+                            text = "Invalid regex: $regexError",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
                     CleanM3TextField(
                         value = replacement,
                         onValueChange = { replacement = it },
@@ -1749,44 +1782,25 @@ private fun SelectablePill(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LoosePopoverOverlay(
     visible: Boolean,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit,
 ) {
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(),
-        exit = fadeOut(),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.65f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                )
-                .padding(horizontal = 24.dp, vertical = 48.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            AnimatedVisibility(
-                visible = visible,
-                enter = fadeIn() + slideInVertically { it / 6 },
-                exit = fadeOut() + slideOutVertically { it / 6 },
+    if (visible) {
+        ModalBottomSheet(onDismissRequest = onDismiss) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 560.dp)
-                        .verticalScroll(rememberScrollState()),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    content()
-                }
+                content()
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }
@@ -1804,9 +1818,8 @@ fun NovelOverviewHeader(
     topBarActions: @Composable RowScope.() -> Unit = {},
     coverClickAction: (() -> Unit)? = null,
 ) {
-    val coverFile = remember(localCoverPath) {
-        localCoverPath?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.isFile }
-    }
+    val cleanCoverPath = localCoverPath?.takeIf { it.isNotBlank() }
+    var coverFailed by remember(cleanCoverPath) { mutableStateOf(false) }
     val fallbackTint = remember(title) {
         when (abs(title.hashCode()) % 3) {
             0 -> Color(0xFF1A241C)
@@ -1816,11 +1829,12 @@ fun NovelOverviewHeader(
     }
 
     Box(modifier = modifier.fillMaxWidth()) {
-        if (coverFile != null) {
+        if (cleanCoverPath != null && !coverFailed) {
             AsyncImage(
-                model = coverFile,
+                model = File(cleanCoverPath),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                onError = { coverFailed = true },
                 modifier = Modifier
                     .matchParentSize()
                     .alpha(0.42f)
@@ -1847,7 +1861,7 @@ fun NovelOverviewHeader(
                     Brush.verticalGradient(
                         0.0f to Color.Black.copy(alpha = 0.30f),
                         0.65f to Color.Black.copy(alpha = 0.78f),
-                        1.0f to PitchBlack,
+                        1.0f to MaterialTheme.colorScheme.background,
                     ),
                 ),
         )

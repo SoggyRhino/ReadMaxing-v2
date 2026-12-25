@@ -160,6 +160,7 @@ private class ReaderFakeLibrary : ReadMaxingLibrary {
         simplifyHtml: Boolean,
         pipelineId: String?,
         startCursorImmediately: Boolean,
+        uploadToCloud: Boolean,
         onProgress: (TransferProgress) -> Unit,
     ) = ImportResult("n1", "n1::p1", "Dune", 10, false)
 

@@ -108,14 +108,24 @@ fun PairingScreen(
                 modifier = Modifier.size(40.dp),
             )
             Text(
-                text = "Connect to ReadMaxing Edge",
+                text = "Connect to ReadMaxing",
                 style = MaterialTheme.typography.headlineSmall,
             )
             Text(
-                text = "Enter your Cloudflare Worker URL and a one-time pairing code, or open a pairing QR link (readmaxing://pair).",
+                text = "Enter your server URL and a one-time pairing code, or open a pairing QR link (readmaxing://pair).",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            val trimmedUrl = state.serverUrl.trim()
+            val urlInvalid = trimmedUrl.isNotEmpty() &&
+                !trimmedUrl.startsWith("https://", ignoreCase = true) &&
+                !trimmedUrl.startsWith("http://", ignoreCase = true)
+            val canSubmit = !state.isSubmitting &&
+                state.serverUrl.isNotBlank() &&
+                !urlInvalid &&
+                state.pairingCode.isNotBlank() &&
+                state.deviceName.isNotBlank()
 
             OutlinedTextField(
                 value = state.serverUrl,
@@ -123,6 +133,12 @@ fun PairingScreen(
                 label = { Text("Server URL") },
                 placeholder = { Text("https://readmaxing.example.workers.dev") },
                 singleLine = true,
+                isError = urlInvalid,
+                supportingText = if (urlInvalid) {
+                    { Text("URL must start with https:// or http://") }
+                } else {
+                    null
+                },
                 enabled = !state.isSubmitting,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
@@ -154,6 +170,9 @@ fun PairingScreen(
                 keyboardOptions = KeyboardOptions(
                     imeAction = ImeAction.Done,
                 ),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                    onDone = { if (canSubmit) onSubmit() },
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
 
@@ -167,10 +186,7 @@ fun PairingScreen(
 
             Button(
                 onClick = onSubmit,
-                enabled = !state.isSubmitting &&
-                    state.serverUrl.isNotBlank() &&
-                    state.pairingCode.isNotBlank() &&
-                    state.deviceName.isNotBlank(),
+                enabled = canSubmit,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 if (state.isSubmitting) {

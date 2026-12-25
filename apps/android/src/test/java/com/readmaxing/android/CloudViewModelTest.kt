@@ -340,7 +340,7 @@ private class FakeCloudLibrary : ReadMaxingLibrary {
     override suspend fun ensureChapterAudioCached(instanceKey: String, chapterNumber: Int) =
         ChapterAudioItem(chapterNumber, null, false, false, null, null, 0L, null)
     override suspend fun saveAudioProgress(instanceKey: String, chapterNumber: Int, positionMs: Long) = Unit
-    override suspend fun importEpub(inputStream: InputStream, simplifyHtml: Boolean, pipelineId: String?, startCursorImmediately: Boolean, onProgress: (TransferProgress) -> Unit) =
+    override suspend fun importEpub(inputStream: InputStream, simplifyHtml: Boolean, pipelineId: String?, startCursorImmediately: Boolean, uploadToCloud: Boolean, onProgress: (TransferProgress) -> Unit) =
         ImportResult("n1", "n1::RAW", "Book", 1, false)
     override suspend fun createInstance(novelId: String, pipelineId: String?, startImmediately: Boolean, seekChapter: Int?) = "n1::RAW"
     override suspend fun createRegexStage(name: String, pattern: String, replacement: String, flags: String) = StageSummary("s1", StageType.REGEX, name)

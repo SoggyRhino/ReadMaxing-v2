@@ -214,6 +214,7 @@ private class FakeChatLibrary : ReadMaxingLibrary {
         simplifyHtml: Boolean,
         pipelineId: String?,
         startCursorImmediately: Boolean,
+        uploadToCloud: Boolean,
         onProgress: (TransferProgress) -> Unit,
     ) = ImportResult("n1", "n1::RAW", "Book", 1, false)
     override suspend fun createInstance(novelId: String, pipelineId: String?, startImmediately: Boolean, seekChapter: Int?) =

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,8 +32,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Chat
@@ -67,6 +70,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -128,10 +133,10 @@ fun HomeRoute(
     viewModel: HomeViewModel,
     cloudViewModel: CloudViewModel,
     onOpenSettings: () -> Unit,
-    onOpenInstance: (String) -> Unit,
+    onOpenInstance: (instanceKey: String, lastMode: ReadingMode) -> Unit,
     onOpenNovel: (String) -> Unit,
     onOpenImportEpub: () -> Unit,
-    onOpenCreateInstance: () -> Unit,
+    onOpenCreateInstance: (novelId: String?) -> Unit,
     onOpenCreatePipeline: () -> Unit,
     chatContent: @Composable () -> Unit = { ChatTabPage() },
     onOpenCreateStage: () -> Unit,
@@ -177,7 +182,10 @@ fun HomeRoute(
         cloudViewModel = cloudViewModel,
         onRefresh = { viewModel.refresh(showError = true) },
         onOpenSettings = onOpenSettings,
-        onOpenInstance = { key -> viewModel.openInstance(key, onOpenInstance) },
+        onOpenInstance = { key ->
+            val lastMode = state.instances.firstOrNull { it.instanceKey == key }?.lastMode ?: ReadingMode.TEXT
+            viewModel.openInstance(key) { onOpenInstance(it, lastMode) }
+        },
         onOpenNovel = onOpenNovel,
         onOpenImportEpub = onOpenImportEpub,
         onOpenCreateInstance = onOpenCreateInstance,
@@ -198,6 +206,7 @@ fun HomeRoute(
         onStopCursor = viewModel::stopCursor,
         onRemoveInstance = viewModel::removeInstance,
         onDeleteNovelFromServer = viewModel::deleteNovelFromServer,
+        onCancelTransfer = viewModel::cancelTransfer,
         onConsumeMessage = viewModel::consumeMessage,
         chatContent = chatContent,
     )
@@ -214,7 +223,7 @@ fun HomeScreen(
     onOpenInstance: (String) -> Unit,
     onOpenNovel: (String) -> Unit = {},
     onOpenImportEpub: () -> Unit,
-    onOpenCreateInstance: () -> Unit,
+    onOpenCreateInstance: (novelId: String?) -> Unit,
     onOpenCreatePipeline: () -> Unit,
     onOpenCreateStage: () -> Unit = {},
     onExportInstance: (InstanceSummary) -> Unit,
@@ -223,6 +232,7 @@ fun HomeScreen(
     onStopCursor: (String) -> Unit,
     onRemoveInstance: (instanceKey: String, deleteEdgeCursor: Boolean) -> Unit,
     onDeleteNovelFromServer: (novelId: String) -> Unit,
+    onCancelTransfer: () -> Unit = {},
     onConsumeMessage: () -> Unit,
     chatContent: @Composable () -> Unit = { ChatTabPage() },
 ) {
@@ -289,21 +299,17 @@ fun HomeScreen(
         }
     }
 
-    val blurModifier = if (showAddMenu && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier.blur(6.dp)
-    } else {
-        Modifier
-    }
+    val useNavRail = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp >= 600
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            containerColor = PitchBlack,
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 when (activeTab) {
                     HomeTab.LIBRARY -> {
                         if (isSearching) {
                             TopAppBar(
-                                colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                                 navigationIcon = {
                                     IconButton(
                                         onClick = {
@@ -344,7 +350,7 @@ fun HomeScreen(
                             )
                         } else {
                             TopAppBar(
-                                colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                                 title = {
                                     Text(
                                         text = "ReadMaxing",
@@ -355,6 +361,9 @@ fun HomeScreen(
                                     IconButton(onClick = { isSearching = true }) {
                                         Icon(Icons.Default.Search, contentDescription = "Search novels")
                                     }
+                                    IconButton(onClick = onOpenSettings) {
+                                        Icon(Icons.Outlined.Settings, contentDescription = "Settings")
+                                    }
                                 },
                             )
                         }
@@ -362,7 +371,7 @@ fun HomeScreen(
 
                     HomeTab.CLOUD -> {
                         TopAppBar(
-                            colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                             title = { Text("Cloud", fontWeight = FontWeight.Bold) },
                             actions = {
                                 if (cloudViewModel != null) {
@@ -372,6 +381,9 @@ fun HomeScreen(
                                         onOpenTokens = { cloudViewModel.openTokensSheet(prefillWorkerPair = false) },
                                         onRefresh = { cloudViewModel.refresh(forceUsageRefresh = true) },
                                     )
+                                }
+                                IconButton(onClick = onOpenSettings) {
+                                    Icon(Icons.Outlined.Settings, contentDescription = "Settings")
                                 }
                             },
                         )
@@ -383,35 +395,33 @@ fun HomeScreen(
                 }
             },
             bottomBar = {
-                HomeBottomBar(
-                    activeTab = activeTab,
-                    onLibraryClick = {
-                        showAddMenu = false
-                        if (activeTab == HomeTab.LIBRARY) {
-                            if (isSearching) {
-                                isSearching = false
-                                searchQuery = ""
+                if (!useNavRail) {
+                    HomeBottomBar(
+                        activeTab = activeTab,
+                        onLibraryClick = {
+                            showAddMenu = false
+                            if (activeTab == HomeTab.LIBRARY) {
+                                if (isSearching) {
+                                    isSearching = false
+                                    searchQuery = ""
+                                }
+                                coroutineScope.launch { listState.animateScrollToItem(0) }
+                            } else {
+                                activeTab = HomeTab.LIBRARY
                             }
-                            coroutineScope.launch { listState.animateScrollToItem(0) }
-                        } else {
-                            activeTab = HomeTab.LIBRARY
-                        }
-                    },
-                    onCloudClick = {
-                        showAddMenu = false
-                        isSearching = false
-                        activeTab = HomeTab.CLOUD
-                    },
-                    onChatClick = {
-                        showAddMenu = false
-                        isSearching = false
-                        activeTab = HomeTab.CHAT
-                    },
-                    onSettingsClick = {
-                        showAddMenu = false
-                        onOpenSettings()
-                    },
-                )
+                        },
+                        onCloudClick = {
+                            showAddMenu = false
+                            isSearching = false
+                            activeTab = HomeTab.CLOUD
+                        },
+                        onChatClick = {
+                            showAddMenu = false
+                            isSearching = false
+                            activeTab = HomeTab.CHAT
+                        },
+                    )
+                }
             },
             floatingActionButton = {
                 if (activeTab == HomeTab.LIBRARY) {
@@ -441,7 +451,7 @@ fun HomeScreen(
                                     icon = Icons.Outlined.CloudDownload,
                                     onClick = {
                                         showAddMenu = false
-                                        onOpenCreateInstance()
+                                        onOpenCreateInstance(null)
                                     },
                                 )
                                 FabMenuPill(
@@ -470,20 +480,68 @@ fun HomeScreen(
             },
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         ) { innerPadding ->
-            Box(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(blurModifier)
-                        .padding(innerPadding),
-                ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+            ) {
+                if (useNavRail) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ) {
+                        NavigationRailItem(
+                            selected = activeTab == HomeTab.LIBRARY,
+                            onClick = {
+                                showAddMenu = false
+                                if (activeTab == HomeTab.LIBRARY) {
+                                    if (isSearching) {
+                                        isSearching = false
+                                        searchQuery = ""
+                                    }
+                                    coroutineScope.launch { listState.animateScrollToItem(0) }
+                                } else {
+                                    activeTab = HomeTab.LIBRARY
+                                }
+                            },
+                            icon = {
+                                Icon(Icons.AutoMirrored.Outlined.LibraryBooks, contentDescription = null)
+                            },
+                            label = { Text("Library") },
+                        )
+                        NavigationRailItem(
+                            selected = activeTab == HomeTab.CLOUD,
+                            onClick = {
+                                showAddMenu = false
+                                isSearching = false
+                                activeTab = HomeTab.CLOUD
+                            },
+                            icon = {
+                                Icon(Icons.Outlined.Cloud, contentDescription = null)
+                            },
+                            label = { Text("Cloud") },
+                        )
+                        NavigationRailItem(
+                            selected = activeTab == HomeTab.CHAT,
+                            onClick = {
+                                showAddMenu = false
+                                isSearching = false
+                                activeTab = HomeTab.CHAT
+                            },
+                            icon = {
+                                Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = null)
+                            },
+                            label = { Text("Chat") },
+                        )
+                    }
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                     when (activeTab) {
                         HomeTab.LIBRARY -> {
                             Column(modifier = Modifier.fillMaxSize()) {
                                 PrimaryTabRow(
                                     selectedTabIndex = libraryPagerState.currentPage,
-                                    containerColor = PitchBlack,
-                                    divider = { HorizontalDivider(color = SubtleDivider) },
+                                    containerColor = MaterialTheme.colorScheme.background,
+                                    divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) },
                                 ) {
                                     Tab(
                                         selected = libraryPagerState.currentPage == 0,
@@ -592,7 +650,7 @@ fun HomeScreen(
                                                             }
                                                         }
                                                         HorizontalDivider(
-                                                            color = SubtleDivider,
+                                                            color = MaterialTheme.colorScheme.outlineVariant,
                                                             modifier = Modifier.padding(horizontal = 16.dp),
                                                         )
                                                     }
@@ -610,7 +668,7 @@ fun HomeScreen(
                                                     isSearchFiltered = searchQuery.isNotBlank(),
                                                     hasServerNovels = state.novels.isNotEmpty(),
                                                     onImportEpub = onOpenImportEpub,
-                                                    onAddFromServer = onOpenCreateInstance,
+                                                    onAddFromServer = { onOpenCreateInstance(null) },
                                                     onRefresh = onRefresh,
                                                 )
                                             } else {
@@ -629,7 +687,7 @@ fun HomeScreen(
                                                             onLongClick = { actionSheetTarget = instance },
                                                         )
                                                         HorizontalDivider(
-                                                            color = SubtleDivider,
+                                                            color = MaterialTheme.colorScheme.outlineVariant,
                                                             modifier = Modifier.padding(horizontal = 16.dp),
                                                         )
                                                     }
@@ -653,7 +711,6 @@ fun HomeScreen(
                                 )
                             }
                         }
-
                         HomeTab.CHAT -> {
                             chatContent()
                         }
@@ -712,7 +769,7 @@ fun HomeScreen(
                 if (!longPressed.isRaw) {
                     if (longPressed.status == InstanceStatus.ACTIVE) {
                         ListItem(
-                            headlineContent = { Text("Stop Processing") },
+                            headlineContent = { Text("Pause processing") },
                             leadingContent = { Icon(Icons.Outlined.PauseCircleOutline, contentDescription = null) },
                             modifier = Modifier.clickable {
                                 actionSheetTarget = null
@@ -722,7 +779,7 @@ fun HomeScreen(
                     } else {
                         ListItem(
                             headlineContent = {
-                                Text(if (longPressed.cursorId == null) "Re-create Cursor" else "Start Processing")
+                                Text(if (longPressed.cursorId == null) "Resume processing" else "Start processing")
                             },
                             leadingContent = { Icon(Icons.Outlined.PlayCircleOutline, contentDescription = null) },
                             modifier = Modifier.clickable {
@@ -734,7 +791,7 @@ fun HomeScreen(
                 }
                 HorizontalDivider()
                 ListItem(
-                    headlineContent = { Text("Remove Instance") },
+                    headlineContent = { Text("Remove from library") },
                     leadingContent = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null) },
                     modifier = Modifier.clickable {
                         actionSheetTarget = null
@@ -743,7 +800,7 @@ fun HomeScreen(
                 )
                 ListItem(
                     headlineContent = {
-                        Text("Delete Novel on Server", color = MaterialTheme.colorScheme.error)
+                        Text("Delete novel permanently", color = MaterialTheme.colorScheme.error)
                     },
                     leadingContent = {
                         Icon(
@@ -777,10 +834,10 @@ fun HomeScreen(
     if (pendingDeleteNovel != null) {
         AlertDialog(
             onDismissRequest = { deleteNovelTarget = null },
-            title = { Text("Delete novel on server?") },
+            title = { Text("Delete novel permanently?") },
             text = {
                 Text(
-                    "This permanently deletes \"${pendingDeleteNovel.novelTitle}\", all its chapters, cursors, and R2 audio from Cloudflare Edge and this device.",
+                    "This permanently deletes \"${pendingDeleteNovel.novelTitle}\", all its chapters, and generated audio from your cloud library and this device.",
                 )
             },
             confirmButton = {
@@ -820,6 +877,11 @@ fun HomeScreen(
                 }
             },
             confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = onCancelTransfer) {
+                    Text("Cancel")
+                }
+            },
         )
     }
 }
@@ -897,7 +959,6 @@ private fun HomeBottomBar(
     onLibraryClick: () -> Unit,
     onCloudClick: () -> Unit,
     onChatClick: () -> Unit,
-    onSettingsClick: () -> Unit,
 ) {
     val itemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = MaterialTheme.colorScheme.primary,
@@ -908,7 +969,7 @@ private fun HomeBottomBar(
     )
 
     Column {
-        HorizontalDivider(color = SubtleDivider)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         NavigationBar(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             tonalElevation = 0.dp,
@@ -949,18 +1010,6 @@ private fun HomeBottomBar(
                 label = { Text("Chat") },
                 colors = itemColors,
             )
-            NavigationBarItem(
-                selected = false,
-                onClick = onSettingsClick,
-                icon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = null,
-                    )
-                },
-                label = { Text("Settings") },
-                colors = itemColors,
-            )
         }
     }
 }
@@ -996,7 +1045,7 @@ private fun EmptyLibraryState(
             )
             if (!isSearchFiltered) {
                 Text(
-                    text = "Import an EPUB from your device or attach an existing Cloudflare Edge novel to a pipeline.",
+                    text = "Import an EPUB from your device or add a novel from your cloud library to a pipeline.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -1036,13 +1085,23 @@ private fun RemoveInstanceDialog(
                     "Remove \"${instance.novelTitle}\" (${instance.displayPipelineName}) and its locally cached chapters from this device?",
                 )
                 if (instance.cursorId != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = deleteEdgeCursor,
+                                role = Role.Checkbox,
+                                onValueChange = { deleteEdgeCursor = it },
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Checkbox(
                             checked = deleteEdgeCursor,
-                            onCheckedChange = { deleteEdgeCursor = it },
+                            onCheckedChange = null,
                         )
                         Text(
-                            text = "Also delete processing cursor on Cloudflare Edge",
+                            text = "Also cancel processing job in the cloud",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
