@@ -140,7 +140,7 @@ fun OpenInstanceScreen(
     onStopCursor: () -> Unit,
 ) {
     Scaffold(
-        containerColor = PitchBlack,
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             if (instance == null) {
                 TopAppBar(

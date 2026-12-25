@@ -1,3 +1,5 @@
 <resources>
-    <style name="Theme.ReadMaxing" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.ReadMaxing" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
+    </style>
 </resources>

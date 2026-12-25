@@ -264,7 +264,7 @@ fun AudioPlayerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(PitchBlack),
+            .background(MaterialTheme.colorScheme.background),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -381,10 +381,10 @@ private fun AudioTocPage(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(PitchBlack),
+            .background(MaterialTheme.colorScheme.background),
     ) {
         TopAppBar(
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             navigationIcon = {
                 IconButton(onClick = onNavigateBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -392,7 +392,7 @@ private fun AudioTocPage(
             },
             title = { Text("Chapters", fontWeight = FontWeight.SemiBold) },
         )
-        HorizontalDivider(color = SubtleDivider)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         if (chapters.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
@@ -443,11 +443,11 @@ private fun AudioTocPage(
                                 containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
                             )
                         } else {
-                            ListItemDefaults.colors(containerColor = PitchBlack)
+                            ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
                         },
                         modifier = Modifier.clickable { onSelectChapter(ch.chapterNumber) },
                     )
-                    HorizontalDivider(color = SubtleDivider)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         }
@@ -488,7 +488,7 @@ private fun AudioNowPlayingPage(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(PitchBlack),
+            .background(MaterialTheme.colorScheme.background),
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
         item(key = "hero_player") {
@@ -524,7 +524,7 @@ private fun AudioNowPlayingPage(
                             Brush.verticalGradient(
                                 0.0f to Color.Black.copy(alpha = 0.25f),
                                 0.65f to Color.Black.copy(alpha = 0.78f),
-                                1.0f to PitchBlack,
+                                1.0f to MaterialTheme.colorScheme.background,
                             ),
                         ),
                 )

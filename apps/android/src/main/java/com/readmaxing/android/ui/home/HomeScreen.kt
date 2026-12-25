@@ -278,13 +278,13 @@ fun HomeScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            containerColor = PitchBlack,
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 when (activeTab) {
                     HomeTab.LIBRARY -> {
                         if (isSearching) {
                             TopAppBar(
-                                colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                                 navigationIcon = {
                                     IconButton(
                                         onClick = {
@@ -325,7 +325,7 @@ fun HomeScreen(
                             )
                         } else {
                             TopAppBar(
-                                colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                                 title = {
                                     Text(
                                         text = "ReadMaxing",
@@ -343,14 +343,14 @@ fun HomeScreen(
 
                     HomeTab.CLOUD -> {
                         TopAppBar(
-                            colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                             title = { Text("Cloud", fontWeight = FontWeight.Bold) },
                         )
                     }
 
                     HomeTab.CHAT -> {
                         TopAppBar(
-                            colors = TopAppBarDefaults.topAppBarColors(containerColor = PitchBlack),
+                            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                             title = { Text("Chat", fontWeight = FontWeight.Bold) },
                         )
                     }
@@ -456,8 +456,8 @@ fun HomeScreen(
                             Column(modifier = Modifier.fillMaxSize()) {
                                 PrimaryTabRow(
                                     selectedTabIndex = libraryPagerState.currentPage,
-                                    containerColor = PitchBlack,
-                                    divider = { HorizontalDivider(color = SubtleDivider) },
+                                    containerColor = MaterialTheme.colorScheme.background,
+                                    divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) },
                                 ) {
                                     Tab(
                                         selected = libraryPagerState.currentPage == 0,
@@ -566,7 +566,7 @@ fun HomeScreen(
                                                             }
                                                         }
                                                         HorizontalDivider(
-                                                            color = SubtleDivider,
+                                                            color = MaterialTheme.colorScheme.outlineVariant,
                                                             modifier = Modifier.padding(horizontal = 16.dp),
                                                         )
                                                     }
@@ -603,7 +603,7 @@ fun HomeScreen(
                                                             onLongClick = { actionSheetTarget = instance },
                                                         )
                                                         HorizontalDivider(
-                                                            color = SubtleDivider,
+                                                            color = MaterialTheme.colorScheme.outlineVariant,
                                                             modifier = Modifier.padding(horizontal = 16.dp),
                                                         )
                                                     }
@@ -924,7 +924,7 @@ private fun HomeBottomBar(
     )
 
     Column {
-        HorizontalDivider(color = SubtleDivider)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         NavigationBar(
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             tonalElevation = 0.dp,

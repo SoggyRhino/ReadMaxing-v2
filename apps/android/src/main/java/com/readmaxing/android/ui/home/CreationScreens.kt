@@ -178,7 +178,7 @@ fun ImportEpubRoute(
                         .navigationBarsPadding()
                         .imePadding(),
                 ) {
-                    HorizontalDivider(color = SubtleDivider)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -348,7 +348,7 @@ fun ImportEpubRoute(
                         Switch(checked = uploadToCloud, onCheckedChange = { uploadToCloud = it })
                     }
                     HorizontalDivider(
-                        color = SubtleDivider,
+                        color = MaterialTheme.colorScheme.outlineVariant,
                         modifier = Modifier.padding(horizontal = 16.dp),
                     )
                     Row(
@@ -449,7 +449,7 @@ fun CreateInstanceRoute(
                             .navigationBarsPadding()
                             .imePadding(),
                     ) {
-                        HorizontalDivider(color = SubtleDivider)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -867,7 +867,7 @@ fun CreatePipelineWizardRoute(
                             .navigationBarsPadding()
                             .imePadding(),
                     ) {
-                        HorizontalDivider(color = SubtleDivider)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -916,7 +916,7 @@ fun CreatePipelineWizardRoute(
                 )
 
                 HorizontalDivider(
-                    color = SubtleDivider,
+                    color = MaterialTheme.colorScheme.outlineVariant,
                     modifier = Modifier.padding(vertical = 4.dp),
                 )
 
@@ -1279,7 +1279,7 @@ fun CreateStageRoute(
                         .navigationBarsPadding()
                         .imePadding(),
                 ) {
-                    HorizontalDivider(color = SubtleDivider)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

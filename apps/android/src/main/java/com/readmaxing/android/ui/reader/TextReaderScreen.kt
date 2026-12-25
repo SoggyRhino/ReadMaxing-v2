@@ -170,7 +170,7 @@ fun TextReaderScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(PitchBlack),
+            .background(MaterialTheme.colorScheme.background),
     ) {
         HorizontalPager(
             state = pagerState,
@@ -241,7 +241,7 @@ fun TextReaderScreen(
         ) {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Black.copy(alpha = 0.88f),
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                 ),
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
@@ -336,7 +336,7 @@ fun TextReaderScreen(
                     }
 
                     if (expandSettingsShelf) {
-                        HorizontalDivider(color = SubtleDivider)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
 
                     Row(
@@ -594,7 +594,7 @@ private fun TableOfContentsPage(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         )
-        HorizontalDivider(color = SubtleDivider)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         if (displayChapters.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -654,11 +654,11 @@ private fun TableOfContentsPage(
                                     containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
                                 )
                             } else {
-                                ListItemDefaults.colors(containerColor = PitchBlack)
+                                ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
                             },
                             modifier = Modifier.clickable { onSelectChapter(ch.chapterNumber) },
                         )
-                        HorizontalDivider(color = SubtleDivider)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
 
