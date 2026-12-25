@@ -31,6 +31,7 @@ class SimpleRunner:
         visibility_timeout_ms: int = 300_000,
         max_attempts: int = 3,
         retry_delay_s: int = 30,
+        pipeline_cache_ttl_s: float = 60.0,
     ) -> None:
         self.client = client
         self.model_manager = model_manager if model_manager is not None else ModelManager()
@@ -41,15 +42,19 @@ class SimpleRunner:
         self.visibility_timeout_ms = visibility_timeout_ms
         self.max_attempts = max_attempts
         self.retry_delay_s = retry_delay_s
-        self._pipelines: dict[str, Pipeline] = {}
+        self.pipeline_cache_ttl_s = pipeline_cache_ttl_s
+        self._pipelines: dict[str, tuple[float, Pipeline]] = {}
 
     def _get_pipeline(self, pipeline_id: str) -> Pipeline:
+        now = time.monotonic()
         cached = self._pipelines.get(pipeline_id)
-        if cached is not None:
-            return cached
+        if cached is not None and self.pipeline_cache_ttl_s > 0:
+            cached_at, pipeline = cached
+            if (now - cached_at) < self.pipeline_cache_ttl_s:
+                return pipeline
         data = self.client.get_pipeline(pipeline_id)
         pipeline = Pipeline.from_api(data)
-        self._pipelines[pipeline_id] = pipeline
+        self._pipelines[pipeline_id] = (now, pipeline)
         return pipeline
 
     def _notify_heartbeat(self) -> None:

@@ -1,6 +1,10 @@
+import ipaddress
 import logging
+import math
 from pathlib import Path
+import socket
 from typing import Any
+import urllib.parse
 import urllib.request
 from stages.models.model import TTSModel
 
@@ -17,13 +21,74 @@ KOKORO_RELEASE_BASE = (
 KOKORO_DEFAULT_MODEL_URL = f"{KOKORO_RELEASE_BASE}/kokoro-v1.0.onnx"
 KOKORO_DEFAULT_VOICES_URL = f"{KOKORO_RELEASE_BASE}/voices-v1.0.bin"
 
+ALLOWED_DOWNLOAD_HOSTS: frozenset[str] = frozenset(
+    {
+        "github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "huggingface.co",
+        "cdn-lfs.huggingface.co",
+        "cdn-lfs-us-1.huggingface.co",
+    },
+)
+
+
+def _is_public_ip(addr: str) -> bool:
+    ip = ipaddress.ip_address(addr)
+    return not (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def _validate_download_url(url: str) -> str:
+    parsed = urllib.parse.urlparse(url.strip())
+    if parsed.scheme.lower() != "https":
+        raise ValueError(f"Only https:// URLs are allowed for Kokoro downloads, got '{url}'")
+    hostname = (parsed.hostname or "").lower()
+    if not hostname or hostname not in ALLOWED_DOWNLOAD_HOSTS:
+        raise ValueError(
+            f"Host '{hostname or '<empty>'}' is not in the Kokoro download allowlist",
+        )
+    try:
+        infos = socket.getaddrinfo(hostname, parsed.port or 443, type=socket.SOCK_STREAM)
+    except OSError:
+        infos = []
+    for info in infos:
+        addr = info[4][0]
+        if not _is_public_ip(addr):
+            raise ValueError(
+                f"Download host '{hostname}' resolved to disallowed IP address '{addr}'",
+            )
+    return url.strip()
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(  # type: ignore[override]
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        _validate_download_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
 
 def _download_file(url: str, dest: Path) -> None:
+    safe_url = _validate_download_url(url)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
-    logger.info("Downloading %s -> %s", url, dest)
+    logger.info("Downloading %s -> %s", safe_url, dest)
+    opener = urllib.request.build_opener(_SafeRedirectHandler())
     try:
-        with urllib.request.urlopen(url, timeout=300) as resp, open(tmp, "wb") as out:
+        with opener.open(safe_url, timeout=300) as resp, open(tmp, "wb") as out:
             while True:
                 buf = resp.read(1024 * 1024)
                 if not buf:
@@ -34,6 +99,17 @@ def _download_file(url: str, dest: Path) -> None:
         if tmp.exists():
             tmp.unlink(missing_ok=True)
         raise
+
+
+def _resolve_contained_path(raw_path: str, models_dir: Path, label: str) -> Path:
+    models_root = models_dir.resolve()
+    candidate = Path(raw_path).expanduser()
+    resolved = candidate.resolve() if candidate.is_absolute() else (models_root / candidate).resolve()
+    if not resolved.is_relative_to(models_root):
+        raise ValueError(
+            f"Kokoro {label} path '{raw_path}' escapes models directory {models_root}",
+        )
+    return resolved
 
 
 class KokoroModel(TTSModel):
@@ -49,18 +125,18 @@ class KokoroModel(TTSModel):
     def _resolve_model_paths(self, config: dict[str, Any]) -> tuple[Path, Path]:
         raw_model = config.get("model_path")
         if isinstance(raw_model, str) and raw_model.strip():
-            model_path = Path(raw_model.strip()).expanduser().resolve()
+            model_path = _resolve_contained_path(raw_model.strip(), self.models_dir, "model_path")
         else:
             filename = (
                 self.model_name
                 if self.model_name.endswith(".onnx")
                 else f"{self.model_name}.onnx"
             )
-            model_path = (self.models_dir / filename).resolve()
+            model_path = _resolve_contained_path(filename, self.models_dir, "model_name")
 
         raw_voices = config.get("voices_path")
         if isinstance(raw_voices, str) and raw_voices.strip():
-            voices_path = Path(raw_voices.strip()).expanduser().resolve()
+            voices_path = _resolve_contained_path(raw_voices.strip(), self.models_dir, "voices_path")
         else:
             primary = (self.models_dir / "voices-v1.0.bin").resolve()
             fallback = (self.models_dir / "voices.bin").resolve()
@@ -118,8 +194,8 @@ class KokoroModel(TTSModel):
             speed = float(raw_speed)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Invalid Kokoro speed '{raw_speed}'") from exc
-        if speed <= 0.0 or speed > 4.0:
-            raise ValueError(f"Kokoro speed must be in (0.0, 4.0], got {speed}")
+        if not math.isfinite(speed) or speed <= 0.0 or speed > 4.0:
+            raise ValueError(f"Kokoro speed must be a finite number in (0.0, 4.0], got {speed}")
         return {"voice": voice, "lang": lang, "speed": speed}
 
     def _synthesize_chunk(self, text: str, state: Any) -> tuple[Any, int]:

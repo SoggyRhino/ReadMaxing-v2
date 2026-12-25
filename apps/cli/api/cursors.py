@@ -1,5 +1,4 @@
-import urllib.parse
-from api.client import EdgeClient
+from api.client import EdgeClient, quote_segment
 from typing import Any
 
 CURSOR_STATUSES: tuple[str, ...] = ("ACTIVE", "PENDING", "STOPPED", "COMPLETED")
@@ -17,8 +16,7 @@ def list_cursors(client: EdgeClient) -> dict[str, Any]:
 
 
 def get_cursor(client: EdgeClient, cursor_id: str) -> dict[str, Any]:
-    encoded_id = urllib.parse.quote(cursor_id, safe="")
-    return client.get(f"/cursors/{encoded_id}")
+    return client.get(f"/cursors/{quote_segment(cursor_id)}")
 
 
 def create_cursor(
@@ -77,13 +75,11 @@ def update_cursor(
         payload["window_size"] = window_size
     if trigger is not _UNSET:
         payload["trigger"] = trigger
-    encoded_id = urllib.parse.quote(cursor_id, safe="")
-    return client.patch(f"/cursors/{encoded_id}", payload)
+    return client.patch(f"/cursors/{quote_segment(cursor_id)}", payload)
 
 
 def delete_cursor(client: EdgeClient, cursor_id: str) -> dict[str, Any]:
-    encoded_id = urllib.parse.quote(cursor_id, safe="")
-    return client.delete(f"/cursors/{encoded_id}")
+    return client.delete(f"/cursors/{quote_segment(cursor_id)}")
 
 
 def trigger_feeder(client: EdgeClient) -> dict[str, Any]:

@@ -52,18 +52,12 @@ def list_stages(
     return client.get(path, params={"page": page, "limit": limit})
 
 
-def list_all_stages(client: EdgeClient) -> list[dict[str, Any]]:
-    stages: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        data = list_stages(client, page=page, limit=100)
-        batch = data.get("stages") or []
-        stages.extend(s for s in batch if isinstance(s, dict))
-        pagination = data.get("pagination") or {}
-        if not pagination.get("has_next") or not batch:
-            break
-        page += 1
-    return stages
+def list_all_stages(client: EdgeClient, *, max_pages: int = 1000) -> list[dict[str, Any]]:
+    return [
+        s
+        for s in client.paginate("/stages", items_key="stages", limit=100, max_pages=max_pages)
+        if isinstance(s, dict)
+    ]
 
 
 def create_regex_stage(

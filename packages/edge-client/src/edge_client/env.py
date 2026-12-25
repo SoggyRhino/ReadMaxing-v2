@@ -57,7 +57,12 @@ def set_env_value(
 
     target.parent.mkdir(parents=True, exist_ok=True)
     if not target.exists():
-        target.write_text("", encoding="utf-8")
+        fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.close(fd)
 
     set_key(str(target), key, value, quote_mode="auto")
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
     return target

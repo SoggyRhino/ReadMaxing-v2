@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 import json
 from pathlib import Path
+import random
 import time
 from typing import Any
 import urllib.parse
@@ -17,6 +18,28 @@ DEFAULT_USER_AGENT = "readmaxing-edge-client/0.1"
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_MAX_RETRIES = 2
 DEFAULT_MAX_RETRY_AFTER = 60.0
+DEFAULT_MAX_PAGES = 1000
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _validate_base_url(raw_url: str, *, allow_insecure_http: bool) -> str:
+    clean_url = raw_url.strip().rstrip("/")
+    if not clean_url:
+        raise EdgeConfigError("WORKER_URL is required")
+    parsed = urllib.parse.urlparse(clean_url)
+    scheme = parsed.scheme.lower()
+    if scheme not in ("https", "http") or not parsed.hostname:
+        raise EdgeConfigError(
+            f"WORKER_URL must be an http:// or https:// URL, got '{clean_url}'",
+        )
+    if scheme == "http":
+        hostname = parsed.hostname.lower()
+        if hostname not in _LOOPBACK_HOSTS and not allow_insecure_http:
+            raise EdgeConfigError(
+                f"Refusing insecure http:// WORKER_URL '{clean_url}'. "
+                "Use https:// or pass allow_insecure_http=True for local development.",
+            )
+    return clean_url
 
 
 def quote_segment(value: str | int) -> str:
@@ -69,12 +92,12 @@ class EdgeClient:
         user_agent: str = DEFAULT_USER_AGENT,
         max_retries: int = DEFAULT_MAX_RETRIES,
         max_retry_after: float = DEFAULT_MAX_RETRY_AFTER,
+        allow_insecure_http: bool = False,
+        follow_redirects: bool = False,
         sleep_fn: Callable[[float], None] = time.sleep,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        clean_url = base_url.strip().rstrip("/")
-        if not clean_url:
-            raise EdgeConfigError("WORKER_URL is required")
+        clean_url = _validate_base_url(base_url, allow_insecure_http=allow_insecure_http)
         clean_token = token.strip() if token else None
 
         self.base_url = clean_url
@@ -87,7 +110,7 @@ class EdgeClient:
         self._client = httpx.Client(
             timeout=timeout,
             transport=transport,
-            follow_redirects=True,
+            follow_redirects=follow_redirects,
         )
 
     def __enter__(self) -> "EdgeClient":
@@ -180,7 +203,11 @@ class EdgeClient:
         if response.status_code != 429 or attempt >= self.max_retries:
             return None
         parsed = _parse_retry_after(response.headers.get("Retry-After"))
-        delay = parsed if parsed is not None else float(2**attempt)
+        if parsed is not None:
+            delay = parsed
+        else:
+            # Apply jitter only to fallback exponential backoff so explicit Retry-After is respected.
+            delay = float(2**attempt) * (0.5 + 0.5 * random.random())
         return min(delay, self.max_retry_after)
 
     def _raise_for_error_response(self, target_url: str, response: httpx.Response) -> None:
@@ -460,18 +487,27 @@ class EdgeClient:
         items_key: str = "items",
         limit: int = 100,
         start_page: int = 1,
+        max_pages: int = DEFAULT_MAX_PAGES,
         timeout: float | None = None,
     ) -> Iterator[Any]:
         """Yield items across all pages from a paginated Edge API endpoint."""
         page = start_page
+        pages_fetched = 0
         base_params = dict(params or {})
         while True:
             page_params = {**base_params, "page": page, "limit": limit}
             body = self.get(path, params=page_params, timeout=timeout)
+            pages_fetched += 1
             items = body.get(items_key)
-            if isinstance(items, list):
-                yield from items
+            if not isinstance(items, list) or not items:
+                break
+            yield from items
             pagination = body.get("pagination")
             if not isinstance(pagination, dict) or not pagination.get("has_next"):
                 break
+            if pages_fetched >= max_pages:
+                raise EdgeApiError(
+                    self.url(path, page_params),
+                    f"Pagination exceeded max_pages ({max_pages})",
+                )
             page += 1

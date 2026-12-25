@@ -1,5 +1,4 @@
-import urllib.parse
-from api.client import EdgeClient
+from api.client import EdgeClient, quote_segment
 from typing import Any
 
 
@@ -30,5 +29,4 @@ def list_pipelines(
 
 
 def get_pipeline(client: EdgeClient, pipeline_id: str) -> dict[str, Any]:
-    encoded_id = urllib.parse.quote(pipeline_id, safe="")
-    return client.get(f"/pipelines/{encoded_id}")
+    return client.get(f"/pipelines/{quote_segment(pipeline_id)}")

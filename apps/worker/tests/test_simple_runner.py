@@ -311,6 +311,23 @@ class TestSimpleRunner(unittest.TestCase):
         self.assertEqual(state, "IDLE")
         self.assertIsNone(job)
 
+    def test_pipeline_cache_expires_after_ttl(self) -> None:
+        from unittest import mock
+
+        client = FakeWorkerClient(
+            pulled_batches=[[self._msg(1)], [self._msg(2)]],
+            pipelines={"pipe-1": {"id": "pipe-1", "name": "Cached", "steps": []}},
+            chapters={
+                ("novel-1", 1): {"chapter_title": "Ch 1", "raw_content": "a"},
+                ("novel-1", 2): {"chapter_title": "Ch 2", "raw_content": "b"},
+            },
+        )
+        runner = SimpleRunner(client, pipeline_cache_ttl_s=10.0)  # type: ignore[arg-type]
+        with mock.patch("simple_runner.time.monotonic", side_effect=[100.0, 100.0, 100.0, 111.0, 111.0, 111.0]):
+            self.assertEqual(runner.run_once(), RunOutcome.COMPLETED)
+            self.assertEqual(runner.run_once(), RunOutcome.COMPLETED)
+        self.assertEqual(client.pipeline_fetches, ["pipe-1", "pipe-1"])
+
 
 if __name__ == "__main__":
     unittest.main()

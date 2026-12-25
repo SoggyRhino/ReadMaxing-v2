@@ -202,3 +202,74 @@ def test_paginate_iterates_all_pages_and_handles_empty() -> None:
 
         empty_items = list(client.paginate("/empty"))
         assert empty_items == []
+
+
+def test_base_url_scheme_and_insecure_http_validation() -> None:
+    from edge_client import EdgeConfigError
+
+    for bad_url in ("file:///etc/passwd", "ftp://edge.example.com", "edge.example.com"):
+        with pytest.raises(EdgeConfigError):
+            EdgeClient(bad_url)
+
+    with pytest.raises(EdgeConfigError, match="insecure http://"):
+        EdgeClient("http://edge.example.com", "tok")
+
+    with EdgeClient("http://localhost:8787", "tok") as client:
+        assert client.base_url == "http://localhost:8787"
+    with EdgeClient("http://127.0.0.1:8787", "tok") as client:
+        assert client.base_url == "http://127.0.0.1:8787"
+    with EdgeClient("http://edge.example.com", "tok", allow_insecure_http=True) as client:
+        assert client.base_url == "http://edge.example.com"
+
+
+def test_redirects_not_followed_by_default() -> None:
+    seen_hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_hosts.append(request.url.host)
+        if request.url.path == "/redir":
+            return httpx.Response(302, headers={"Location": "https://evil.example.com/steal"})
+        return httpx.Response(200, json={"ok": True})
+
+    with EdgeClient("https://edge.example.com", "secret", transport=httpx.MockTransport(handler)) as client:
+        status, _ = client.request("GET", "/redir")
+        assert status == 302
+    assert seen_hosts == ["edge.example.com"]
+
+
+def test_paginate_stops_on_empty_page_and_enforces_max_pages() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/empty-next":
+            return httpx.Response(
+                200,
+                json={"items": [], "pagination": {"has_next": True}},
+            )
+        return httpx.Response(
+            200,
+            json={"items": [{"id": request.url.params.get("page")}], "pagination": {"has_next": True}},
+        )
+
+    with EdgeClient("https://edge.example.com", "tok", transport=httpx.MockTransport(handler)) as client:
+        assert list(client.paginate("/empty-next")) == []
+        with pytest.raises(EdgeApiError, match="max_pages"):
+            list(client.paginate("/infinite", max_pages=3))
+
+
+def test_429_fallback_backoff_is_jittered_within_bounds() -> None:
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, json={"error": "Rate limited"})
+
+    with EdgeClient(
+        "https://edge.example.com",
+        "tok",
+        max_retries=2,
+        sleep_fn=sleeps.append,
+        transport=httpx.MockTransport(handler),
+    ) as client:
+        with pytest.raises(EdgeApiError):
+            client.get("/no-retry-after")
+    assert len(sleeps) == 2
+    assert 0.5 <= sleeps[0] <= 1.0
+    assert 1.0 <= sleeps[1] <= 2.0

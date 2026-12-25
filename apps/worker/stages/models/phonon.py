@@ -30,15 +30,42 @@ def resolve_phonon_model_ref(model_name: str, *, models_dir: Path | None = None)
     if alias:
         return alias
     local_candidate = Path(cleaned).expanduser()
-    if local_candidate.exists():
-        return str(local_candidate.resolve())
     if models_dir is not None:
-        under_models_dir = models_dir / cleaned
+        models_root = models_dir.resolve()
+        if local_candidate.is_absolute():
+            resolved = local_candidate.resolve()
+            if not resolved.is_relative_to(models_root):
+                raise ValueError(
+                    f"Phonon model path '{cleaned}' escapes models directory {models_root}",
+                )
+            if resolved.exists():
+                return str(resolved)
+        under_models_dir = (models_root / cleaned).resolve()
+        if not under_models_dir.is_relative_to(models_root):
+            raise ValueError(
+                f"Phonon model path '{cleaned}' escapes models directory {models_root}",
+            )
         if under_models_dir.exists():
-            return str(under_models_dir.resolve())
+            return str(under_models_dir)
+    elif local_candidate.exists():
+        return str(local_candidate.resolve())
     if "/" in cleaned:
         return f"hf://{cleaned}"
     return cleaned
+
+
+def _parse_float(raw: Any, label: str) -> float:
+    try:
+        return float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid Phonon {label} '{raw}'") from exc
+
+
+def _parse_int(raw: Any, label: str) -> int:
+    try:
+        return int(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid Phonon {label} '{raw}'") from exc
 
 
 class PhononModel(TTSModel):
@@ -67,9 +94,9 @@ class PhononModel(TTSModel):
         device_str = str(device).strip() if isinstance(device, str) and device.strip() else None
         voice = config.get("voice")
         voice_str = str(voice).strip() if isinstance(voice, str) and voice.strip() else DEFAULT_VOICE
-        temperature = float(config.get("temperature", DEFAULT_TEMPERATURE))
-        seed = int(config["seed"]) if config.get("seed") is not None else None
-        cfg_coef = float(config["cfg_coef"]) if config.get("cfg_coef") is not None else None
+        temperature = _parse_float(config.get("temperature", DEFAULT_TEMPERATURE), "temperature")
+        seed = _parse_int(config["seed"], "seed") if config.get("seed") is not None else None
+        cfg_coef = _parse_float(config["cfg_coef"], "cfg_coef") if config.get("cfg_coef") is not None else None
         rewrites = str(config["rewrites"]) if config.get("rewrites") is not None else None
         return {
             "model_ref": model_ref,
@@ -154,11 +181,11 @@ class PhononModel(TTSModel):
         if voice_str is not None:
             synth_kwargs["voice"] = voice_str
         if config.get("temperature") is not None:
-            synth_kwargs["temperature"] = float(config["temperature"])
+            synth_kwargs["temperature"] = _parse_float(config["temperature"], "temperature")
         if config.get("seed") is not None:
-            synth_kwargs["seed"] = int(config["seed"])
+            synth_kwargs["seed"] = _parse_int(config["seed"], "seed")
         if config.get("cfg_coef") is not None:
-            synth_kwargs["cfg_coef"] = float(config["cfg_coef"])
+            synth_kwargs["cfg_coef"] = _parse_float(config["cfg_coef"], "cfg_coef")
         return synth_kwargs
 
     def _synthesize_chunk(self, text: str, state: Any) -> tuple[Any, int]:
