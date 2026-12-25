@@ -213,6 +213,27 @@ class EpubBuilderTest {
     }
 
     @Test
+    fun `strips unpaired UTF-16 surrogates while preserving valid emoji pairs`() {
+        val loneHigh = '\uD800'
+        val loneLow = '\uDC00'
+        val emoji = "\uD83D\uDE00"
+        val bytes = epub("Surrogate $loneHigh Book $emoji $loneLow") {
+            chapter("Ch $loneHigh 1 $emoji", "<p>Hi $loneLow there $emoji!</p>")
+        }
+
+        ZipDecoder.fromBytes(bytes).use { decoder ->
+            parseStrictXml(decoder.findBytes("OEBPS/content.opf")!!)
+            parseStrictXml(decoder.findBytes("OEBPS/chapter-001.xhtml")!!)
+        }
+
+        Epub.fromBytes(bytes).use { parsed ->
+            assertTrue(emoji in parsed.title)
+            assertTrue(parsed.title.none { it == loneHigh || it == loneLow })
+            assertTrue(emoji in parsed.chapters[0].content)
+        }
+    }
+
+    @Test
     fun `supports textChapter stylesheet custom chapter paths and generic EpubResource`() {
         val bytes = epub("Styled Book") {
             stylesheet = "body { font-family: serif; }"

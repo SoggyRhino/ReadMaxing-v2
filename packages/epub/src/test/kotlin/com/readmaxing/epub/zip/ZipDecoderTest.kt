@@ -4,6 +4,7 @@ import com.readmaxing.epub.ZipDecoder
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -107,6 +108,25 @@ class ZipDecoderTest {
             assertTrue(decoder.readText("meta-charset.html")!!.contains("Café"))
             assertTrue(decoder.readText("http-equiv.html")!!.contains("Naïve"))
             assertTrue(decoder.readText("reversed-attrs.html")!!.contains("Résumé"))
+        }
+    }
+
+    @Test
+    fun `fromBytes enforces entry count single entry and total byte limits`() {
+        val zipBytes = createZip(
+            "a.txt" to "0123456789".toByteArray(Charsets.UTF_8),
+            "b.txt" to "abcdefghij".toByteArray(Charsets.UTF_8),
+            "c.txt" to "KLMNOPQRST".toByteArray(Charsets.UTF_8),
+        )
+
+        assertThrows(IllegalArgumentException::class.java) {
+            ZipDecoder.fromBytes(zipBytes, maxEntries = 2)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ZipDecoder.fromBytes(zipBytes, maxEntryBytes = 5)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ZipDecoder.fromBytes(zipBytes, maxTotalBytes = 25)
         }
     }
 
