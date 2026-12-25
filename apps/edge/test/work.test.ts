@@ -645,4 +645,47 @@ describe("work pull/complete/fail proxy API", () => {
     expect(receiptsLeft.results).toHaveLength(0);
     expect(ch3AfterBulk.results).toHaveLength(1);
   });
+
+  it("returns 200 persisted=true acked=false when queue ack fails after D1 commit (EDGE-01)", async () => {
+    await seedNovelAndPipeline();
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(JSON.stringify({ success: false, errors: [{ message: "queue down" }] }), {
+        status: 502,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+
+    const completeRes = await app.fetch(
+      new Request("https://example.com/work/complete", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${workerToken}`,
+          "Content-Type": "application/json",
+          "CF-Connecting-IP": "198.51.100.119",
+        },
+        body: JSON.stringify({
+          lease_id: "lease-ack-fail",
+          novel_id: "novel-1",
+          pipeline_id: "pipe-1",
+          chapter_number: 1,
+        }),
+      }),
+      { ...env, ...QUEUE_ENV_OVERRIDES },
+    );
+    expect(completeRes.status).toBe(200);
+    const body = (await completeRes.json()) as {
+      persisted: boolean;
+      acked: boolean;
+      ack_error?: string;
+    };
+    expect(body.persisted).toBe(true);
+    expect(body.acked).toBe(false);
+    expect(body.ack_error).toContain("queue down");
+
+    const receipt = await env.DB.prepare(
+      "SELECT chapter_number FROM chapter_receipts WHERE novel_id = 'novel-1' AND pipeline_id = 'pipe-1' AND chapter_number = 1",
+    ).first<{ chapter_number: number }>();
+    expect(receipt?.chapter_number).toBe(1);
+  });
 });

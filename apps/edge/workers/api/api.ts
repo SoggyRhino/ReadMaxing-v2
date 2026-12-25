@@ -26,7 +26,6 @@ export const BOOTSTRAP_ROUTES: ReadonlySet<string> = new Set([
 
 export const app = new Hono<AppEnv>();
 
-app.use("*", rateLimitMiddleware());
 app.use(
   "*",
   cors({
@@ -43,6 +42,7 @@ app.use(
     ],
   }),
 );
+app.use("*", rateLimitMiddleware());
 app.use(
   "*",
   defaultDenyAuth({

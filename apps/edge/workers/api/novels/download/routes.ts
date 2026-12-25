@@ -10,7 +10,13 @@ import {
   MAX_LIMIT,
   paginationQueryFields,
 } from "../../pagination";
-import { buildJsRegexFlags, type RegexRule } from "../../stages/regex/routes";
+import {
+  buildJsRegexFlags,
+  isUnsafeRegexPattern,
+  MAX_REGEX_PATTERN_LENGTH,
+  MAX_REGEX_RULES,
+  type RegexRule,
+} from "../../stages/regex/routes";
 import { logEvent, parseJsonArray } from "../../utils";
 import {
   idParam,
@@ -160,7 +166,23 @@ function compileRegexStage(
   const rules = parseJsonArray<RegexRule>(step.regex_rules_json);
   const stageName = step.stage_name ?? step.stage_id;
 
+  if (rules.length > MAX_REGEX_RULES) {
+    throw new RegexStageError(
+      `Stage '${stageName}' exceeds maximum of ${MAX_REGEX_RULES} regex rules`,
+    );
+  }
+
   return rules.map((rule, index) => {
+    if (typeof rule.pattern !== "string" || rule.pattern.length > MAX_REGEX_PATTERN_LENGTH) {
+      throw new RegexStageError(
+        `Regex rule #${index + 1} of stage '${stageName}' exceeds maximum pattern length of ${MAX_REGEX_PATTERN_LENGTH}`,
+      );
+    }
+    if (isUnsafeRegexPattern(rule.pattern)) {
+      throw new RegexStageError(
+        `Unsafe regex pattern in rule #${index + 1} of stage '${stageName}'`,
+      );
+    }
     try {
       const flags = buildJsRegexFlags(rule.flags ?? "m");
       return {
@@ -379,7 +401,7 @@ novelDownloadRoutes.get("/", validateQuery(downloadNovelQuerySchema), async (c) 
     pipeline: pipelineMeta,
     chapters,
     stats: {
-      total_chapters: chapters.length,
+      total_chapters: total,
       processed_chapters: processedChapters,
       uncached_chapters: uncachedChapters,
     },
